@@ -62,7 +62,7 @@ Object.assign(process.env, {
 });
 process.argv.push("--target", "block:agent", "--cwd", "/start");
 const P = require("../profiles.cjs");
-const { width, fit, wrap, ago, checks, clean, plain, prRow, issueRow, FORGES, remoteHost, pickHost, forgesFor, firstLine, ui, draw, click, onInput, MODES_ON, MODES_OFF, act, launch, findSkill, promptFor, readStore, IDD, agentOf, agentArgv, flags, locate, state, follow, splitLeft, ratioFor, fitWidth, COLUMNS, MAX_SHARE, settleResize, savedWidth, resetWidth, pressMerge, MERGE_GAP, mergeStrategy, mergeArgs, mergeGuard, refresh, pressClose, checkedNumbers, paneLabel, KEYMAP, branchDelete } = require("../panel.js");
+const { width, fit, wrap, ago, checks, clean, plain, prRow, issueRow, FORGES, remoteHost, pickHost, forgesFor, firstLine, ui, draw, click, onInput, MODES_ON, MODES_OFF, act, launch, findSkill, promptFor, readStore, IDD, agentOf, agentArgv, flags, locate, state, follow, splitLeft, ratioFor, fitWidth, COLUMNS, MAX_SHARE, settleResize, savedWidth, resetWidth, pressMerge, MERGE_GAP, mergeStrategy, mergeArgs, mergeGuard, refresh, pressClose, checkedNumbers, paneLabel, KEYMAP, branchDelete, fetchStatus, pollStatus, STATUS_POLL } = require("../panel.js");
 
 // Drops colors and OSC 8 hyperlinks, leaving the text a terminal shows.
 const strip = (s) => s.replace(/\x1b\[[0-9;]*m/g, "").replace(/\x1b\]8;[^\x07\x1b]*(?:\x1b\\|\x07)/g, "");
@@ -6821,4 +6821,234 @@ test("a profiles file from before, with custom prompts and labels, shows them on
   }
   screen(() => key("\x1b\x1b"));
   assert.equal(fs.readFileSync(file, "utf8"), before);
+});
+
+
+// ── GitHub's status (#86) ───────────────────────────────────────────────────
+
+// githubstatus.com, answering page.reply with HTTP page.status: an object as its
+// JSON, a string as it is, an Error by rejecting, a function by what it returns.
+// Each request goes in page.asked. The real fetch is back when the test ends.
+function statusPage(t) {
+  const page = { asked: [], reply: null, status: 200 };
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    page.asked.push({ url: String(url), signal: init?.signal });
+    const { reply, status } = page;
+    if (reply instanceof Error) throw reply;
+    if (typeof reply === "function") return reply();
+    return new Response(typeof reply === "string" ? reply : JSON.stringify(reply), { status });
+  });
+  return page;
+}
+// githubstatus.com's status.json, with indicator i.
+const indicator = (i) => ({ page: { id: "kctbh9vrtdwd", name: "GitHub", url: "https://www.githubstatus.com" }, status: { indicator: i, description: "Minor Service Outage" } });
+const STATUS_JSON = "https://www.githubstatus.com/api/v2/status.json";
+// The issues of a repo on github.com, its status not read yet; as before when the test ends.
+function onGitHub(t, view = "issues") {
+  setupGitHub(view);
+  Object.assign(ui, { host: "github.com", status: null, statusing: false, visible: true });
+  t.after(() => Object.assign(ui, { host: null, status: null, statusing: false, visible: true, settings: null, loading: false }));
+}
+
+test("the header names GitHub's status from githubstatus.com, each state with its own mark and color (#86)", async (t) => {
+  onGitHub(t);
+  const page = statusPage(t);
+  // Nothing before the first read.
+  assert.equal(screenAt(60, 24, draw)[0], " o/p" + " ".repeat(56));
+  for (const [i, shown, color] of [["none", "● Operational", "32"], ["minor", "▲ Degraded", "33"], ["major", "✕ Outage", "31"], ["critical", "✕ Outage", "31"], ["maintenance", "◆ Maintenance", "36"]]) {
+    page.reply = indicator(i);
+    await quietly(() => fetchStatus());
+    const lines = screenAt(60, 24, draw);
+    assert.equal(lines[0], " o/p" + " ".repeat(60 - 5 - width(shown)) + shown + " ", i);
+    assert.equal(lines[TOOLS].trimEnd(), " ☑ Auto-pilot  ⚙ Settings  ↻ Refresh  ↗ GitHub", i);
+    assert.ok(rawScreen(draw)[0].includes(`\x1b[${color}m${shown}\x1b[0m`), i);
+  }
+  assert.deepEqual(page.asked.map((a) => a.url), Array(5).fill(STATUS_JSON));
+  assert.ok(page.asked.every((a) => a.signal instanceof AbortSignal), "each read gives up after a while");
+});
+
+test("a status that can't be read shows as unknown, and the rest of the panel as before (#86)", async (t) => {
+  onGitHub(t);
+  const page = statusPage(t);
+  for (const [what, reply, status] of [
+    ["a server error", indicator("none"), 503],
+    ["a page that isn't JSON", "<html>Unicorn! · GitHub</html>", 200],
+    ["JSON that is null", "null", 200],
+    ["no status in the JSON", {}, 200],
+    ["an indicator it doesn't know", indicator("purple"), 200],
+    ["an indicator named as an object's own key", indicator("__proto__"), 200],
+    ["an indicator that isn't text", { status: { indicator: ["none"] } }, 200],
+    ["no answer", new TypeError("fetch failed"), 200],
+    ["a timeout", new DOMException("The operation was aborted due to timeout", "TimeoutError"), 200],
+  ]) {
+    // A good read first: a failed one after it says unknown, not the last state.
+    Object.assign(page, { reply: indicator("none"), status: 200 });
+    await quietly(() => fetchStatus());
+    Object.assign(page, { reply, status });
+    await quietly(() => fetchStatus());
+    const lines = screenAt(60, 24, draw);
+    assert.equal(lines[0], " o/p" + " ".repeat(60 - 5 - width("? Status unknown")) + "? Status unknown ", what);
+    assert.equal(lines[TOOLS].trimEnd(), " ☑ Auto-pilot  ⚙ Settings  ↻ Refresh  ↗ GitHub", what);
+    assert.ok(find(lines, "Resolve #12")[1] > LIST.from, what);
+  }
+});
+
+test("without fetch in this Node, the status is unknown and the panel carries on (#86)", async (t) => {
+  onGitHub(t);
+  const saved = globalThis.fetch;
+  globalThis.fetch = undefined;
+  t.after(() => { globalThis.fetch = saved; });
+  await quietly(() => fetchStatus());
+  const lines = screenAt(60, 24, draw);
+  assert.match(lines[0], /^ o\/p +\? Status unknown $/);
+  assert.ok(find(lines, "Resolve #12")[1] > LIST.from, lines.join("\n"));
+});
+
+test("the status is read again once a minute old, while the tab shows a github.com repo, one read at a time (#86)", async (t) => {
+  onGitHub(t);
+  const page = statusPage(t);
+  page.reply = indicator("none");
+  // None yet: read at once.
+  await quietly(() => pollStatus());
+  assert.equal(page.asked.length, 1);
+  assert.match(screenAt(60, 24, draw)[0], /● Operational $/);
+  // Under a minute old: not again.
+  ui.status.at = Date.now() - STATUS_POLL + 1000;
+  await quietly(() => pollStatus());
+  assert.equal(page.asked.length, 1);
+  // A minute old: read again, and the header follows GitHub, the panel still open.
+  ui.status.at = Date.now() - STATUS_POLL - 1;
+  page.reply = indicator("major");
+  await quietly(() => pollStatus());
+  assert.equal(page.asked.length, 2);
+  assert.match(screenAt(60, 24, draw)[0], /✕ Outage $/);
+  // While a read runs, no other starts.
+  ui.status = null;
+  let answer = null;
+  page.reply = () => new Promise((resolve) => { answer = resolve; });
+  await quietly(async () => {
+    const reading = pollStatus();
+    pollStatus();
+    fetchStatus();
+    assert.equal(page.asked.length, 3);
+    answer(new Response(JSON.stringify(indicator("minor"))));
+    await reading;
+  });
+  assert.match(screenAt(60, 24, draw)[0], /▲ Degraded $/);
+  // Not while the tab is hidden, nor for a repo that isn't on github.com.
+  ui.status = null;
+  page.reply = indicator("none");
+  for (const [what, state] of [
+    ["a hidden tab", { visible: false }],
+    ["GitLab", { visible: true, host: "gitlab.com", forge: FORGES.gitlab, repo: { name: "o/p", url: "https://gitlab.com/o/p" } }],
+    ["GitHub Enterprise", { host: "github.example.com", forge: FORGES.github, repo: { name: "o/p", url: "https://github.example.com/o/p" } }],
+    ["no repo yet", { host: null, forge: null, repo: null }],
+  ]) {
+    Object.assign(ui, state);
+    await quietly(() => pollStatus());
+    assert.equal(page.asked.length, 3, what);
+  }
+  // A remote whose host is an ssh alias, on github.com by the repo's URL.
+  Object.assign(ui, { host: "github-work", forge: FORGES.github, repo: { name: "o/p", url: "https://github.com/o/p" } });
+  await quietly(() => pollStatus());
+  assert.equal(page.asked.length, 4);
+});
+
+test("the status shows for a github.com repo while gh can't read it, and not for GitLab or GitHub Enterprise (#86)", async (t) => {
+  t.after(() => Object.assign(ui, { host: null, status: null, statusing: false }));
+  await loadForge(t);
+  ui.repo.url = "https://github.com/o/p";
+  ui.status = { state: "major", at: Date.now() };
+  assert.match(screenAt(60, 24, draw)[0], /^ o\/p +✕ Outage $/);
+  // gh can't read the repo (in an outage, say): the lists go, the status stays.
+  gh = missing("gh");
+  await quietly(() => refresh());
+  let lines = screenAt(60, 24, draw);
+  assert.ok(text(lines).includes("no gh in tests"), lines.join("\n"));
+  assert.match(lines[0], /^ Pull requests and issues +✕ Outage $/);
+  // Another folder, on GitLab: no GitHub status there.
+  await loadForge(t, { forge: "gitlab" });
+  lines = screenAt(60, 24, draw);
+  assert.equal(lines[0].trimEnd(), " g/p");
+  // Nor on GitHub Enterprise.
+  Object.assign(ui, { host: "github.example.com", forge: FORGES.github, repo: { name: "o/p", url: "https://github.example.com/o/p" } });
+  assert.equal(screenAt(60, 24, draw)[0].trimEnd(), " o/p");
+});
+
+test("with GitHub's status, the header fits at 60, 47, 46, 28 and 22 cells and in a short pane, the buttons where they were (#86)", (t) => {
+  claudeHome(t);
+  onGitHub(t);
+  const header = (cols, rows) => {
+    const lines = screenAt(cols, rows, draw);
+    for (const l of lines) assert.ok(width(l ?? "") <= cols, `${cols}x${rows}: ${l}`);
+    return lines;
+  };
+  for (const [state, shown] of [["minor", "▲ Degraded"], ["unknown", "? Status unknown"]]) {
+    ui.status = { state, at: Date.now() };
+    for (const [cols, tools] of [
+      [60, " ☑ Auto-pilot  ⚙ Settings  ↻ Refresh  ↗ GitHub"],
+      [47, " ☑ Auto-pilot  ⚙ Settings  ↻ Refresh  ↗ GitHub"],
+      [46, " ☑ Auto-pilot  ⚙ Settings  ↻ Refresh  ↗"],
+      [28, " ☑ Auto-pilot  ⚙  ↻  ↗"],
+      [22, " ☑ Auto-pil…  ⚙  ↻  ↗"],
+    ]) {
+      const lines = header(cols, 24);
+      // At 22 the word and the spinner's kept cells don't both fit beside "o/p": the mark alone.
+      const said = width("o/p") + width(shown) + 5 <= cols ? shown : shown.split(" ")[0];
+      assert.equal(lines[0], " o/p" + " ".repeat(cols - 5 - width(said)) + said + " ", `${state} ${cols}`);
+      assert.equal(lines[TOOLS].trimEnd(), tools, `${state} ${cols}`);
+      assert.ok(lines[TOOLS + 1].startsWith("─"), `${state} ${cols}`);
+    }
+  }
+  ui.status = { state: "minor", at: Date.now() };
+  // A repo's name too long to keep whole beside the word: the mark alone, still yellow.
+  ui.repo.name = "luongnv89/rex-extensions";
+  assert.match(header(36, 24)[0], /^ luongnv89\/rex-extensions +▲ $/);
+  ui.repo.name = "an-organisation-with-a-long-name/and-a-long-repo-x";
+  assert.ok(rawScreen(draw)[0].includes("\x1b[33m▲\x1b[0m"), rawScreen(draw)[0]);
+  ui.repo.name = "o/p";
+  // A pane too short for the buttons' line: the mark before the bare icons, which
+  // still end line 0 and still press.
+  const short = header(60, 11);
+  assert.match(short[0], /^ o\/p +▲ {2}☑ {2}⚙ {2}↻ {2}↗ $/);
+  assert.ok(short[1].startsWith("─"));
+  screenAt(60, 11, () => click(...toolAt(short, "⚙")));
+  assert.equal(ui.settings?.mode, "list");
+  ui.settings = null;
+  assert.match(header(22, 11)[0], /^ o\/p +▲ {2}☑ {2}⚙ {2}↻ {2}↗ $/);
+  assert.match(header(60, 12)[0], /^ o\/p +▲ Degraded $/);
+  // With the spinner too.
+  ui.loading = true;
+  for (const [cols, rows] of [[60, 24], [28, 24], [22, 24], [60, 11], [22, 11]]) assert.match(header(cols, rows)[0], /▲/, `${cols}x${rows}`);
+  // A pane too narrow to keep a cell for the name beside the mark, a spinner and the
+  // bare icons: no mark, the icons still ending line 0, idle or not.
+  for (const loading of [false, true]) {
+    ui.loading = loading;
+    const line = header(19, 11)[0];
+    assert.ok(!line.includes("▲"), `loading ${loading}: ${line}`);
+    assert.ok(line.endsWith(" ☑  ⚙  ↻  ↗ "), `loading ${loading}: ${line}`);
+  }
+});
+
+test("the status says the same while the spinner runs, and the repo's name stays whole beside it (#86)", (t) => {
+  claudeHome(t);
+  onGitHub(t);
+  ui.repo.name = "luongnv89/rex-extensions";
+  ui.status = { state: "major", at: Date.now() };
+  const drawn = [false, true].map((loading) => {
+    ui.loading = loading;
+    const line = screenAt(36, 24, draw)[0];
+    assert.ok(width(line) <= 36, line);
+    assert.ok(line.includes("luongnv89/rex-extensions") && !line.includes("…"), `loading ${loading}: ${line}`);
+    return line.replace(/[\s⠀-⣿]+$/, "").split(/\s+/).pop();
+  });
+  // 24 + 8 + 5 > 36: the mark alone, both times.
+  assert.deepEqual(drawn, ["✕", "✕"]);
+  // Wide enough for the word with the spinner's cells kept: the word, both times.
+  ui.repo.name = "o/p";
+  const wide = [false, true].map((loading) => {
+    ui.loading = loading;
+    return screenAt(36, 24, draw)[0];
+  });
+  for (const l of wide) assert.ok(l.includes("✕ Outage") && l.includes("o/p"), l);
 });

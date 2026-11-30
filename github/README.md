@@ -67,6 +67,7 @@ Press the key in any pane. The panel opens on the right of the tab, 36 columns w
 - **Mouse:** click a row to open it (in Auto-pilot mode, to check or uncheck it), click the switch to change lists, click a row's `Resolve #N`, `Review #N`, `Merge #N` or `Close #N` button, **☑ Auto-pilot**, **⚙ Settings**, **↻ Refresh** or **↗ GitHub** (**↗ GitLab**) in the header, **Start** or **Cancel** in Auto-pilot mode, a profile in the menu the Resolve, Review and Start buttons open, and scroll with the wheel.
 - **When a row can't be opened:** the panel shows why in red, a hint to Cmd- or Ctrl-click the URL, and the whole URL above the key hints. The URL is a terminal hyperlink too. Any key, or the next open, clears it.
 - **Fetching:** when the repo changes, every 2 minutes while the panel's tab is the one its session shows, and on `r`.
+- **GitHub's status:** for a repo on github.com, the repo's line ends with GitHub's own status, from [githubstatus.com](https://www.githubstatus.com): **● Operational** in green, **▲ Degraded** in yellow, **✕ Outage** in red, **◆ Maintenance** in cyan, or a dim **? Status unknown** when it can't be read. When the repo's whole name doesn't fit beside the word, or the buttons are bare icons on that line, the status is its mark alone, and there is none in a pane too narrow to keep the repo's name beside it. It's read once the panel knows the repo is on github.com, then again once a minute old, only while the panel's tab is the one its session shows. It stays while `gh` can't read the repo, as in an outage, and there is none for GitHub Enterprise or GitLab.
 - **Lists:** the 50 most recently opened of each on GitHub, and the 50 most recently updated on GitLab. The panel remembers which list you chose.
 
 ## Resolve and review with an agent
@@ -336,6 +337,7 @@ The key runs the action from your own machine's `init.lua`, but the panel starts
 - For Resolve and Review with the default profile, `mcc` on that `PATH` or where its installers put it (see [Import from mcc](#import-from-mcc)), with the skills installed for the Claude Code profile it starts. Other profiles need their own agent installed instead.
 - For GitHub repos, [`gh`](https://cli.github.com), logged in (`gh auth login`; add `--hostname` for GitHub Enterprise).
 - For GitLab repos, [`glab`](https://gitlab.com/gitlab-org/cli), logged in (`glab auth login`; add `--hostname` for a self-hosted GitLab).
+- For GitHub's status, HTTPS access to `www.githubstatus.com` from the machine of the Rex server; without it, the status shows as unknown and the rest of the panel works as before.
 
 ## What it runs
 
@@ -343,6 +345,7 @@ Rex runs `init.lua` and the panel as your user, with no sandbox. This one:
 
 - in Rex's server, when you press the key: reads the session's layout, the folder of the focused pane's program, and opens or closes one pane labelled `rex-github` running `node panel.js` (through `sh -c` when the extension sits under `$HOME`; see [Remote hosts](#remote-hosts));
 - in the panel: reads `~/.config/rex-github/profiles.json` when it starts and on every refresh, for the [button labels](#button-labels); runs `git` in the repo's folder to find its remote, then `gh` or `glab` there to read the repo and its open pull requests (or merge requests) and issues;
+- for a repo on github.com, while the panel's tab is the one its session shows: requests `https://www.githubstatus.com/api/v2/status.json` with Node's `fetch`, once the last answer is a minute old, giving up after 10 seconds. The request carries no token and nothing of the repo (see [Use](#use));
 - runs `rex api call` every 2 seconds to find the focused pane of its tab and that pane's folder, and `session.resize_pane` to set its own width (36 columns, or the width you last dragged it to) when it opens and when the panes of its tab change;
 - when you press a pull request's Merge button a second time: runs `gh pr merge` then `gh pr view` (`glab mr merge`, with `--remove-source-branch` unless the merge mode keeps the branch, then `glab mr view` on GitLab) in the repo's folder for that pull request, and on GitHub, once it merged and when the merge mode deletes the branch, `gh api --hostname <host> -X DELETE repos/<owner>/<repo>/git/refs/heads/<branch>` to delete its branch on GitHub, then, in that mode on GitHub and GitLab, `git branch --show-current`, `git status --porcelain`, `git switch`, `git pull --ff-only --prune` or `git fetch --prune`, `git rev-parse --verify` and `git branch -D` in the repo's folder to end on an up-to-date default branch (see [Merge a pull request](#merge-a-pull-request) and [Back on main](#back-on-main));
 - when you press an issue's Close button a second time: runs `gh issue close` (`glab issue close` on GitLab) in the repo's folder for that issue (see [Close an issue](#close-an-issue));
@@ -354,7 +357,7 @@ Rex runs `init.lua` and the panel as your user, with no sandbox. This one:
 - when you save, import a profile, or add or remove a model, in the settings: writes `~/.config/rex-github/profiles.json` (see [Where they're kept](#where-theyre-kept));
 - otherwise writes only `~/.local/state/rex-github/view`, `~/.local/state/rex-github/width` and `~/.local/state/rex-github/merge` (under `$XDG_STATE_HOME/rex-github/` when that's set): which list you chose, the width in columns you last dragged the panel to, and the merge mode, `delete` or `keep`. Delete `width` to go back to 36 columns, and `merge` to go back to deleting merged branches.
 
-It sends nothing anywhere except through `gh` to GitHub, or `glab` to GitLab, and, after a merge that deletes the branch, `git pull` or `git fetch` from the repo's remote.
+It sends nothing anywhere except through `gh` to GitHub, or `glab` to GitLab, the status request to githubstatus.com above, and, after a merge that deletes the branch, `git pull` or `git fetch` from the repo's remote.
 
 ## Troubleshooting
 
@@ -364,6 +367,7 @@ It sends nothing anywhere except through `gh` to GitHub, or `glab` to GitLab, an
 - **A `gh` or `glab` error in red:** run the same command in that folder, for example `gh pr list` or `glab mr list`, to see the full message. Most often the CLI isn't logged in.
 - **"gh isn't installed" or "glab isn't installed":** the repo's site needs that CLI on the `PATH` of your login shell. Install it (see [Needs](#needs)) and log in.
 - **"No GitHub or GitLab remote":** the repo has no remote, or only a local-path one. Pull requests and issues live on a hosting site, so there is nothing to list.
+- **`? Status unknown` at the end of the repo's line:** the panel couldn't read `https://www.githubstatus.com/api/v2/status.json` within 10 seconds, or the answer named no state it knows. Check that the machine of the Rex server reaches it, for example with `curl -sS https://www.githubstatus.com/api/v2/status.json`. The panel tries again a minute later.
 - **Grey label dots on GitLab:** the label colors come from `glab label list`, which failed. Check `glab auth status`.
 - **A row doesn't open, and the panel shows its URL with a red reason:** `open` or `xdg-open` is missing or failed, most often because the session's server is another machine. See [Remote hosts](#remote-hosts).
 - **"Can't merge #N:" in red:** the CLI's reason follows. Most often a required check or review is missing, you don't have the rights to merge, or the branch moved since the list was read: refresh, look again, and press Merge again. "The repo allows no squash, merge commit or rebase" means `gh repo view` reported none of them allowed.
@@ -400,7 +404,7 @@ node --test
 - `panel.js`: the panel itself. Plain Node, no npm packages.
 - `profiles.cjs`: the agent profiles and custom prompts: their rules, the file's format, and how a profile becomes a command line. A copy of herdr-github's, with Rex's file path.
 - `install.js`: adds the panel and a key to `init.lua`, or takes them out.
-- `test/`: unit tests for the text and row rendering, for reading GitHub and GitLab JSON, for which row a click opens, for what a failed open shows and how URLs and links are drawn, for following the focused pane and what Resolve and Review run with each profile and custom prompt, with stand-ins for `rex` and `mcc`, for the profile menu and the settings view, for the Merge button and what a merge runs, for the Close button and what a close runs, with stand-ins for `git`, `gh` and `glab`, for the profiles' rules and file, and for which key `install.js` picks and how it edits `init.lua`.
+- `test/`: unit tests for the text and row rendering, for reading GitHub and GitLab JSON, for which row a click opens, for what a failed open shows and how URLs and links are drawn, for following the focused pane and what Resolve and Review run with each profile and custom prompt, with stand-ins for `rex` and `mcc`, for the profile menu and the settings view, for the Merge button and what a merge runs, for the Close button and what a close runs, with stand-ins for `git`, `gh` and `glab`, for GitHub's status in the header, with a stand-in for githubstatus.com, for the profiles' rules and file, and for which key `install.js` picks and how it edits `init.lua`.
 
 ## License
 
