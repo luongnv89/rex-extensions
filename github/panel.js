@@ -23,6 +23,11 @@ const STATE = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), ".
 const STALE = 120000;
 const LIMIT = 50;
 const POLL = 2000;
+// GitHub's own status (#86): githubstatus.com's summary, read again once the last
+// answer is STATUS_POLL old, and given up on after STATUS_TIMEOUT.
+const STATUS_URL = "https://www.githubstatus.com/api/v2/status.json";
+const STATUS_POLL = 60000;
+const STATUS_TIMEOUT = 10000;
 // The panel's width in columns until the user drags it to another (#16): about
 // Rex's sidebar (291pt at 8pt a column). It takes at most MAX_SHARE of its split,
 // so the other side stays usable. A saved width outside MIN_COLUMNS..MAX_COLUMNS
@@ -318,6 +323,12 @@ const ui = {
   // held them when it was last read: { resolve, review, autopilot }, null for one
   // that shows its own name. Kept here so a draw doesn't read the file.
   labels: {},
+  // GitHub's status (#86): { state, at }, a STATUS key and when it was read; null
+  // until the first read. It's the site's, not the repo's, so a refresh keeps it.
+  // statusing while a read runs.
+  status: null, statusing: false,
+  // The host of the repo's remote, as git names it: null until a refresh finds it.
+  host: null,
 };
 // `--target BLOCK --cwd DIR`, as rex-github.lua passes them.
 function flags(argv) {
@@ -401,7 +412,7 @@ async function refresh() {
     if (ui.confirm) cancelMerge();
     // And the issues checked for Auto-pilot were the old repo's (#31).
     dropAutopilot();
-    Object.assign(ui, { context, prs: [], issues: [], errors: {}, repo: null, root: null, forge: null, error: null, fetched: false, sel: { prs: 0, issues: 0 }, top: { prs: 0, issues: 0 } });
+    Object.assign(ui, { context, prs: [], issues: [], errors: {}, repo: null, root: null, host: null, forge: null, error: null, fetched: false, sel: { prs: 0, issues: 0 }, top: { prs: 0, issues: 0 } });
   }
   ui.fetchedAt = Date.now();
   if (!fs.existsSync(context)) { ui.error = "Folder not found"; draw(); return; }
@@ -415,6 +426,7 @@ async function refresh() {
     ui.root = root;
     const host = pickHost((await run("git", ["remote", "-v"], { cwd: root })).stdout);
     if (cwd !== context) return;
+    ui.host = host;
     if (!host) { Object.assign(ui, { repo: null, forge: null, prs: [], issues: [], error: "No GitHub or GitLab remote" }); return; }
     const errors = [];
     for (const id of forgeCache.has(host) ? [forgeCache.get(host)] : forgesFor(host)) {
@@ -442,6 +454,53 @@ async function refresh() {
     ui.loading = false;
     draw();
   }
+}
+
+// GitHub's status (#86), by githubstatus.com's indicator: the header's mark and word,
+// a glyph of its own for each state, so it reads without color too.
+const STATUS = {
+  none: { mark: "●", word: "Operational", style: green },
+  minor: { mark: "▲", word: "Degraded", style: yellow },
+  major: { mark: "✕", word: "Outage", style: red },
+  critical: { mark: "✕", word: "Outage", style: red },
+  maintenance: { mark: "◆", word: "Maintenance", style: accent },
+  unknown: { mark: "?", word: "Status unknown", style: dim },
+};
+
+// Only github.com has githubstatus.com's status: not GitHub Enterprise, nor GitLab.
+// The remote's host keeps it in view while gh can't read the repo, as in an outage;
+// the repo's URL, for a remote whose host is an ssh alias.
+const onGitHubCom = () => ui.host === "github.com" || hostOf(ui.repo?.url) === "github.com";
+
+// Reads githubstatus.com's indicator into ui.status: "unknown" for one it doesn't
+// list, an error, no answer in STATUS_TIMEOUT, or a Node without fetch. It never
+// throws, so the POLL tick can leave it unawaited.
+async function fetchStatus() {
+  if (ui.statusing) return;
+  ui.statusing = true;
+  let state = "unknown";
+  try {
+    if (typeof globalThis.fetch === "function") {
+      const r = await globalThis.fetch(STATUS_URL, { signal: AbortSignal.timeout(STATUS_TIMEOUT) });
+      if (r.ok) {
+        const indicator = (await r.json())?.status?.indicator;
+        if (typeof indicator === "string" && Object.hasOwn(STATUS, indicator)) state = indicator;
+      } else await r.body?.cancel();
+    }
+  } catch {
+    // Offline, refused, timed out or not JSON: the header says the status is unknown.
+  }
+  ui.status = { state, at: Date.now() };
+  ui.statusing = false;
+  draw();
+}
+
+// While the tab shows a github.com repo, read the status when there's none yet or
+// it's STATUS_POLL old: on each POLL tick, and after the first refresh.
+function pollStatus() {
+  if (!ui.visible || !onGitHubCom()) return;
+  if (ui.status && Date.now() - ui.status.at < STATUS_POLL) return;
+  return fetchStatus();
 }
 
 // Which forge answered for a host, so a self-hosted one isn't probed on every refresh.
@@ -1702,20 +1761,30 @@ function draw() {
   const spin = ui.loading ? yellow(SPIN[ui.frame % SPIN.length]) + " " : "";
   const name = ui.repo?.name ?? ui.forge?.name ?? "Pull requests and issues";
   const tools = headerTools(cols, rows, autopilot);
+  // GitHub's status (#86), before the spinner: nothing until it's read, and nothing
+  // for a repo that isn't on github.com.
+  const status = ui.status && onGitHubCom() ? STATUS[ui.status.state] : null;
   if (tools.row) {
     // The buttons on a row of their own, labelled while they fit: the repo keeps line 1.
-    const title = fit(name, cols - 2 - (spin ? 2 : 0));
-    const gap = " ".repeat(Math.max(0, cols - 1 - width(title) - (spin ? 2 : 0)));
-    out.push(` ${link(ui.repo?.url, bold(title))}${gap}${spin}`);
+    // The status is named while the repo's whole name fits beside it, else its mark alone.
+    const named = status && `${status.mark} ${status.word}`;
+    const said = !status ? "" : width(name) + width(named) + 3 <= cols ? named : status.mark;
+    const sw = said ? width(said) + 1 : 0;
+    const title = fit(name, cols - 2 - sw - (spin ? 2 : 0));
+    const gap = " ".repeat(Math.max(0, cols - 1 - width(title) - sw - (spin ? 2 : 0)));
+    out.push(` ${link(ui.repo?.url, bold(title))}${gap}${said ? `${status.style(said)} ` : ""}${spin}`);
     let at = 0;
     for (const t of tools) { ui.buttons.push({ row: out.length, from: at, to: at + width(t.text), action: t.action }); at += width(t.text); }
     out.push(tools.map((t) => t.shown).join(""));
   } else {
     // Too narrow for even one label: the bare icons, at the end of line 1, as before.
     const right = tools.map((t) => t.text).join("");
-    const title = fit(name, cols - width(right) - 3 - (spin ? 2 : 0));
-    const gap = " ".repeat(Math.max(0, cols - 1 - width(title) - (spin ? 2 : 0) - width(right)));
-    out.push(` ${link(ui.repo?.url, bold(title))}${gap}${spin}${tools.map((t) => t.shown).join("")}`);
+    // The status's mark alone, while the repo's name keeps a cell beside it, a spinner and the icons.
+    const mark = status && cols - width(right) - 3 - 2 - (width(status.mark) + 1) >= 1 ? status : null;
+    const sw = mark ? width(mark.mark) + 1 : 0;
+    const title = fit(name, cols - width(right) - 3 - sw - (spin ? 2 : 0));
+    const gap = " ".repeat(Math.max(0, cols - 1 - width(title) - sw - (spin ? 2 : 0) - width(right)));
+    out.push(` ${link(ui.repo?.url, bold(title))}${gap}${mark ? `${mark.style(mark.mark)} ` : ""}${spin}${tools.map((t) => t.shown).join("")}`);
     let at = cols - width(right);
     for (const t of tools) { ui.buttons.push({ row: 0, from: at, to: at + width(t.text), action: t.action }); at += width(t.text); }
   }
@@ -3236,11 +3305,12 @@ function main() {
     await locate();
     // Fetch only while the panel's tab is on screen: a hidden panel keeps running.
     if (ui.visible && (cwd !== ui.context || Date.now() - ui.fetchedAt > STALE)) refresh();
+    pollStatus();
   }, POLL);
 
   try { readStore(); } catch {}
   draw();
-  locate().then(refresh);
+  locate().then(refresh).then(pollStatus);
   fitWidth();
 }
 
@@ -3258,6 +3328,8 @@ else {
     mergeMode, branchDelete,
     // An issue's Close button (#27): its press.
     pressClose,
+    // GitHub's status in the header (#86): one read, and the tick that decides on one.
+    fetchStatus, pollStatus, STATUS_POLL,
     // Every button's key, by mode, as the key list shows them (#37).
     KEYMAP,
     // Auto-pilot (#31): the mode's toggle, Start, the issues it sends, and the new pane's label.
