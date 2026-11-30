@@ -63,7 +63,8 @@ const THINKING = {
 // (customModels in the store). Kept by hand: Codex's are what
 // `codex debug models --bundled` lists (visibility "list", by priority) and Pi's
 // the Anthropic ones `pi --list-models` lists, so those two commands can refresh
-// them; Claude Code (and mcc) and Mistral Vibe have no such command. Claude Code
+// them; Claude Code (and mcc) and Mistral Vibe have no such command, though Vibe
+// keeps the catalog it last fetched in ~/.vibe/model_catalog_cache.json. Claude Code
 // takes an alias (fable, opus, sonnet, haiku) or a full name; Mistral Vibe only
 // the names in its own model list. OpenCode ships none: which models it has
 // depends on the providers you signed in to, so `opencode models` lists them and
@@ -80,8 +81,8 @@ const MODELS = {
   codex: ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-6.1-terra", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"],
   pi: ["anthropic/claude-fable-5-2", "anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"],
   opencode: [],
-  vibe: ["mistral-large-4-0-3", "mistral-medium-3.5", "glm-5-3", "zai-glm-5-3-flash"],
-  devin: ["swe-2", "claude-fable-5.2", "claude-opus-5.5", "claude-sonnet-5.5", "claude-haiku-5.5", "gpt-6.2-astra", "gpt-6-sol", "gemini-4-carbon"],
+  vibe: ["mistral-large-4-0-3", "mistral-medium-3.5", "glm-5-3", "zai-glm-5-3-flash", "deepseek-v4-1-flash-1017"],
+  devin: ["swe-2.1", "swe-2", "claude-fable-5.2", "claude-opus-5.5", "claude-sonnet-5.5", "claude-haiku-5.5", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-sol", "gemini-4-carbon", "kimi-k3.1-pro", "glm-5.3"],
 };
 // The harnesses that take no model, so offer none and take no custom one.
 const NO_MODEL = [];

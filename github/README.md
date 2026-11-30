@@ -265,10 +265,10 @@ The form's **Model** field is a choice, like **Harness** and **Thinking**: **har
 | Codex | `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-6.1-terra`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.5` |
 | Pi | `anthropic/claude-fable-5-2`, `anthropic/claude-opus-5-5`, `anthropic/claude-sonnet-5-5`, `anthropic/claude-haiku-5-5` |
 | OpenCode | none: add yours with `+`, as `provider/model` from `opencode models` |
-| Mistral Vibe | `mistral-large-4-0-3`, `mistral-medium-3.5`, `glm-5-3`, `zai-glm-5-3-flash` |
-| Devin | `swe-2`, `claude-fable-5.2`, `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-haiku-5.5`, `gpt-6.2-astra`, `gpt-6-sol`, `gemini-4-carbon` |
+| Mistral Vibe | `mistral-large-4-0-3`, `mistral-medium-3.5`, `glm-5-3`, `zai-glm-5-3-flash`, `deepseek-v4-1-flash-1017` |
+| Devin | `swe-2.1`, `swe-2`, `claude-fable-5.2`, `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-haiku-5.5`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-sol`, `gemini-4-carbon`, `kimi-k3.1-pro`, `glm-5.3` |
 
-The lists are kept by hand in `profiles.cjs` (`MODELS`). `codex debug models --bundled`, `pi --list-models` and `devin models list` print the models Codex, Pi and Devin know, so those can be refreshed from them (Devin's are its family names); Claude Code and Mistral Vibe have no command that lists theirs. OpenCode ships none: its models depend on the providers you signed in to.
+The lists are kept by hand in `profiles.cjs` (`MODELS`). `codex debug models --bundled`, `pi --list-models` and `devin models list` print the models Codex, Pi and Devin know, so those can be refreshed from them (Devin's are its family names); Claude Code and Mistral Vibe have no command that lists theirs, though Mistral Vibe keeps the catalog it last fetched in `~/.vibe/model_catalog_cache.json`. OpenCode ships none: its models depend on the providers you signed in to.
 
 To use a model that isn't listed, select **Model** and press `+`, type its name and press enter: it is checked by the rule above (and, for OpenCode, must be `provider/model`), added for that harness and chosen. From then on the form offers it for that harness, after the built-in ones. Esc takes it back. To remove a model you added, choose it and press `-`; built-in models can't be removed. Added models are saved at once, in the profiles file (see [Where they're kept](#where-theyre-kept)), under the same rules as the profiles.
 
