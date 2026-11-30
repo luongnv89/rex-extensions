@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **GitHub's own status in the header ([#86](https://github.com/luongnv89/rex-extensions/issues/86)).** For a repo on github.com, the repo's line ends with GitHub's status from [githubstatus.com](https://www.githubstatus.com): **● Operational** in green, **▲ Degraded** in yellow, **✕ Outage** in red, **◆ Maintenance** in cyan, or a dim **? Status unknown** when it can't be read, so an outage is in view without leaving the terminal. Where the repo's whole name doesn't fit beside the word, or the buttons are bare icons on that line, it is the mark alone. The panel requests `https://www.githubstatus.com/api/v2/status.json` with Node's `fetch` once it knows the repo is on github.com, then again once the answer is a minute old, only while its tab is on screen, and gives up after 10 seconds. The status stays while `gh` can't read the repo, as in an outage, and there is none for GitHub Enterprise or GitLab.
+
 ### Fixed
 
 - **The panel follows your pane again, and sizes itself, under a Rex that sets only `REX_BLOCK`.** Rex 0.1.0-preview.23 no longer sets `REX_SESSION` in a pane, and the panel made no Rex call without it: it stayed on the folder it opened in, kept no width, and Resolve, Review and Auto-pilot said to open the panel in Rex. It now asks Rex once for the session holding its own pane (`rex api call -s $REX_BLOCK session.view`) and uses that, and still takes `REX_SESSION` when Rex sets it.
