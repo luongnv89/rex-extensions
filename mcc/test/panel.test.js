@@ -1068,6 +1068,22 @@ test("the status fits the title line: named where there's room, its mark alone, 
       }
     }
   }
+  // Operational or unknown never takes room from the summary or "updated …" text.
+  const infoOf = (cols) => strip(p.header(cols)).replace(/^ [▸▾] mcc usage/, "").replace(/ +↻ refresh +$/, "");
+  for (const collapsed of [false, true]) {
+    p.ui.collapsed = collapsed;
+    for (const cols of [24, 28, 32, 36, 40, 44, 47, 50, 60, 72, 80, 120, 200]) {
+      p.ui.status = null;
+      const bare = infoOf(cols).trim();
+      for (const state of ["operational", "unknown"]) {
+        p.ui.status = { state, at: Date.now() };
+        const shown = infoOf(cols);
+        const said = state === "operational" ? ["● Claude Code operational", "● Operational", "●"] : ["? Claude Code status unknown", "? Status unknown", "?"];
+        const at = said.find((s) => shown.startsWith(" " + s + " ") || shown === " " + s);
+        assert.equal((at ? shown.slice(at.length + 1) : shown).trim(), bare, `${state} at ${cols} cols${collapsed ? ", collapsed" : ""}: "${shown}"`);
+      }
+    }
+  }
   // Operational, collapsed at the default 36 cells: the keys keep their place, the status gives way.
   p.ui.collapsed = true;
   p.ui.status = { state: "operational", at: Date.now() };

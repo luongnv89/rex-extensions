@@ -1230,11 +1230,12 @@ function header(cols) {
   // so its highlight never touches the text, and the last column left free.
   const room = cols - width(title) - width(refreshLabel) - 3;
   // Claude Code's status (#85) follows the title. A degraded, outage or maintenance state
-  // takes its room first; operational or unknown only what the rest leaves.
+  // takes its room first; operational or unknown only what the rest leaves, so the
+  // summary or "updated …" text reads as it would without it.
   const status = ui.status ? STATUS[ui.status.state] ?? STATUS.unknown : null;
   const urgent = Boolean(status) && ALERT.has(ui.status.state);
   const pick = (avail) => (status ? statusTexts(status).find((t) => width(t) + 1 <= avail) ?? "" : "");
-  // Named while what follows it fits beside it, else its mark alone, ahead of the rest.
+  // An alert: named while what follows it fits beside it, else its mark alone, ahead of the rest.
   const beside = (avail, rest) => pick(avail - rest) || pick(Math.min(avail, width(status.mark) + 1));
   // An alert leaves the keys' glyphs their room when it can, collapsed.
   let said = urgent ? beside(room, ui.collapsed ? width(COLLAPSED_KEYS[1]) + 2 : 0) : "";
@@ -1253,15 +1254,15 @@ function header(cols) {
     const [words, glyphs] = COLLAPSED_KEYS;
     keys = width(info) + 2 + width(words) <= infoRoom ? words : width(glyphs) <= infoRoom ? glyphs : "";
     if (keys) infoRoom -= width(keys) + 2;
-    if (status && !urgent) said = beside(infoRoom, width(info));
-    if (!urgent && said) infoRoom -= width(said) + 1;
     const net = `${info} · net ${label(s.net, (n) => `↓${shortBytes(n.rx)} ↑${shortBytes(n.tx)}`)}`;
     if (width(net) <= infoRoom) info = net;
+    if (status && !urgent) said = pick(infoRoom - width(info));
+    if (!urgent && said) infoRoom -= width(said) + 1;
   } else {
     const times = ui.profiles.map((p) => p.updatedAt).filter(Boolean).map(Date.parse).filter(Number.isFinite);
     if (ui.lastLive && now - ui.lastLive < 60000) info = "updated just now";
     else if (times.length) info = `updated ${ago(new Date(Math.max(...times)).toISOString(), now)}`;
-    if (status && !urgent) said = beside(infoRoom, width(info));
+    if (status && !urgent) said = pick(infoRoom - width(info));
     if (!urgent && said) infoRoom -= width(said) + 1;
   }
   const sw = said ? width(said) + 1 : 0;
