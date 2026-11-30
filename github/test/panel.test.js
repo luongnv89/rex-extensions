@@ -6957,6 +6957,7 @@ test("the status is read again once a minute old, while the tab shows a github.c
 test("the status shows for a github.com repo while gh can't read it, and not for GitLab or GitHub Enterprise (#86)", async (t) => {
   t.after(() => Object.assign(ui, { host: null, status: null, statusing: false }));
   await loadForge(t);
+  ui.repo.url = "https://github.com/o/p";
   ui.status = { state: "major", at: Date.now() };
   assert.match(screenAt(60, 24, draw)[0], /^ o\/p +✕ Outage $/);
   // gh can't read the repo (in an outage, say): the lists go, the status stays.
