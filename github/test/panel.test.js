@@ -6993,7 +6993,9 @@ test("with GitHub's status, the header fits at 60, 47, 46, 28 and 22 cells and i
       [22, " ☑ Auto-pil…  ⚙  ↻  ↗"],
     ]) {
       const lines = header(cols, 24);
-      assert.equal(lines[0], " o/p" + " ".repeat(cols - 5 - width(shown)) + shown + " ", `${state} ${cols}`);
+      // At 22 the word and the spinner's kept cells don't both fit beside "o/p": the mark alone.
+      const said = width("o/p") + width(shown) + 5 <= cols ? shown : shown.split(" ")[0];
+      assert.equal(lines[0], " o/p" + " ".repeat(cols - 5 - width(said)) + said + " ", `${state} ${cols}`);
       assert.equal(lines[TOOLS].trimEnd(), tools, `${state} ${cols}`);
       assert.ok(lines[TOOLS + 1].startsWith("─"), `${state} ${cols}`);
     }
@@ -7018,4 +7020,35 @@ test("with GitHub's status, the header fits at 60, 47, 46, 28 and 22 cells and i
   // With the spinner too.
   ui.loading = true;
   for (const [cols, rows] of [[60, 24], [28, 24], [22, 24], [60, 11], [22, 11]]) assert.match(header(cols, rows)[0], /▲/, `${cols}x${rows}`);
+  // A pane too narrow to keep a cell for the name beside the mark, a spinner and the
+  // bare icons: no mark, the icons still ending line 0, idle or not.
+  for (const loading of [false, true]) {
+    ui.loading = loading;
+    const line = header(19, 11)[0];
+    assert.ok(!line.includes("▲"), `loading ${loading}: ${line}`);
+    assert.ok(line.endsWith(" ☑  ⚙  ↻  ↗ "), `loading ${loading}: ${line}`);
+  }
+});
+
+test("the status says the same while the spinner runs, and the repo's name stays whole beside it (#86)", (t) => {
+  claudeHome(t);
+  onGitHub(t);
+  ui.repo.name = "luongnv89/rex-extensions";
+  ui.status = { state: "major", at: Date.now() };
+  const drawn = [false, true].map((loading) => {
+    ui.loading = loading;
+    const line = screenAt(36, 24, draw)[0];
+    assert.ok(width(line) <= 36, line);
+    assert.ok(line.includes("luongnv89/rex-extensions") && !line.includes("…"), `loading ${loading}: ${line}`);
+    return line.replace(/[\s⠀-⣿]+$/, "").split(/\s+/).pop();
+  });
+  // 24 + 8 + 5 > 36: the mark alone, both times.
+  assert.deepEqual(drawn, ["✕", "✕"]);
+  // Wide enough for the word with the spinner's cells kept: the word, both times.
+  ui.repo.name = "o/p";
+  const wide = [false, true].map((loading) => {
+    ui.loading = loading;
+    return screenAt(36, 24, draw)[0];
+  });
+  for (const l of wide) assert.ok(l.includes("✕ Outage") && l.includes("o/p"), l);
 });

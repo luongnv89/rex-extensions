@@ -1767,8 +1767,9 @@ function draw() {
   if (tools.row) {
     // The buttons on a row of their own, labelled while they fit: the repo keeps line 1.
     // The status is named while the repo's whole name fits beside it, else its mark alone.
+    // The spinner's 2 cells are kept for it either way, so the choice holds while it runs.
     const named = status && `${status.mark} ${status.word}`;
-    const said = !status ? "" : width(name) + width(named) + 3 <= cols ? named : status.mark;
+    const said = !status ? "" : width(name) + width(named) + 3 + 2 <= cols ? named : status.mark;
     const sw = said ? width(said) + 1 : 0;
     const title = fit(name, cols - 2 - sw - (spin ? 2 : 0));
     const gap = " ".repeat(Math.max(0, cols - 1 - width(title) - sw - (spin ? 2 : 0)));
