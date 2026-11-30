@@ -940,3 +940,162 @@ test("accounts are ordered by weekly use, least first, with API-key profiles las
   assert.deepEqual(p.parse(doc).map((r) => r.index), [1, 2, 3, 4, 5, 6]);
   assert.equal(p.parse(doc)[0].name, "api");
 });
+
+// ── Claude Code's status in the title line (#85) ────────────────────────────
+
+const comps = (status, name = "Claude Code") => ({ components: [{ name: "claude.ai", status: "major_outage" }, { name, status }] });
+const answer = (body, { ok = true, raw = false } = {}) => ({
+  ok, status: ok ? 200 : 503,
+  json: async () => { if (raw) throw new SyntaxError("Unexpected token <"); return body; },
+  body: { cancel: async () => {} },
+});
+// A stand-in for status.claude.com, and a quiet stdout for the draw() each read ends with.
+function withStatusPage(t, respond) {
+  const fetch = globalThis.fetch, write = process.stdout.write;
+  const calls = [];
+  globalThis.fetch = async (url, opts) => { calls.push({ url, opts }); return respond(url, opts); };
+  process.stdout.write = () => true;
+  t.after(() => { globalThis.fetch = fetch; process.stdout.write = write; });
+  withUi(t, { status: null, statusing: false, collapsed: false, profiles: p.parse(DOC), stats: STATES.read, refreshing: false, flash: null, loaded: true });
+  return calls;
+}
+const sgrOf = (line, text) => { const i = line.indexOf(text); return i < 0 ? null : line.slice(0, i).match(/\x1b\[([0-9;]+)m$/)?.[1]; };
+
+test("the title line names Claude Code's status from its component, a mark and colour of its own for each state (#85)", async (t) => {
+  let state = "operational";
+  const calls = withStatusPage(t, () => answer(comps(state)));
+  const want = {
+    operational: ["●", "Claude Code operational", "32"],
+    degraded_performance: ["▲", "Claude Code degraded", "33"],
+    partial_outage: ["✕", "Claude Code partial outage", "31"],
+    major_outage: ["✕", "Claude Code outage", "31"],
+    under_maintenance: ["◆", "Claude Code maintenance", "36"],
+  };
+  for (const [s, [mark, words, colour]] of Object.entries(want)) {
+    state = s;
+    p.ui.status = null;
+    await p.fetchStatus();
+    assert.equal(p.ui.status.state, s);
+    const line = p.header(120);
+    assert.match(strip(line), new RegExp(`^ ▾ mcc usage ${mark} ${words} `), s);
+    assert.equal(sgrOf(line, `${mark} ${words}`), colour, `${s} is drawn in its colour`);
+  }
+  assert.equal(calls.at(-1).url, "https://status.claude.com/api/v2/components.json");
+  assert.ok(calls.at(-1).opts.signal, "the read gives up after a timeout");
+  // Outages and degraded service look unlike the normal state, colour aside.
+  assert.notEqual(want.operational[0], want.degraded_performance[0]);
+  assert.notEqual(want.operational[0], want.major_outage[0]);
+});
+
+test("Claude Code's status reads unknown, and the panel still draws, when status.claude.com can't say (#85)", async (t) => {
+  let respond;
+  withStatusPage(t, (...a) => respond(...a));
+  const cases = {
+    "HTTP 503": () => answer(null, { ok: false }),
+    "not JSON": () => answer(null, { raw: true }),
+    "null": () => answer(null),
+    "no components": () => answer({ page: {} }),
+    "no Claude Code component": () => answer({ components: [{ name: "claude.ai", status: "operational" }] }),
+    "a state it doesn't know": () => answer(comps("on_fire")),
+    "refused": () => Promise.reject(new TypeError("fetch failed")),
+    "timed out": () => Promise.reject(new DOMException("The operation was aborted due to timeout", "TimeoutError")),
+  };
+  for (const [name, r] of Object.entries(cases)) {
+    respond = r;
+    p.ui.status = { state: "operational", at: 0 };
+    await p.fetchStatus();
+    assert.equal(p.ui.status.state, "unknown", name);
+    const line = p.header(120);
+    assert.match(strip(line), /^ ▾ mcc usage \? Claude Code status unknown /, name);
+    assert.equal(sgrOf(line, "? Claude Code status unknown"), "90", `${name}: dim`);
+    assert.match(strip(line), /↻ refresh/, `${name}: the refresh button is still there`);
+  }
+  // The rest of the panel draws as before.
+  let frame = "";
+  process.stdout.write = (s) => { frame += s; return true; };
+  p.draw();
+  const text = strip(frame);
+  for (const name of ["default", "work", "old"]) assert.match(text, new RegExp(name), `${name}'s row is drawn`);
+  // And a Node without fetch reads unknown too.
+  globalThis.fetch = undefined;
+  p.ui.status = null;
+  await p.fetchStatus();
+  assert.equal(p.ui.status.state, "unknown");
+});
+
+test("Claude Code's status is read at start, again once a minute old, and one read at a time (#85)", async (t) => {
+  let state = "operational";
+  const calls = withStatusPage(t, () => answer(comps(state)));
+  await p.pollStatus();
+  assert.equal(calls.length, 1, "read when there's none yet");
+  const at = p.ui.status.at;
+  await p.pollStatus(at + p.STATUS_POLL - 1);
+  assert.equal(calls.length, 1, "not again within a minute");
+  state = "major_outage";
+  await p.pollStatus(at + p.STATUS_POLL);
+  assert.equal(calls.length, 2, "again once a minute old");
+  assert.match(strip(p.header(120)), /Claude Code outage/, "the title line follows the change");
+  // A read that's still running isn't doubled.
+  let release;
+  globalThis.fetch = async () => { calls.push({}); await new Promise((r) => { release = r; }); return answer(comps("operational")); };
+  p.ui.status = null;
+  const first = p.pollStatus(), second = p.pollStatus();
+  await second;
+  release();
+  await first;
+  assert.equal(calls.length, 3);
+  assert.equal(p.ui.status.state, "operational");
+});
+
+test("the status fits the title line: named where there's room, its mark alone, or gone; an outage before the keys (#85)", (t) => {
+  withStatusPage(t, () => answer(comps("operational")));
+  for (const collapsed of [false, true]) {
+    p.ui.collapsed = collapsed;
+    for (const state of [...Object.keys(STATES_OF_STATUS), "unknown"]) {
+      p.ui.status = { state, at: Date.now() };
+      for (const cols of [24, 28, 32, 36, 40, 50, 60, 72, 80, 120, 200]) {
+        const line = p.header(cols), text = strip(line);
+        const where = `${state} at ${cols} cols${collapsed ? ", collapsed" : ""}: "${text}"`;
+        assert.ok(p.width(text) <= cols, where);
+        const label = text.indexOf("↻ refresh");
+        assert.ok(label > 0, `${where}: the refresh button is drawn`);
+        // The status sits right after the title and isn't on the refresh button.
+        const mark = text.indexOf(STATES_OF_STATUS[state] ?? "?", 12);
+        if (mark === 13) assert.ok(!p.ui.buttons.some((b) => b.action === p.refresh && mark >= b.from && mark < b.to), `${where}: the status isn't the refresh button`);
+        const toggle = p.ui.buttons.find((b) => b.row === 0 && b.from === 0);
+        const button = p.ui.buttons.find((b) => b.row === 0 && label >= b.from && label < b.to);
+        assert.ok(button && toggle.to <= button.from, `${where}: the caret still collapses`);
+      }
+    }
+  }
+  // Operational or unknown never takes room from the summary or "updated …" text.
+  const infoOf = (cols) => strip(p.header(cols)).replace(/^ [▸▾] mcc usage/, "").replace(/ +↻ refresh +$/, "");
+  for (const collapsed of [false, true]) {
+    p.ui.collapsed = collapsed;
+    for (const cols of [24, 28, 32, 36, 40, 44, 47, 50, 60, 72, 80, 120, 200]) {
+      p.ui.status = null;
+      const bare = infoOf(cols).trim();
+      for (const state of ["operational", "unknown"]) {
+        p.ui.status = { state, at: Date.now() };
+        const shown = infoOf(cols);
+        const said = state === "operational" ? ["● Claude Code operational", "● Operational", "●"] : ["? Claude Code status unknown", "? Status unknown", "?"];
+        const at = said.find((s) => shown.startsWith(" " + s + " ") || shown === " " + s);
+        assert.equal((at ? shown.slice(at.length + 1) : shown).trim(), bare, `${state} at ${cols} cols${collapsed ? ", collapsed" : ""}: "${shown}"`);
+      }
+    }
+  }
+  // Operational, collapsed at the default 36 cells: the keys keep their place, the status gives way.
+  p.ui.collapsed = true;
+  p.ui.status = { state: "operational", at: Date.now() };
+  assert.match(strip(p.header(36)), / c▸ r↻ q✕ +↻ refresh/);
+  // An outage there takes the room first.
+  p.ui.status = { state: "major_outage", at: Date.now() };
+  assert.match(strip(p.header(36)), /^ ▸ mcc usage ✕/);
+  // Expanded, the status is named and "updated …" still shows at the default width.
+  p.ui.collapsed = false;
+  p.ui.status = { state: "operational", at: Date.now() };
+  const mid = strip(p.header(60));
+  assert.match(mid, /^ ▾ mcc usage ● (Claude Code )?[Oo]perational /, mid);
+  assert.match(mid, /updated/, mid);
+});
+const STATES_OF_STATUS = { operational: "●", degraded_performance: "▲", partial_outage: "✕", major_outage: "✕", under_maintenance: "◆" };
