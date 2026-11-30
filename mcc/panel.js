@@ -40,6 +40,12 @@ const STALE = 3600000;
 // and no command that reads them may run into the next sample.
 const STATS = 5000;
 const STATS_TIMEOUT = 4000;
+// Claude Code's own status (#85): its component on status.claude.com, read again once
+// the last answer is STATUS_POLL old, and given up on after STATUS_TIMEOUT.
+const STATUS_URL = "https://status.claude.com/api/v2/components.json";
+const STATUS_COMPONENT = "claude code";
+const STATUS_POLL = 60000;
+const STATUS_TIMEOUT = 10000;
 // The online and disk activity dots on a narrow stats line blink on and off at this pace.
 const BLINK = 1000;
 // A refresh spins at least this long, so a quick one is still seen, and then says
@@ -810,6 +816,10 @@ const ui = {
   ioBase: null,
   sampling: false,
   here: null,        // the profile mcc would start in your pane's folder, or null (#64)
+  // Claude Code's status (#85): { state, at }, a STATUS key and when it was read; null
+  // until the first read. statusing while a read runs.
+  status: null,
+  statusing: false,
 };
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 let mcc = null;
@@ -1138,6 +1148,55 @@ async function toggleCollapsed() {
   draw();
 }
 
+// ── Claude Code's status ────────────────────────────────────────────────────
+
+// Claude Code's status (#85), by its component's status on status.claude.com: a glyph
+// of its own for each kind of state, so it reads without color too.
+const STATUS = {
+  operational: { mark: "●", word: "Operational", style: green },
+  degraded_performance: { mark: "▲", word: "Degraded", style: yellow },
+  partial_outage: { mark: "✕", word: "Partial outage", style: red },
+  major_outage: { mark: "✕", word: "Outage", style: red },
+  under_maintenance: { mark: "◆", word: "Maintenance", style: accent },
+  unknown: { mark: "?", word: "Status unknown", style: dim },
+};
+// The states that take the title line's room ahead of the summary and the keys.
+const ALERT = new Set(["degraded_performance", "partial_outage", "major_outage", "under_maintenance"]);
+
+// The ways to say a status, longest first: it names Claude Code where there's room.
+const statusTexts = (s) => [`${s.mark} Claude Code ${s.word.toLowerCase()}`, `${s.mark} ${s.word}`, s.mark];
+
+// Reads the Claude Code component's status into ui.status: "unknown" when the page
+// has no such component, names a state STATUS doesn't list, fails, doesn't answer in
+// STATUS_TIMEOUT, or Node has no fetch. It never throws, so a tick can leave it unawaited.
+async function fetchStatus() {
+  if (ui.statusing) return;
+  ui.statusing = true;
+  let state = "unknown";
+  try {
+    if (typeof globalThis.fetch === "function") {
+      const r = await globalThis.fetch(STATUS_URL, { signal: AbortSignal.timeout(STATUS_TIMEOUT) });
+      if (r.ok) {
+        const list = (await r.json())?.components;
+        const c = Array.isArray(list) ? list.find((x) => typeof x?.name === "string" && x.name.trim().toLowerCase() === STATUS_COMPONENT) : null;
+        if (typeof c?.status === "string" && Object.hasOwn(STATUS, c.status)) state = c.status;
+      } else await r.body?.cancel();
+    }
+  } catch {
+    // Offline, refused, timed out or not JSON: the title line says the status is unknown.
+  }
+  ui.status = { state, at: Date.now() };
+  ui.statusing = false;
+  draw();
+}
+
+// Reads the status when there's none yet or it's STATUS_POLL old: at start, then on
+// each stats tick, collapsed or not.
+function pollStatus(now = Date.now()) {
+  if (ui.status && now - ui.status.at < STATUS_POLL) return;
+  return fetchStatus();
+}
+
 // ── Draw ────────────────────────────────────────────────────────────────────
 
 // Lines under the table: why an account couldn't be read, and what to run.
@@ -1170,7 +1229,16 @@ function header(cols) {
   // The info text's room: a space after the title, one plain space before the button
   // so its highlight never touches the text, and the last column left free.
   const room = cols - width(title) - width(refreshLabel) - 3;
-  let info = "", keys = "", infoRoom = room;
+  // Claude Code's status (#85) follows the title. A degraded, outage or maintenance state
+  // takes its room first; operational or unknown only what the rest leaves.
+  const status = ui.status ? STATUS[ui.status.state] ?? STATUS.unknown : null;
+  const urgent = Boolean(status) && ALERT.has(ui.status.state);
+  const pick = (avail) => (status ? statusTexts(status).find((t) => width(t) + 1 <= avail) ?? "" : "");
+  // Named while what follows it fits beside it, else its mark alone, ahead of the rest.
+  const beside = (avail, rest) => pick(avail - rest) || pick(Math.min(avail, width(status.mark) + 1));
+  // An alert leaves the keys' glyphs their room when it can, collapsed.
+  let said = urgent ? beside(room, ui.collapsed ? width(COLLAPSED_KEYS[1]) + 2 : 0) : "";
+  let info = "", keys = "", infoRoom = room - (said ? width(said) + 1 : 0);
   if (ui.collapsed) {
     // Collapsed, the title line carries the peaks and the machine's CPU and memory,
     // and its network when there's room.
@@ -1183,28 +1251,34 @@ function header(cols) {
     parts.push(`cpu ${pct(s.cpu)}`, `mem ${pct(s.mem && memPercent(s.mem))}`);
     info = parts.join(" · ");
     const [words, glyphs] = COLLAPSED_KEYS;
-    keys = width(info) + 2 + width(words) <= room ? words : width(glyphs) <= room ? glyphs : "";
+    keys = width(info) + 2 + width(words) <= infoRoom ? words : width(glyphs) <= infoRoom ? glyphs : "";
     if (keys) infoRoom -= width(keys) + 2;
+    if (status && !urgent) said = beside(infoRoom, width(info));
+    if (!urgent && said) infoRoom -= width(said) + 1;
     const net = `${info} · net ${label(s.net, (n) => `↓${shortBytes(n.rx)} ↑${shortBytes(n.tx)}`)}`;
     if (width(net) <= infoRoom) info = net;
   } else {
     const times = ui.profiles.map((p) => p.updatedAt).filter(Boolean).map(Date.parse).filter(Number.isFinite);
     if (ui.lastLive && now - ui.lastLive < 60000) info = "updated just now";
     else if (times.length) info = `updated ${ago(new Date(Math.max(...times)).toISOString(), now)}`;
+    if (status && !urgent) said = beside(infoRoom, width(info));
+    if (!urgent && said) infoRoom -= width(said) + 1;
   }
+  const sw = said ? width(said) + 1 : 0;
   const infoText = [infoRoom > 6 ? fit(info, infoRoom) : "", keys].filter(Boolean).join("  ");
   // A roomier button when the line has the space for it.
-  if (room - width(infoText) >= 2) refreshLabel = `  ${refreshText}  `;
+  if (room - sw - width(infoText) >= 2) refreshLabel = `  ${refreshText}  `;
   const sep = infoText ? " " : "";
-  const gap = Math.max(1, cols - width(title) - width(infoText) - sep.length - width(refreshLabel) - 1);
+  const gap = Math.max(1, cols - width(title) - sw - width(infoText) - sep.length - width(refreshLabel) - 1);
   ui.buttons.push({ row: 0, from: 0, to: width(title) + 1, action: toggleCollapsed });
   // Expanded, the button, the "updated …" text before it and the rest of the row all
   // refresh: a one-row button is an easy target to miss. Collapsed, it starts at the
   // label, so a click on the summary expands the panel instead.
-  const at = width(title) + gap + width(infoText) + sep.length;
-  const from = ui.collapsed ? at : Math.max(width(title) + 2, at - width(infoText) - sep.length - 2);
+  // The status isn't a button: a click on it falls through to expand or collapse.
+  const at = width(title) + sw + gap + width(infoText) + sep.length;
+  const from = ui.collapsed ? at : Math.max(width(title) + sw + 2, at - width(infoText) - sep.length - 2);
   ui.buttons.push({ row: 0, from, to: Math.max(cols, at + width(refreshLabel)), action: refresh });
-  return bold(title) + " ".repeat(gap) + dim(infoText) + sep + refreshColor(refreshLabel);
+  return bold(title) + (said ? " " + status.style(said) : "") + " ".repeat(gap) + dim(infoText) + sep + refreshColor(refreshLabel);
 }
 
 const FOOTER = [{ text: " r refresh", action: () => refresh() }, { text: "c collapse", action: () => toggleCollapsed() }, { text: "q close", action: () => quit() }, { text: "d details", action: () => toggleDetails() }];
@@ -1308,6 +1382,8 @@ function main() {
   setInterval(() => { if (!ui.refreshing) load(); }, POLL);
   // Sampled while collapsed too: the title line shows CPU and memory then.
   setInterval(sampleStats, STATS);
+  // Claude Code's status (#85): the tick only reads once the last answer is a minute old.
+  setInterval(() => pollStatus(), STATS);
   // The dots blink once a second; nothing redraws for them when none is shown.
   setInterval(() => { if (dotBlinks(process.stdout.columns || 60)) { ui.blink = !ui.blink; draw(); } }, BLINK);
 
@@ -1316,6 +1392,7 @@ function main() {
 
   draw();
   sampleStats();
+  pollStatus();
   load().then(resize).then(draw);
   // After load() has looked for mcc, which it does before its first await.
   follow();
@@ -1330,4 +1407,6 @@ else module.exports = {
   parseHere, follow, load, refresh, resetHere: () => { target = null; hereDir = null; locating = false; lookups++; ui.here = null; mcc = null; },
   parseProcStat, cpuPercent, parseMeminfo, parseVmStat, parseNetDev, parseNetstat, parseDiskstats, parseIoreg, rate, step, formatBytes, formatRate, shortBytes, formatPair, memPercent, diskPercent, parseStatfs, readDisk, readout, label,
   cpuTimes, readStats, applyStats, resetStats, statsRows, statsParts, dotBlinks, isOnline, readOnline, header, refreshButton, footerButtons,
+  // Claude Code's status in the title line (#85): one read, and the tick that decides on one.
+  fetchStatus, pollStatus, STATUS_POLL, STATUS_URL,
 };
