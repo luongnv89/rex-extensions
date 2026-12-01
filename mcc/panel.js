@@ -594,10 +594,12 @@ function bar(pct, w) {
   return tone(pct)("█".repeat(filled)) + dim("░".repeat(w - filled));
 }
 
-// One window's cell. `bw` is the bar width (0 for none); `reset` adds the countdown.
+// One window's cell. `label` is "5h", "1d" or "wk" (null for none: a narrow pane
+// drops them, as the first window is always first); `bw` is the bar width (0 for
+// none); `reset` adds the countdown.
 // Widths: label 3 + bar (bw + 1) + percent 4 + flag 2 + countdown 6 (+1).
 function cell(label, w, bw, reset, now) {
-  let out = dim(label + " ");
+  let out = label ? dim(label + " ") : "";
   if (!w) {
     if (bw) out += dim("·".repeat(bw)) + " ";
     out += dim(padStart("—", 4)) + "  ";
@@ -610,7 +612,9 @@ function cell(label, w, bw, reset, now) {
   if (reset) out += " " + dim(padEnd(until(w.resetsAt, now), 6));
   return out;
 }
-const cellWidthFor = (bw, reset) => 3 + (bw ? bw + 1 : 0) + 6 + (reset ? 7 : 0);
+const cellWidthFor = (bw, reset, labels = true) => (labels ? 3 : 0) + (bw ? bw + 1 : 0) + 6 + (reset ? 7 : 0);
+// Both windows' cells and the gap between them, as a row lays them out.
+const windowsWidth = (l) => 2 + cellWidthFor(l.bw, l.reset, l.labels !== false) + cellWidthFor(l.bw, l.reset || l.resetWeek, l.labels !== false);
 
 // The window a row shows first: the 5-hour one, or Devin's daily one.
 const firstWindow = (p) => (p.provider === "devin" ? ["1d", p.day] : ["5h", p.five]);
@@ -639,8 +643,11 @@ function extraCells(p, x, now) {
 }
 
 // How a row is laid out at `cols`: the widest that fits, dropping the extra columns,
-// then bars, then the countdown. `indexWidth` is the width of the widest account
-// number; `extras` (from extrasFor) the extra columns there's data for.
+// then bars, then the "5h" and "wk" labels (the first window is always first), then
+// the 5-hour countdown, then the weekly one. So the narrowest rows are the name and
+// the two percents, and the weekly reset is the first thing back as the pane widens.
+// `indexWidth` is the width of the widest account number; `extras` (from extrasFor)
+// the extra columns there's data for.
 function columns(cols, nameWidth, indexWidth = 1, extras = null) {
   const lead = indexWidth + 1; // the account number and the space after it
   const fixed = 1 + lead + nameWidth + 2 + 2 + 2; // indent, number, name, gap, gap between windows, marker
@@ -649,14 +656,18 @@ function columns(cols, nameWidth, indexWidth = 1, extras = null) {
     const bw = Math.min(20, Math.floor(room / 2) - 1);
     if (bw >= EXTRAS_MIN_BAR) return { indexWidth, nameWidth, bw, reset: true, extras: { active: extras.active, login: extras.login } };
   }
-  for (const reset of [true, false]) {
-    const room = cols - fixed - 2 * cellWidthFor(0, reset);
-    const bw = Math.min(20, Math.floor(room / 2) - 1);
-    if (bw >= 4) return { indexWidth, nameWidth, bw, reset };
-    if (room >= 0 && reset) return { indexWidth, nameWidth, bw: 0, reset };
+  const room = cols - fixed - 2 * cellWidthFor(0, true);
+  const bw = Math.min(20, Math.floor(room / 2) - 1);
+  if (bw >= 4) return { indexWidth, nameWidth, bw, reset: true, labels: true };
+  if (room >= 0) return { indexWidth, nameWidth, bw: 0, reset: true, labels: true };
+  // No labels: both countdowns, then only the weekly one, then neither.
+  for (const [reset, resetWeek] of [[true, true], [false, true]]) {
+    const l = { indexWidth, nameWidth, bw: 0, reset, resetWeek, labels: false };
+    if (cols - fixed + 2 - windowsWidth(l) >= 0) return l;
   }
-  const room = cols - fixed - 2 * cellWidthFor(0, false);
-  if (nameWidth + room >= 4) return { indexWidth, nameWidth: nameWidth + Math.min(0, room), bw: 0, reset: false };
+  const bare = { indexWidth, nameWidth, bw: 0, reset: false, resetWeek: false, labels: false };
+  const left = cols - fixed + 2 - windowsWidth(bare);
+  if (nameWidth + left >= 4) return { ...bare, nameWidth: nameWidth + Math.min(0, left) };
   // Too narrow for two cells: "1 name 12/81%!" (the 5-hour, then the weekly percent).
   return { indexWidth, nameWidth: Math.max(1, Math.min(nameWidth, cols - 14 - lead)), compact: true };
 }
@@ -703,7 +714,7 @@ function spendCells(p, layout, now) {
   const pct = spendPercent(p);
   const color = pct == null ? (p.cost == null ? dim : (x) => x) : tone(Math.round(pct));
   if (layout.compact) return " " + color(spendText(p, 10));
-  const span = 2 + 2 * cellWidthFor(layout.bw, layout.reset);
+  const span = windowsWidth(layout);
   let out = dim("api ");
   let room = span - 4;
   // "api " is a column wider than "5h ", so the bar is a column shorter: it ends
@@ -732,12 +743,14 @@ function row(p, layout, issue, now = Date.now(), here = null) {
   }
   const extras = layout.extras ? extraCells(p, layout.extras, now) : "";
   if (p.status !== "ok" && !first && !p.week) {
-    const span = 2 + 2 * cellWidthFor(layout.bw, layout.reset);
+    const span = windowsWidth(layout);
     // As wide as a row's two windows, so the columns after it line up.
     return `${label}  ${dim(padEnd(fit(reasonText(p.reason), span - 2), span))}${extras}${marker}`;
   }
   const stale = isStale(p, now) ? dim(` ${ago(p.updatedAt, now)}`) : "";
-  return `${label}  ${cell(firstLabel, first, layout.bw, layout.reset, now)}  ${cell("wk", p.week, layout.bw, layout.reset, now)}${extras}${marker}${stale}`;
+  const labels = layout.labels !== false;
+  const cells = `${cell(labels ? firstLabel : null, first, layout.bw, layout.reset, now)}  ${cell(labels ? "wk" : null, p.week, layout.bw, layout.reset || layout.resetWeek, now)}`;
+  return `${label}  ${cells}${extras}${marker}${stale}`;
 }
 
 // The highest percent of one window across accounts, for the collapsed header.
