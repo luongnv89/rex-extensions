@@ -68,6 +68,32 @@ test("wide rows carry bars and countdowns, narrow ones drop them", () => {
   assert.match(narrow, /12%.*81%!/);
 });
 
+test("a narrow pane drops the labels, then the 5-hour countdown, then the weekly one", () => {
+  const [r, w] = p.parse(DOC);
+  const at = (cols) => strip(p.row(r, p.columns(cols, 7), null, NOW));
+  // Labels and both countdowns, no bars.
+  assert.match(at(50), /default +5h +12% +3h40 +wk +81%! +5d16h/);
+  // No labels: the first window is always first.
+  assert.match(at(42), /default +12% +3h40 +81%! +5d16h/);
+  assert.doesNotMatch(at(42), /5h|wk/);
+  // The weekly reset outlasts the 5-hour one.
+  assert.match(at(36), /default +12% +81%! +5d16h/);
+  assert.doesNotMatch(at(36), /3h40/);
+  // Narrowest columns: the name and the two percents.
+  assert.match(at(28), /^ 1 default +12% +81%! *$/);
+  // The columns line up when a window is missing.
+  const l = p.columns(42, 7);
+  assert.equal(strip(p.row(w, l, null, NOW)).indexOf("96%"), at(42).indexOf("81%"));
+  // Every step of the ladder is reached on the way down, in order.
+  const steps = [];
+  for (let cols = 120; cols >= 16; cols--) {
+    const x = p.columns(cols, 7);
+    const s = x.compact ? "compact" : x.bw ? "bars" : x.labels ? "labels" : x.reset ? "both" : x.resetWeek ? "week" : "bare";
+    if (steps.at(-1) !== s) steps.push(s);
+  }
+  assert.deepEqual(steps, ["bars", "labels", "both", "week", "bare", "compact"]);
+});
+
 test("each row starts with the account's number", () => {
   const rows = p.parse(DOC);
   assert.deepEqual(rows.map((r) => r.index), [1, 2, 3]);
@@ -862,7 +888,7 @@ test("an API-key profile's row shows its spend in place of the windows, at every
 });
 
 test("a compact API-key row marks 80% and 95% of the budget with ! and !!, not by color alone", () => {
-  const compact = p.columns(26, 7);
+  const compact = p.columns(24, 7);
   assert.equal(compact.compact, true);
   const text = (usage) => strip(p.row(apiRow(usage), compact, null, NOW));
   // No room for "(82%!)" in 10 columns: the marker the subscription rows have.
