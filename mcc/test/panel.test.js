@@ -41,6 +41,22 @@ test("until and ago format durations", () => {
   assert.equal(p.ago("2026-11-03T21:58:00Z", NOW), "2m ago");
 });
 
+test("countdown colours days, hours and minutes apart", () => {
+  const D = (t) => `\x1b[35m${t}\x1b[0m`, H = (t) => `\x1b[36m${t}\x1b[0m`, M = (t) => `\x1b[90m${t}\x1b[0m`;
+  assert.equal(p.countdown("5d16h"), D("5d") + H("16h"));
+  assert.equal(p.countdown("3h05"), H("3h") + M("05"));
+  assert.equal(p.countdown("42m"), M("42m"));
+  assert.equal(p.countdown("now"), M("now"));
+  assert.equal(p.countdown(""), M(""));
+});
+
+test("a row's countdowns keep their colours and width", () => {
+  const w = { percent: 81, resetsAt: "2026-11-09T01:00:00Z" };
+  const out = p.cell(null, w, 0, true, NOW);
+  assert.ok(out.includes("\x1b[35m5d\x1b[0m\x1b[36m3h\x1b[0m"), "days magenta, hours cyan");
+  assert.equal(p.width(strip(out)), p.cellWidthFor(0, true, false));
+});
+
 test("flags follow mcc's 80% and 95% thresholds", () => {
   assert.equal(p.flag(79), "");
   assert.equal(p.flag(80), "!");
