@@ -61,7 +61,7 @@ const HERE_TIMEOUT = 3000;
 
 const ESC = "\x1b[";
 const sgr = (code) => (text) => `${ESC}${code}m${text}${ESC}0m`;
-const bold = sgr("1"), dim = sgr("90"), green = sgr("32"), red = sgr("31"), yellow = sgr("33"), accent = sgr("36"), invert = sgr("7");
+const bold = sgr("1"), dim = sgr("90"), green = sgr("32"), red = sgr("31"), yellow = sgr("33"), accent = sgr("36"), magenta = sgr("35"), invert = sgr("7");
 
 // Display width of one code point: 0 for combining marks, 2 for wide CJK and emoji.
 function cellWidth(cp) {
@@ -554,6 +554,15 @@ function until(iso, now = Date.now()) {
   return `${Math.floor(h / 24)}d${h % 24}h`;
 }
 
+// A countdown from until(), each unit in its own colour so days and hours don't
+// blur together (5d16h vs 16h05): days magenta, hours cyan, minutes dim. Anything
+// else (now, empty) stays dim.
+function countdown(text) {
+  const m = /^(\d+d)?(\d+h)?(\d+m?)?$/.exec(text);
+  if (!text || !m) return dim(text);
+  return (m[1] ? magenta(m[1]) : "") + (m[2] ? accent(m[2]) : "") + (m[3] ? dim(m[3]) : "");
+}
+
 // Time since `iso`, short: now, 7m, 3h, 2d.
 function since(iso, now = Date.now()) {
   const s = (now - Date.parse(iso)) / 1000;
@@ -609,7 +618,7 @@ function cell(label, w, bw, reset, now) {
   const pct = Math.round(w.percent);
   if (bw) out += bar(pct, bw) + " ";
   out += tone(pct)(padStart(`${pct}%`, 4)) + tone(pct)(padEnd(flag(pct), 2));
-  if (reset) out += " " + dim(padEnd(until(w.resetsAt, now), 6));
+  if (reset) { const left = until(w.resetsAt, now); out += " " + countdown(left) + " ".repeat(Math.max(0, 6 - width(left))); }
   return out;
 }
 const cellWidthFor = (bw, reset, labels = true) => (labels ? 3 : 0) + (bw ? bw + 1 : 0) + 6 + (reset ? 7 : 0);
@@ -1414,7 +1423,7 @@ function main() {
 
 if (require.main === module) main();
 else module.exports = {
-  width, fit, clip, until, since, clock, ago, detailColumns, toggleDetails, flag, parse, ordered, loginCommand, liveIssues, spendTexts, extrasFor, extrasWidth, withLiveLogins, firstError, columns, row, cell, cellWidthFor, peak, splitAbove, firstLeaf, ratioFor, reasonText, findMcc, noticeLines, wantedRows, ui, draw,
+  width, fit, clip, until, countdown, since, clock, ago, detailColumns, toggleDetails, flag, parse, ordered, loginCommand, liveIssues, spendTexts, extrasFor, extrasWidth, withLiveLogins, firstError, columns, row, cell, cellWidthFor, peak, splitAbove, firstLeaf, ratioFor, reasonText, findMcc, noticeLines, wantedRows, ui, draw,
   // The panel's height after a drag (#55): fit it, when a drag settles, and a reset for tests.
   needsFit, resize, settleResize, refit, resetFit: () => { panes = null; fitted = null; full = null; fitting = false; },
   // Where you work (#64): the mark's source, one look, the cache read that asks again, and a reset for tests.
