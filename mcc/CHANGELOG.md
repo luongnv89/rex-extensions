@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.0 (2026-12-07)
+
 ### Added
 
 - **Countdowns coloured by unit.** Each reset countdown now shows its days in magenta, its hours in cyan and its minutes dim, so `5d16h` and `16h05` read apart at a glance. Before, the whole countdown was dim. `now` stays dim, and the columns keep their widths.

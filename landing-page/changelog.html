@@ -30,27 +30,58 @@
     <p class="meta">On <code>main</code>, not yet in a tagged release.</p>
     <h3>New</h3>
     <ul>
-      <li><strong>sshtab:</strong> a tab or split pane opened from one that's ssh'd into a machine connects to that machine too, with the same ssh options.</li>
-      <li><strong>sshtab:</strong> Claude Code sessions, and Codex, OpenCode, Cursor Agent and pi sessions started with a session id, resume in their panes and folders after Rex restarts.</li>
-      <li><strong>sshtab:</strong> Restore Agent Sessions in the command palette turns agent session restore off or on, apart from same-machine tabs.</li>
       <li><strong>tabs:</strong> the sidebar shows the machine in each session's name and the folder in each tab's name, including tabs that run ssh, and keeps the names you give them.</li>
-      <li><strong>mcc:</strong> a ► marks the profile <code>mcc run</code> would start in the folder of the pane you work in.</li>
-      <li><strong>mcc:</strong> API-key profiles show what mcc estimates they spent this month, with a bar against the budget when one is set.</li>
+      <li><strong>github:</strong> the panel header shows GitHub's own service status, so an outage is in view without leaving the terminal.</li>
     </ul>
     <h3>Improved</h3>
     <ul>
-      <li><strong>mcc:</strong> accounts are listed by weekly use, least first, as <code>mcc usage</code> sorts them.</li>
+      <li><strong>github:</strong> the profile form offers newer models for Devin and Mistral Vibe.</li>
     </ul>
     <h3>Fixed</h3>
     <ul>
-      <li><strong>github and mcc:</strong> the panels follow your pane and size themselves again under a Rex that sets only <code>REX_BLOCK</code>.</li>
-      <li><strong>mcc:</strong> the ► mark shows for a profile with an account label.</li>
-      <li><strong>mcc:</strong> a moved or upgraded mcc no longer leaves the panel stuck on old numbers.</li>
-      <li><strong>mcc:</strong> the panel stays tall enough for every account after you drag the border above it.</li>
+      <li><strong>github:</strong> the panel follows your pane and sizes itself again under a Rex that sets only <code>REX_BLOCK</code>.</li>
+    </ul>
+
+    <h2 id="mcc-0-2-0">mcc 0.2.0</h2>
+    <p class="meta">2026-12-07 · status, details and richer machine stats for the usage panel</p>
+    <h3>New</h3>
+    <ul>
+      <li>The title row shows Claude Code's own service status, so an outage is in view without leaving the terminal.</li>
+      <li>A details view, on <code>d</code>, shows when each account was last used, when its login runs out, how old its numbers are, and when each window resets.</li>
+      <li>A ► marks the profile <code>mcc run</code> would start in the folder of the pane you work in.</li>
+      <li>API-key profiles show what mcc estimates they spent this month, with a bar against the budget when one is set.</li>
+      <li>Devin accounts show their daily window and any overage balance.</li>
+      <li>A line under the title shows this machine's CPU, memory and disk use, network speed and disk read/write speed.</li>
+      <li>Each account has a number, and the collapsed title row names its keys.</li>
+    </ul>
+    <h3>Improved</h3>
+    <ul>
+      <li>Accounts are listed by weekly use, least first, as <code>mcc usage</code> sorts them.</li>
+      <li>Reset countdowns are coloured by unit, and a narrow pane keeps the reset times longer.</li>
+      <li>The panel opens under the GitHub panel when the tab has one.</li>
+    </ul>
+    <h3>Fixed</h3>
+    <ul>
+      <li>"updated …" now says when every account was last refreshed, not when one was last used.</li>
+      <li>The ► mark and the panel's height work again under a Rex that sets only <code>REX_BLOCK</code>.</li>
+      <li>The ► mark shows for a profile with an account label.</li>
+      <li>A moved or upgraded mcc no longer leaves the panel stuck on old numbers.</li>
+      <li>The panel stays tall enough for every account after you drag the border above it.</li>
+      <li>The refresh button is easier to hit, and the panel works in a session on a remote host.</li>
+    </ul>
+
+    <h2 id="sshtab-0-1-0">sshtab 0.1.0</h2>
+    <p class="meta">2026-12-07 · the first release of same-machine tabs</p>
+    <h3>New</h3>
+    <ul>
+      <li>A tab or split pane opened from one that's ssh'd into a machine connects to that machine too, with the same ssh options.</li>
+      <li>Claude Code sessions, and Codex, OpenCode, Cursor Agent and pi sessions started with a session id, resume in their panes and folders after Rex restarts.</li>
+      <li>Restore Agent Sessions in the command palette turns agent session restore off or on, apart from same-machine tabs.</li>
+      <li>Same-Machine Tabs in the command palette, or <code>cmd+alt+t</code>, turns same-machine tabs off or on.</li>
     </ul>
     <h3>Action needed</h3>
     <ul>
-      <li><strong>sshtab:</strong> if you installed its first version, which bound <code>cmd+t</code>, run <code>install.js</code> again to give <code>cmd+t</code> back to Rex's New Tab.</li>
+      <li>If you installed sshtab from <code>main</code> before this release and it bound <code>cmd+t</code>, run <code>install.js</code> again to give <code>cmd+t</code> back to Rex's New Tab.</li>
     </ul>
 
     <h2 id="github-0-1-0">github 0.1.0</h2>
