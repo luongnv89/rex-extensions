@@ -161,6 +161,15 @@ function parse(stdout) {
   }));
 }
 
+// When every account's usage was last looked up live: the top-level `refreshed_at`
+// of `mcc usage --json-v2` (mcc #169), as epoch ms, or null when mcc says there has
+// been none, sends something unreadable, or is too old to send the key.
+function parseRefreshedAt(stdout) {
+  const at = JSON.parse(stdout)?.refreshed_at;
+  const ms = typeof at === "string" ? Date.parse(at) : NaN;
+  return Number.isFinite(ms) ? ms : null;
+}
+
 // `mcc here`, run in a folder → the profile `mcc run` would start there, from its
 // first line: Here: `NAME` — REASON, or Here: `NAME` (LABEL) — REASON for a profile
 // with an account label (mcc 0.13, #75). Only a project default counts, set on that
@@ -824,7 +833,8 @@ const ui = {
   loaded: false,
   refreshing: false,
   flash: null,       // { ok, until }: how the last refresh went, shown on its button for a moment
-  lastLive: null,
+  lastLive: null,    // when this panel's last refresh succeeded (epoch ms)
+  refreshedAt: null, // when mcc says `mcc usage --all` last ran, from any caller (epoch ms)
   collapsed: false,
   details: false,    // the details view (d) instead of the bars
   top: 0,
@@ -867,6 +877,7 @@ async function load() {
   else {
     try {
       ui.profiles = ordered(withLiveLogins(parse(r.stdout)));
+      ui.refreshedAt = parseRefreshedAt(r.stdout);
       ui.error = null;
     } catch (e) { ui.error = firstError(r.stderr) || e.message; }
   }
@@ -1281,9 +1292,12 @@ function header(cols) {
     if (status && !urgent) said = pick(infoRoom - width(info));
     if (!urgent && said) infoRoom -= width(said) + 1;
   } else {
-    const times = ui.profiles.map((p) => p.updatedAt).filter(Boolean).map(Date.parse).filter(Number.isFinite);
-    if (ui.lastLive && now - ui.lastLive < 60000) info = "updated just now";
-    else if (times.length) info = `updated ${ago(new Date(Math.max(...times)).toISOString(), now)}`;
+    // When every account was last looked up live (#95), by this panel or by
+    // `mcc usage --all` anywhere else, never an account's own `updatedAt`: the
+    // statusline rewrites that while the account is in use. Unknown says nothing.
+    const last = Math.max(ui.refreshedAt ?? 0, ui.lastLive ?? 0);
+    if (last && now - last < 60000) info = "updated just now";
+    else if (last) info = `updated ${ago(new Date(last).toISOString(), now)}`;
     if (status && !urgent) said = pick(infoRoom - width(info));
     if (!urgent && said) infoRoom -= width(said) + 1;
   }
@@ -1423,7 +1437,7 @@ function main() {
 
 if (require.main === module) main();
 else module.exports = {
-  width, fit, clip, until, countdown, since, clock, ago, detailColumns, toggleDetails, flag, parse, ordered, loginCommand, liveIssues, spendTexts, extrasFor, extrasWidth, withLiveLogins, firstError, columns, row, cell, cellWidthFor, peak, splitAbove, firstLeaf, ratioFor, reasonText, findMcc, noticeLines, wantedRows, ui, draw,
+  width, fit, clip, until, countdown, since, clock, ago, detailColumns, toggleDetails, flag, parse, parseRefreshedAt, ordered, loginCommand, liveIssues, spendTexts, extrasFor, extrasWidth, withLiveLogins, firstError, columns, row, cell, cellWidthFor, peak, splitAbove, firstLeaf, ratioFor, reasonText, findMcc, noticeLines, wantedRows, ui, draw,
   // The panel's height after a drag (#55): fit it, when a drag settles, and a reset for tests.
   needsFit, resize, settleResize, refit, resetFit: () => { panes = null; fitted = null; full = null; fitting = false; },
   // Where you work (#64): the mark's source, one look, the cache read that asks again, and a reset for tests.
