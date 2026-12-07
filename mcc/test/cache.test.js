@@ -159,3 +159,23 @@ test("a refresh that can't run mcc names the path it tried", async (t) => {
   assert.equal(p.ui.liveError, `can't run ${gone}`);
   assert.equal(p.ui.refreshing, false);
 });
+
+test("a cache read keeps mcc's last all-accounts refresh, and forgets it when mcc stops sending it (#95)", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rex-mcc-cache-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const bin = path.join(tmp, "bin");
+  const at = "2026-12-07T00:15:16Z";
+  mcc(bin, JSON.stringify({ ...JSON.parse(doc("ok", 12)), refreshed_at: at }));
+  env(t, { PATH: bin });
+
+  const p = require("../panel.js");
+  const write = process.stdout.write;
+  process.stdout.write = () => true;
+  t.after(() => { process.stdout.write = write; });
+
+  await p.load();
+  assert.equal(p.ui.refreshedAt, Date.parse(at));
+  mcc(bin, doc("ok", 12));
+  await p.load();
+  assert.equal(p.ui.refreshedAt, null);
+});

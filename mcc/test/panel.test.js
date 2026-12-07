@@ -1091,6 +1091,8 @@ test("Claude Code's status is read at start, again once a minute old, and one re
 
 test("the status fits the title line: named where there's room, its mark alone, or gone; an outage before the keys (#85)", (t) => {
   withStatusPage(t, () => answer(comps("operational")));
+  // A refresh 4 minutes ago, so the title row has its "updated …" text (#95).
+  withUi(t, { refreshedAt: Date.now() - 4 * 60000, lastLive: null });
   for (const collapsed of [false, true]) {
     p.ui.collapsed = collapsed;
     for (const state of [...Object.keys(STATES_OF_STATUS), "unknown"]) {
@@ -1141,3 +1143,31 @@ test("the status fits the title line: named where there's room, its mark alone, 
   assert.match(mid, /updated/, mid);
 });
 const STATES_OF_STATUS = { operational: "●", degraded_performance: "▲", partial_outage: "✕", major_outage: "✕", under_maintenance: "◆" };
+
+test("parseRefreshedAt reads when mcc last looked every account up live (#95)", () => {
+  const at = (v) => p.parseRefreshedAt(JSON.stringify({ schema: 2, profiles: [], ...(v === undefined ? {} : { refreshed_at: v }) }));
+  assert.equal(at("2026-12-07T00:15:16Z"), Date.parse("2026-12-07T00:15:16Z"));
+  assert.equal(at(null), null, "none yet");
+  assert.equal(at(undefined), null, "an mcc too old to send the key");
+  assert.equal(at("soon"), null, "unreadable");
+  assert.equal(at(1796602516), null, "not a timestamp string");
+});
+
+test("the title row says when every account was last refreshed, not when one was last used (#95)", (t) => {
+  const now = Date.now();
+  // The statusline has just rewritten one account's cache: its updatedAt is now.
+  const busy = JSON.stringify({ schema: 2, profiles: [
+    { name: "work", usage: { status: "ok", weekly: { percent: 30 }, source: "cache", updated_at: new Date(now).toISOString() } },
+    { name: "idle", usage: { status: "ok", weekly: { percent: 10 }, source: "cache", updated_at: new Date(now - 3 * 3600000).toISOString() } },
+  ] });
+  withUi(t, { profiles: p.parse(busy), collapsed: false, status: null, flash: null, refreshing: false, refreshedAt: null, lastLive: null });
+  const info = () => strip(p.header(100));
+  assert.doesNotMatch(info(), /updated/, "no refresh known: nothing, never the busy account's time");
+  p.ui.refreshedAt = now - 20 * 60000;
+  assert.match(info(), /updated 20m ago/, "`mcc usage --all` 20 minutes ago, from anywhere");
+  assert.doesNotMatch(info(), /just now/);
+  p.ui.lastLive = now - 5000;
+  assert.match(info(), /updated just now/, "this panel's own refresh, a moment ago");
+  p.ui.lastLive = now - 2 * 3600000;
+  assert.match(info(), /updated 20m ago/, "the later of the two");
+});
