@@ -1171,3 +1171,116 @@ test("the title row says when every account was last refreshed, not when one was
   p.ui.lastLive = now - 2 * 3600000;
   assert.match(info(), /updated 20m ago/, "the later of the two");
 });
+
+// mcc 0.18: a weekly limit for a single model (Fable), under usage.extras.models.
+const MODEL_DOC = JSON.stringify({
+  schema: 2,
+  profiles: [
+    { name: "default", is_default: true, provider: "claude", usage: { status: "ok", five_hour: { percent: 12, resets_at: "2026-11-04T01:40:00Z" }, weekly: { percent: 76, resets_at: "2026-11-09T14:00:00Z" }, source: "cache", updated_at: "2026-11-03T21:50:00Z",
+      extras: { updated_at: "2026-11-03T21:40:00Z", models: [{ model: "Fable", percent: 100, resets_at: "2026-11-09T14:00:00Z" }], credits: { enabled: false } } } },
+    { name: "work", is_default: false, provider: "claude", usage: { status: "ok", five_hour: null, weekly: { percent: 30, resets_at: "2026-11-08T10:00:00Z" }, updated_at: "2026-11-03T21:50:00Z",
+      extras: { updated_at: "2026-11-03T21:40:00Z", models: [] } } },
+    { name: "old", is_default: false, provider: "claude", usage: { status: "ok", five_hour: null, weekly: { percent: 10, resets_at: null }, updated_at: "2026-11-03T21:50:00Z",
+      extras: { updated_at: "2026-11-03T15:00:00Z", models: [{ model: "Fable", percent: 26, resets_at: null }] } } },
+    { name: "keyed", is_default: false, provider: "claude", auth: "api_key", usage: { status: "unavailable", reason: "no_data", five_hour: null, weekly: null, est_cost_usd: 3.32, budget_usd: 50 } },
+  ],
+});
+
+test("parse reads each model's weekly limit and its age, and none without extras", () => {
+  const rows = p.parse(MODEL_DOC);
+  assert.deepEqual(rows[0].models, [{ name: "Fable", percent: 100, resetsAt: "2026-11-09T14:00:00Z" }]);
+  assert.equal(rows[0].modelsUpdatedAt, "2026-11-03T21:40:00Z");
+  assert.deepEqual(rows[1].models, []);
+  assert.deepEqual(rows[3].models, []);
+  assert.equal(rows[3].modelsUpdatedAt, null);
+  // An older mcc sends no extras: no model columns.
+  assert.deepEqual(p.parse(DOC).map((r) => r.models), [[], [], []]);
+  assert.deepEqual(p.modelsFor(p.parse(DOC)), []);
+  // Entries without a name or a percent are skipped.
+  const odd = JSON.parse(MODEL_DOC);
+  odd.profiles[0].usage.extras.models.push({ model: "", percent: 5 }, { model: "Other", percent: null });
+  assert.deepEqual(p.parse(JSON.stringify(odd))[0].models.map((m) => m.name), ["Fable"]);
+});
+
+test("the model columns are named by the models mcc lists, in lower case", () => {
+  assert.deepEqual(p.modelsFor(p.parse(MODEL_DOC)), [{ name: "Fable", label: "fable" }]);
+});
+
+test("a model's limit shows after the weekly window, with a bar, its percent and mcc's flag", () => {
+  const rows = p.parse(MODEL_DOC), models = p.modelsFor(rows);
+  const layout = p.columns(120, 7, 1, null, models);
+  assert.equal(layout.models, models);
+  const text = rows.map((r) => strip(p.row(r, layout, null, NOW)));
+  assert.match(text[0], /wk █+░* +76% +5d16h +fable █+ 100%!!/);
+  // No limit for the model: a dash, in line with the others.
+  assert.match(text[1], /fable ·+ +— /);
+  assert.equal(text[1].indexOf("fable"), text[0].indexOf("fable"));
+  assert.equal(text[1].indexOf("—", text[1].indexOf("fable")), text[0].indexOf("%!!", text[0].indexOf("fable")));
+  // An API-key profile's spend spans the model columns too.
+  assert.ok(text.every((t) => p.width(t) === p.width(text[0])), text.map((t) => p.width(t)).join(" "));
+});
+
+test("a model limit older than an hour is dim, but its flag keeps its colour", () => {
+  const rows = p.parse(MODEL_DOC);
+  const [m] = p.modelsFor(rows);
+  const stale = { ...rows[0], modelsUpdatedAt: "2026-11-03T15:00:00Z" };
+  assert.ok(p.modelCell(stale, m, 0, NOW).includes("\x1b[90m100%\x1b[0m\x1b[31m!!"), "dim percent, red !!");
+  assert.ok(p.modelCell(rows[0], m, 0, NOW).includes("\x1b[31m100%\x1b[0m\x1b[31m!!"), "fresh: all red");
+  assert.ok(p.modelCell(rows[2], m, 0, NOW).includes("\x1b[90m 26%"), "stale 26% is dim");
+});
+
+test("rows with model columns never exceed the pane width, and keep the extra columns in line", () => {
+  const rows = p.parse(MODEL_DOC), models = p.modelsFor(rows);
+  const x = { active: true, login: true, stale: false };
+  for (let cols = 16; cols <= 200; cols++) {
+    for (const extras of [null, x]) {
+      const layout = p.columns(cols, 7, 1, extras, models);
+      for (const r of rows) {
+        const text = strip(p.row(r, layout, null, NOW));
+        assert.ok(p.width(text) <= cols, `${cols} cols: "${text}" is ${p.width(text)} wide`);
+      }
+    }
+  }
+  // A row whose numbers are old says so, and the model columns leave room for it.
+  const old = rows.map((r) => ({ ...r, updatedAt: "2026-11-03T15:00:00Z" }));
+  const xs = { ...x, stale: true };
+  for (let cols = 16; cols <= 200; cols++) {
+    const layout = p.columns(cols, 7, 1, xs, models);
+    if (!layout.models) continue;
+    for (const r of old) {
+      const text = strip(p.row(r, layout, null, NOW));
+      assert.ok(p.width(text) <= cols, `${cols} cols, old numbers: "${text}" is ${p.width(text)} wide`);
+    }
+  }
+  const wide = p.columns(160, 7, 1, x, models);
+  assert.ok(wide.extras && wide.models, "a wide pane has both");
+  const seen = rows.map((r) => strip(p.row(r, wide, null, NOW)).indexOf("seen"));
+  assert.ok(seen.every((s) => s > 0 && s === seen[0]), `seen lines up: ${seen}`);
+});
+
+test("a narrowing pane drops the extra columns, then the bars, then the model columns, then goes on as before", () => {
+  const models = p.modelsFor(p.parse(MODEL_DOC));
+  const x = { active: true, login: true, stale: false };
+  const steps = [];
+  for (let cols = 200; cols >= 16; cols--) {
+    const l = p.columns(cols, 7, 1, x, models);
+    const s = l.compact ? "compact" : l.extras ? "extras" : l.models && l.bw ? "model bars" : l.models ? "model labels" : l.bw ? "bars" : l.labels ? "labels" : l.reset ? "both" : l.resetWeek ? "week" : "bare";
+    if (steps.at(-1) !== s) steps.push(s);
+  }
+  assert.deepEqual(steps, ["extras", "model bars", "model labels", "labels", "both", "week", "bare", "compact"]);
+  // Every bar in a row is as wide as the others.
+  const [r] = p.parse(MODEL_DOC);
+  const bars = strip(p.row(r, p.columns(120, 7, 1, null, models), null, NOW)).match(/[█░·]+/g).map((b) => b.length);
+  assert.ok(bars.every((b) => b === bars[0]), String(bars));
+});
+
+test("collapsed, the title line adds each model's peak when the rest still fits", (t) => {
+  withUi(t, { collapsed: true, profiles: p.parse(MODEL_DOC), stats: STATES.read, refreshing: false, flash: null });
+  assert.match(strip(p.header(140)), /5h 12% · wk 76% · fable 100% · cpu 17% · mem 80%/);
+  // At the default 36 cells, the keys keep their room.
+  assert.match(strip(p.header(36)), / c▸ r↻ q✕ +↻ refresh/);
+  for (const cols of [24, 36, 60, 72, 90, 120, 200]) {
+    const text = strip(p.header(cols));
+    assert.ok(p.width(text) <= cols, `${cols} cols: "${text}" is ${p.width(text)} wide`);
+  }
+});
