@@ -4,7 +4,8 @@
 // every account up live (`mcc usage --all`); collapse shrinks the strip so the
 // panes above get the room back. `d` swaps the bars for what else mcc knows: when
 // each account was last used, when its login ends, how old its numbers are and when
-// its windows reset. Devin, which has a daily window instead of a 5-hour one, shows it. Two lines under the title show this machine's CPU,
+// its windows reset. Devin, which has a daily window instead of a 5-hour one, shows it.
+// A weekly limit mcc reports for one model (Fable) gets a column after the weekly window. Two lines under the title show this machine's CPU,
 // memory and disk space, then its network and disk read/write speed, sampled every 5 seconds. A ► marks the profile mcc
 // would start in the folder of the pane you work in (`mcc here`), and follows you
 // from pane to pane.
@@ -158,7 +159,20 @@ function parse(stdout) {
     apiKey: p.auth === "api_key",
     cost: usd(p.usage?.est_cost_usd),
     budget: usd(p.usage?.budget_usd),
+    // Weekly limits of single models (mcc 0.18: Fable), with their own age: mcc reads
+    // them only in a live lookup, so they can be older than the windows above.
+    models: modelWindows(p.usage?.extras?.models),
+    modelsUpdatedAt: p.usage?.extras?.updated_at ?? null,
   }));
+}
+
+// `usage.extras.models` → [{ name, percent, resetsAt }], one per model with a limit of
+// its own. Missing (an older mcc, Devin, an API-key profile) or empty is none.
+function modelWindows(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((m) => m && typeof m.percent === "number" && clean(m.model))
+    .map((m) => ({ name: clean(m.model), percent: m.percent, resetsAt: m.resets_at ?? null }));
 }
 
 // When every account's usage was last looked up live: the top-level `refreshed_at`
@@ -607,9 +621,9 @@ function ago(iso, now = Date.now()) {
 const flag = (pct) => (pct >= 95 ? "!!" : pct >= 80 ? "!" : "");
 const tone = (pct) => (pct >= 95 ? red : pct >= 80 ? yellow : green);
 
-function bar(pct, w) {
+function bar(pct, w, color = tone(pct)) {
   const filled = Math.max(0, Math.min(w, Math.round((pct / 100) * w)));
-  return tone(pct)("█".repeat(filled)) + dim("░".repeat(w - filled));
+  return color("█".repeat(filled)) + dim("░".repeat(w - filled));
 }
 
 // One window's cell. `label` is "5h", "1d" or "wk" (null for none: a narrow pane
@@ -631,8 +645,32 @@ function cell(label, w, bw, reset, now) {
   return out;
 }
 const cellWidthFor = (bw, reset, labels = true) => (labels ? 3 : 0) + (bw ? bw + 1 : 0) + 6 + (reset ? 7 : 0);
-// Both windows' cells and the gap between them, as a row lays them out.
-const windowsWidth = (l) => 2 + cellWidthFor(l.bw, l.reset, l.labels !== false) + cellWidthFor(l.bw, l.reset || l.resetWeek, l.labels !== false);
+// The model columns a table needs: one per model some account has a limit for, in
+// the order mcc first lists them, each labelled by its name in lower case, cut to
+// five cells: "fable".
+function modelsFor(profiles) {
+  const out = [];
+  for (const p of profiles) for (const m of p.models ?? []) if (!out.some((x) => x.name === m.name)) out.push({ name: m.name, label: Array.from(m.name.toLowerCase()).slice(0, 5).join("") });
+  return out;
+}
+// A model's cell: label, bar, percent and flag. No countdown: its limit is weekly and
+// resets with the weekly window, as mcc's table shows them under one RESETS IN.
+const modelCellWidth = (m, bw) => width(m.label) + 1 + (bw ? bw + 1 : 0) + 6;
+// Older than STALE, its numbers are dim but for the flag, so a limit reached still shows.
+const modelsStale = (p, now = Date.now()) => Boolean(p.modelsUpdatedAt) && now - Date.parse(p.modelsUpdatedAt) > STALE;
+function modelCell(p, m, bw, now) {
+  const w = (p.models ?? []).find((x) => x.name === m.name);
+  let out = dim(m.label + " ");
+  if (!w) return out + (bw ? dim("·".repeat(bw)) + " " : "") + dim(padStart("—", 4)) + "  ";
+  const pct = Math.round(w.percent);
+  const stale = modelsStale(p, now);
+  if (bw) out += bar(pct, bw, stale ? dim : tone(pct)) + " ";
+  return out + (stale ? dim : tone(pct))(padStart(`${pct}%`, 4)) + tone(pct)(padEnd(flag(pct), 2));
+}
+const modelsWidth = (l) => (l.models ?? []).reduce((s, m) => s + 2 + modelCellWidth(m, l.bw), 0);
+
+// Both windows' cells and the gap between them, as a row lays them out, then the model columns.
+const windowsWidth = (l) => 2 + cellWidthFor(l.bw, l.reset, l.labels !== false) + cellWidthFor(l.bw, l.reset || l.resetWeek, l.labels !== false) + modelsWidth(l);
 
 // The window a row shows first: the 5-hour one, or Devin's daily one.
 const firstWindow = (p) => (p.provider === "devin" ? ["1d", p.day] : ["5h", p.five]);
@@ -665,18 +703,35 @@ function extraCells(p, x, now) {
 // the 5-hour countdown, then the weekly one. So the narrowest rows are the name and
 // the two percents, and the weekly reset is the first thing back as the pane widens.
 // `indexWidth` is the width of the widest account number; `extras` (from extrasFor)
-// the extra columns there's data for.
-function columns(cols, nameWidth, indexWidth = 1, extras = null) {
+// the extra columns there's data for; `models` (from modelsFor) the model columns.
+// Those come after the windows, with their labels, and outlast the extra columns: a
+// pane too narrow for them with labels and no bars drops them, and goes on down the
+// ladder from the labels.
+function columns(cols, nameWidth, indexWidth = 1, extras = null, models = []) {
   const lead = indexWidth + 1; // the account number and the space after it
   const fixed = 1 + lead + nameWidth + 2 + 2 + 2; // indent, number, name, gap, gap between windows, marker
-  if (extras && (extras.active || extras.login)) {
+  if (models?.length) {
+    // Each window and model cell has a bar as wide as the others.
+    // A row's " 5h ago" keeps its room too, as the extra columns keep it.
+    const age = extras?.stale ? 8 : 0;
+    const room = (taken) => cols - fixed - taken - 2 * cellWidthFor(0, true) - modelsWidth({ models, bw: 0 });
+    const barFor = (taken) => Math.min(20, Math.floor(room(taken) / (2 + models.length)) - 1);
+    if (extras && (extras.active || extras.login)) {
+      const bw = barFor(extrasWidth(extras));
+      if (bw >= EXTRAS_MIN_BAR) return { indexWidth, nameWidth, bw, reset: true, extras: { active: extras.active, login: extras.login }, models };
+    }
+    const bw = barFor(age);
+    if (bw >= 4) return { indexWidth, nameWidth, bw, reset: true, labels: true, models };
+    if (room(age) >= 0) return { indexWidth, nameWidth, bw: 0, reset: true, labels: true, models };
+  } else if (extras && (extras.active || extras.login)) {
     const room = cols - fixed - extrasWidth(extras) - 2 * cellWidthFor(0, true);
     const bw = Math.min(20, Math.floor(room / 2) - 1);
     if (bw >= EXTRAS_MIN_BAR) return { indexWidth, nameWidth, bw, reset: true, extras: { active: extras.active, login: extras.login } };
   }
   const room = cols - fixed - 2 * cellWidthFor(0, true);
   const bw = Math.min(20, Math.floor(room / 2) - 1);
-  if (bw >= 4) return { indexWidth, nameWidth, bw, reset: true, labels: true };
+  // Bars that come back once the model columns are gone would flicker as the pane narrows.
+  if (bw >= 4 && !models?.length) return { indexWidth, nameWidth, bw, reset: true, labels: true };
   if (room >= 0) return { indexWidth, nameWidth, bw: 0, reset: true, labels: true };
   // No labels: both countdowns, then only the weekly one, then neither.
   for (const [reset, resetWeek] of [[true, true], [false, true]]) {
@@ -767,12 +822,15 @@ function row(p, layout, issue, now = Date.now(), here = null) {
   }
   const stale = isStale(p, now) ? dim(` ${ago(p.updatedAt, now)}`) : "";
   const labels = layout.labels !== false;
-  const cells = `${cell(labels ? firstLabel : null, first, layout.bw, layout.reset, now)}  ${cell(labels ? "wk" : null, p.week, layout.bw, layout.reset || layout.resetWeek, now)}`;
+  const cells = `${cell(labels ? firstLabel : null, first, layout.bw, layout.reset, now)}  ${cell(labels ? "wk" : null, p.week, layout.bw, layout.reset || layout.resetWeek, now)}`
+    + (layout.models ?? []).map((m) => "  " + modelCell(p, m, layout.bw, now)).join("");
   return `${label}  ${cells}${extras}${marker}${stale}`;
 }
 
 // The highest percent of one window across accounts, for the collapsed header.
 const peak = (profiles, key) => profiles.reduce((m, p) => (p[key] ? Math.max(m ?? 0, Math.round(p[key].percent)) : m), null);
+// The same for one model's limit.
+const modelPeak = (profiles, name) => profiles.reduce((m, p) => { const w = (p.models ?? []).find((x) => x.name === name); return w ? Math.max(m ?? 0, Math.round(w.percent)) : m; }, null);
 
 // The machine's lines, each in the first form that fits, then cut. A pane as wide as
 // the speeds at their widest gets two lines. Storage:
@@ -1287,6 +1345,14 @@ function header(cols) {
     const [words, glyphs] = COLLAPSED_KEYS;
     keys = width(info) + 2 + width(words) <= infoRoom ? words : width(glyphs) <= infoRoom ? glyphs : "";
     if (keys) infoRoom -= width(keys) + 2;
+    // Each model's peak after the weekly one, when the rest still fits beside it.
+    if (ui.profiles.length) {
+      for (const m of modelsFor(ui.profiles)) {
+        const at = parts.indexOf(parts.find((x) => x.startsWith("cpu ")));
+        const more = [...parts.slice(0, at), `${m.label} ${modelPeak(ui.profiles, m.name)}%`, ...parts.slice(at)];
+        if (width(more.join(" · ")) <= infoRoom) { parts.splice(0, parts.length, ...more); info = parts.join(" · "); }
+      }
+    }
     const net = `${info} · net ${label(s.net, (n) => `↓${shortBytes(n.rx)} ↑${shortBytes(n.tx)}`)}`;
     if (width(net) <= infoRoom) info = net;
     if (status && !urgent) said = pick(infoRoom - width(info));
@@ -1343,7 +1409,7 @@ function draw() {
 
   const nameWidth = Math.min(16, Math.max(4, ...ui.profiles.map((p) => width(p.name))));
   const indexWidth = String(ui.profiles.length).length;
-  const layout = ui.details ? detailColumns(cols, nameWidth, indexWidth) : columns(cols, nameWidth, indexWidth, extrasFor(ui.profiles, now));
+  const layout = ui.details ? detailColumns(cols, nameWidth, indexWidth) : columns(cols, nameWidth, indexWidth, extrasFor(ui.profiles, now), modelsFor(ui.profiles));
   const body = [];
   if (!ui.loaded) body.push(dim(" Loading…"));
   else if (!ui.profiles.length && !ui.error) body.push(dim(" No mcc profiles"));
@@ -1437,7 +1503,7 @@ function main() {
 
 if (require.main === module) main();
 else module.exports = {
-  width, fit, clip, until, countdown, since, clock, ago, detailColumns, toggleDetails, flag, parse, parseRefreshedAt, ordered, loginCommand, liveIssues, spendTexts, extrasFor, extrasWidth, withLiveLogins, firstError, columns, row, cell, cellWidthFor, peak, splitAbove, firstLeaf, ratioFor, reasonText, findMcc, noticeLines, wantedRows, ui, draw,
+  width, fit, clip, until, countdown, since, clock, ago, detailColumns, toggleDetails, flag, parse, parseRefreshedAt, ordered, loginCommand, liveIssues, spendTexts, extrasFor, extrasWidth, withLiveLogins, firstError, columns, row, cell, cellWidthFor, peak, modelsFor, modelCell, modelPeak, windowsWidth, splitAbove, firstLeaf, ratioFor, reasonText, findMcc, noticeLines, wantedRows, ui, draw,
   // The panel's height after a drag (#55): fit it, when a drag settles, and a reset for tests.
   needsFit, resize, settleResize, refit, resetFit: () => { panes = null; fitted = null; full = null; fitting = false; },
   // Where you work (#64): the mark's source, one look, the cache read that asks again, and a reset for tests.

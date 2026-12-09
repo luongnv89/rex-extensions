@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Fable's weekly limit** (mcc 0.18, [#175](https://github.com/luongnv89/mcc/issues/175)). `mcc usage` now reports a weekly limit for Fable on its own (`usage.extras.models` in `mcc usage --json-v2`), and the panel shows it in a column after the weekly window, `fable ██████████ 97%!!`: a bar and the percent used, with mcc's `!` and `!!` and the same colours. Any other model mcc lists there gets a column of its own, labelled by its name in lower case. It has no countdown: it resets with the weekly window, as mcc's table shows. An account without that limit shows a dash, and the column shows only when some account has one, so an older mcc, Devin and API-key profiles look as before. mcc reads these limits only in a live lookup, so past an hour old they're dim, but the `!`/`!!` keeps its colour. The bars share the room with the new column, so `seen` and `login` now need about 114 columns instead of 91 when it shows; narrower, the bars go, then the Fable column with the labels (at about 62 columns). Collapsed, the title row adds the highest Fable percent when there's room.
+
 ## 0.2.0 (2026-12-07)
 
 ### Added

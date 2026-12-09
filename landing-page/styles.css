@@ -281,6 +281,7 @@ a:hover { text-decoration-thickness: 2px; }
 .tx { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ps, .dim { color: var(--term-dim); }
 .hi { color: #ffffff; font-weight: 700; }
+.bad { color: #ff6b6b; }
 .cur-blk { display: inline-block; width: 0.6em; background-color: var(--term-text); animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 .frozen .cur-blk { animation: none; } /* paused means nothing moves, the cursor included */
