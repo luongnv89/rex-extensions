@@ -100,12 +100,12 @@
           '<span data-show="8800-9600"> ▾ mcc usage                                                   updated 4m ago  ↻ refreshing</span>' +
           '<span data-show="9600"> ▾ mcc usage                                                        updated now  ✓ updated</span>' +
           '\n<span class="dim"> cpu 12% · mem 27.0/32.0 GB · disk 822.1/926.4 GB 89% · net ↓1.2 MB/s ↑40 KB/s</span>' +
-          '\n<span class="dim">' + "─".repeat(78) + '</span>' +
+          '\n<span class="dim">' + "─".repeat(88) + '</span>' +
           '<span data-show="0-12000">' +
-          '\n 1 personal  5h ░░░░░░░░░░░░░░░░   0%          wk ██░░░░░░░░░░░░░░  13%   21h57' +
-          '\n <span class="hi">2 default</span>   5h █░░░░░░░░░░░░░░░   5%   3h17   wk ███░░░░░░░░░░░░░  17%   4d4h' +
-          '<span data-show="0-9600">\n<span class="hi">►</span>3 work      5h ████░░░░░░░░░░░░  25%   1h27   wk ████░░░░░░░░░░░░  24%   6d0h</span>' +
-          '<span data-show="9600">\n<span class="hi">►</span>3 work      5h █████░░░░░░░░░░░  31%   1h26   wk ████░░░░░░░░░░░░  25%   6d0h</span>' +
+          '\n 1 personal  5h ░░░░░░░░   0%           wk █░░░░░░░  13%   21h57   fable █░░░░░░░   9%' +
+          '\n <span class="hi">2 default</span>   5h ░░░░░░░░   5%   3h17    wk █░░░░░░░  17%   4d4h    fable █░░░░░░░  12%' +
+          '<span data-show="0-9600">\n<span class="hi">►</span>3 work      5h ██░░░░░░  25%   1h27    wk ██░░░░░░  24%   6d0h    fable ████████ <span class="bad"> 97%!!</span></span>' +
+          '<span data-show="9600">\n<span class="hi">►</span>3 work      5h ██░░░░░░  31%   1h26    wk ██░░░░░░  25%   6d0h    fable ████████ <span class="bad"> 98%!!</span></span>' +
           '\n 4 api       api ██░░░░░░░░░░░░░ est. $4.60 this month of $50.00 budget (9%)' +
           '</span>' +
           '<span data-show="12000">' +
