@@ -12,6 +12,7 @@ labels: bug
 - [ ] mcc
 - [ ] tabs
 - [ ] sshtab
+- [ ] themes
 
 **What happened**
 

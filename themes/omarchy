@@ -1,0 +1,24 @@
+# omarchy: a Rex theme (dark), converted from the pi theme omarchy.json
+# by rex-extensions/themes/convert.js. Install it with: node install.js omarchy
+palette = 0=#181c1f
+palette = 1=#a55555
+palette = 2=#00ff99
+palette = 3=#b36d43
+palette = 4=#2f68d9
+palette = 5=#cb2fd9
+palette = 6=#33ccff
+palette = 7=#aeb0b1
+palette = 8=#707880
+palette = 9=#b77777
+palette = 10=#33ffad
+palette = 11=#c28a69
+palette = 12=#5986e1
+palette = 13=#d559e1
+palette = 14=#5cd6ff
+palette = 15=#e5e6e6
+background = #101315
+foreground = #cacccc
+cursor-color = #00ff99
+cursor-text = #101315
+selection-background = #0d422f
+selection-foreground = #cacccc

@@ -1,0 +1,24 @@
+# zed-dark: a Rex theme (dark), converted from the pi theme zed-dark.json
+# by rex-extensions/themes/convert.js. Install it with: node install.js zed-dark
+palette = 0=#2f343e
+palette = 1=#d07277
+palette = 2=#98c379
+palette = 3=#dec184
+palette = 4=#74ade8
+palette = 5=#b477cf
+palette = 6=#6eb4bf
+palette = 7=#c1c5ca
+palette = 8=#a9afbc
+palette = 9=#d98e92
+palette = 10=#adcf94
+palette = 11=#e5cd9d
+palette = 12=#90bded
+palette = 13=#c392d9
+palette = 14=#8bc3cc
+palette = 15=#eef0f2
+background = #282c33
+foreground = #dce0e5
+cursor-color = #74ade8
+cursor-text = #282c33
+selection-background = #3f5369
+selection-foreground = #dce0e5

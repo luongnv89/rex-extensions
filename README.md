@@ -11,6 +11,7 @@ Extensions for Rex, the terminal multiplexer. Each one is a folder with a Lua fi
 | [mcc](mcc/README.md) | The 5-hour and weekly Claude Code usage of every [mcc](https://github.com/luongnv89/mcc) account, and the spend of its API-key profiles, in a strip along the bottom of the tab, with a button to look them up live, and the machine's CPU, memory, disk space, network speed and disk read/write speed. | `cmd+shift+u` |
 | [tabs](tabs/README.md) | The machine in each session's name and the folder in each tab's name, such as `devbox` over `skills · claude`, so the sidebar shows where every tab is. Works over ssh. | `cmd+shift+l` |
 | [sshtab](sshtab/README.md) | A new tab or split pane opened from one that's ssh'd into a machine connects to that machine too, with the same ssh options, from the + button, the menu, the command palette or the keys. After Rex restarts, the Claude Code, Codex and other agent sessions that were running come back in their panes and folders. | `cmd+alt+t` |
+| [themes](themes/README.md) | Eight color themes converted from the pi-extensions themes, such as `aura`, `synthwave-84` and `zed-light`, with `install.js` to install one, several or all of them as Rex custom themes. | none |
 
 ![The GitHub panel in Rex](github/docs/preview.svg)
 
@@ -75,6 +76,12 @@ Each extension's README explains every feature in full. This is the list.
 - **Leaves scripts alone:** tabs and panes made by `rex` commands, scripts and agents are never touched. Each decision goes to a log.
 - **Agent sessions after a Rex restart:** a pane that ran an agent resumes the same session in the same folder. Claude Code always comes back; Codex, OpenCode, Cursor Agent and pi come back when they were started with a session id; Gemini, Amp, Qwen, Copilot and Kimi don't. A palette action turns this part off on its own. ([Agent sessions after a restart](sshtab/README.md#agent-sessions-after-a-restart))
 
+### themes: pi's color themes for Rex
+
+- **Eight themes**, six dark and two light, converted from the pi-extensions themes, with all 16 terminal colors. ([themes README](themes/README.md))
+- **Installs** one, several or all of them with `node themes/install.js NAME...` or `--all`, keeps the theme you use, or switches with `--use NAME`. Running it again updates them.
+- **Converts** more pi themes with `themes/convert.js`.
+
 ## Install
 
 Rex has no plugin manager. An extension is enabled when the `init.lua` Rex reads loads its Lua file and binds a key to its action. Each extension's `install.js` makes that edit for you.
@@ -113,6 +120,12 @@ For mcc, the lines look like this:
 -- rex-mcc: the mcc usage panel (https://github.com/luongnv89/rex-extensions/tree/main/mcc)
 dofile("/Users/you/.config/rex/rex-extensions/mcc/rex-mcc.lua")
 rex.bind("cmd+shift+u", "mcc_usage")
+```
+
+Themes have no key and no `init.lua` lines. Install them into the Rex app with:
+
+```sh
+node ~/.config/rex/rex-extensions/themes/install.js --all
 ```
 
 ### 3. Use it
@@ -178,6 +191,7 @@ Each extension is configured by its key, which you pass to `install.js`, and by 
 ```
 rex-extensions/
   github/ mcc/ tabs/ sshtab/   one folder per extension
+  themes/                      color themes, convert.js and install.js
   docs/                        architecture, development guide, changelog index
   .github/                     CI workflow, issue and pull request templates
 ```

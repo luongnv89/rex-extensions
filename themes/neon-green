@@ -1,0 +1,24 @@
+# neon-green: a Rex theme (dark), converted from the pi theme neon-green.json
+# by rex-extensions/themes/convert.js. Install it with: node install.js neon-green
+palette = 0=#1a1e2b
+palette = 1=#f06078
+palette = 2=#5eeb8d
+palette = 3=#e8a84c
+palette = 4=#6993e7
+palette = 5=#d48ee0
+palette = 6=#6fd4e0
+palette = 7=#c8ccd2
+palette = 8=#6b7280
+palette = 9=#f38093
+palette = 10=#7eefa4
+palette = 11=#edb970
+palette = 12=#87a9ec
+palette = 13=#dda5e6
+palette = 14=#8cdde6
+palette = 15=#e8ecf2
+background = #12141c
+foreground = #e8ecf2
+cursor-color = #5eeb8d
+cursor-text = #12141c
+selection-background = #254a38
+selection-foreground = #e8ecf2

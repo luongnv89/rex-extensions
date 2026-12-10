@@ -1,0 +1,24 @@
+# aura: a Rex theme (dark), converted from the pi theme aura.json
+# by rex-extensions/themes/convert.js. Install it with: node install.js aura
+palette = 0=#1a1922
+palette = 1=#ff6767
+palette = 2=#61ffca
+palette = 3=#ffca85
+palette = 4=#7aa6ff
+palette = 5=#f694ff
+palette = 6=#82e2ff
+palette = 7=#cdccce
+palette = 8=#6d6d6d
+palette = 9=#ff8585
+palette = 10=#81ffd5
+palette = 11=#ffd59d
+palette = 12=#95b8ff
+palette = 13=#f8a9ff
+palette = 14=#9be8ff
+palette = 15=#ffffff
+background = #15141b
+foreground = #edecee
+cursor-color = #a277ff
+cursor-text = #15141b
+selection-background = #3d375e
+selection-foreground = #edecee

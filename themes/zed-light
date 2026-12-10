@@ -1,0 +1,24 @@
+# zed-light: a Rex theme (light), converted from the pi theme zed-light.json
+# by rex-extensions/themes/convert.js. Install it with: node install.js zed-light
+palette = 0=#242529
+palette = 1=#d36151
+palette = 2=#50a14f
+palette = 3=#a48819
+palette = 4=#5c78e2
+palette = 5=#a449ab
+palette = 6=#3882b7
+palette = 7=#9a9a9c
+palette = 8=#6f7072
+palette = 9=#b35245
+palette = 10=#448943
+palette = 11=#8b7415
+palette = 12=#4e66c0
+palette = 13=#8b3e91
+palette = 14=#306f9c
+palette = 15=#ebebec
+background = #fafafa
+foreground = #242529
+cursor-color = #5c78e2
+cursor-text = #fafafa
+selection-background = #bbc6f0
+selection-foreground = #242529

@@ -1,6 +1,6 @@
 # Architecture
 
-How the extensions hook into Rex. This is for contributors; for what each extension does and how to use it, see its README: [github](../github/README.md), [mcc](../mcc/README.md), [tabs](../tabs/README.md), [sshtab](../sshtab/README.md).
+How the extensions hook into Rex. This is for contributors; for what each extension does and how to use it, see its README: [github](../github/README.md), [mcc](../mcc/README.md), [tabs](../tabs/README.md), [sshtab](../sshtab/README.md), [themes](../themes/README.md).
 
 ## How Rex loads an extension
 
