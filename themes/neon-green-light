@@ -1,0 +1,24 @@
+# neon-green-light: a Rex theme (light), converted from the pi theme neon-green-light.json
+# by rex-extensions/themes/convert.js. Install it with: node install.js neon-green-light
+palette = 0=#2e2824
+palette = 1=#c05050
+palette = 2=#5a9a4b
+palette = 3=#b88a3a
+palette = 4=#3f62a7
+palette = 5=#9a5a8a
+palette = 6=#4a8a8a
+palette = 7=#9b9690
+palette = 8=#746e69
+palette = 9=#a34444
+palette = 10=#4d8340
+palette = 11=#9c7531
+palette = 12=#36538e
+palette = 13=#834d75
+palette = 14=#3f7575
+palette = 15=#ede6d8
+background = #f5f0e8
+foreground = #2e2824
+cursor-color = #5a9a4b
+cursor-text = #f5f0e8
+selection-background = #a8c59a
+selection-foreground = #2e2824

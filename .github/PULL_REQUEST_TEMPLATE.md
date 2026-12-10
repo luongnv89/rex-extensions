@@ -6,7 +6,7 @@ Closes #
 
 ## Extension(s) touched
 
-<!-- github, mcc, tabs, sshtab, or repo-wide (docs, CI) -->
+<!-- github, mcc, tabs, sshtab, themes, or repo-wide (docs, CI) -->
 
 ## Checklist
 

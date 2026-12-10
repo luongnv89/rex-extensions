@@ -18,6 +18,7 @@ How to work on the extensions: what you need, how to run the checks CI runs, how
 | mcc | panel | `rex-mcc.lua`, `panel.js`, `install.js` |
 | tabs | watcher | `rex-tabs.lua`, `watcher.lua`, `lib.lua`, `install.js` |
 | sshtab | watcher | `rex-sshtab.lua`, `watcher.lua`, `lib.lua`, `install.js` |
+| themes | theme files | one Ghostty theme file per theme, `convert.js`, `install.js` (imports them with the app's `client.theme.import`; no `init.lua` lines) |
 
 - `rex-<name>.lua` is the file `init.lua` loads with `dofile`. It registers the extension's action.
 - `panel.js` is the program a panel extension runs in its pane.
@@ -90,6 +91,7 @@ cd github && node --test --experimental-test-coverage
 | `REX_GITHUB_REX`, `REX_MCC_REX`, `REX_TABS_REX`, `REX_SSHTAB_REX` | `install.js`, and `panel.js` for github and mcc | The `rex` binary to call. The tests point it at a stand-in script. |
 | `REX_GITHUB_NO_RELOAD`, `REX_MCC_NO_RELOAD`, `REX_TABS_NO_RELOAD`, `REX_SSHTAB_NO_RELOAD` | `install.js` | When set, skip `rex config reload`. |
 | `REX_TABS_STATE`, `REX_SSHTAB_STATE` | tabs and sshtab `install.js`, and `rex-sshtab.lua` | The watcher's state folder (pid and `off` file, and sshtab's `agents.json`). Default `~/.cache/rex-tabs` or `~/.cache/rex-sshtab`. |
+| `REX_THEMES_REX`, `REX_THEMES_DEFAULTS` | `themes/install.js` | The `rex` and macOS `defaults` binaries to call. The tests point them at stand-in scripts. |
 | `REX_SSHTAB_E2E` | `sshtab/test/restore.e2e.test.js` | Set to `1` to run the agent session restore test on a throwaway Rex server. Needs Rex and zsh as the login shell. |
 | `REX_BLOCK`, `REX_SESSION` | github and mcc `panel.js` | Set by Rex in the panel's pane: the block the panel is in, and (older Rex only) its session. Without `REX_SESSION`, the panel asks Rex for the session holding `REX_BLOCK`. |
 | `REX_GITHUB_STARTUP_MS` | github `panel.js` | How long Resolve/Review waits for the agent to start, in ms. Default 3000. |

@@ -8,5 +8,6 @@ Each extension is versioned on its own and keeps its own changelog, which is the
 | mcc | [mcc/CHANGELOG.md](../mcc/CHANGELOG.md) |
 | tabs | [tabs/CHANGELOG.md](../tabs/CHANGELOG.md) |
 | sshtab | [sshtab/CHANGELOG.md](../sshtab/CHANGELOG.md) |
+| themes | [themes/CHANGELOG.md](../themes/CHANGELOG.md) |
 
 Each changelog starts with an `## Unreleased` section, followed by `## X.Y.Z (YYYY-MM-DD)` sections that group entries under headings such as Added, Changed and Fixed.

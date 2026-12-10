@@ -1,6 +1,6 @@
 # Contributing to rex-extensions
 
-This repo holds four self-contained extensions for Rex, the terminal multiplexer: [github](github/README.md), [mcc](mcc/README.md), [tabs](tabs/README.md) and [sshtab](sshtab/README.md). Fixes and improvements to them are welcome, and so are proposals for new ones.
+This repo holds four self-contained extensions for Rex, the terminal multiplexer: [github](github/README.md), [mcc](mcc/README.md), [tabs](tabs/README.md) and [sshtab](sshtab/README.md), plus color [themes](themes/README.md). Fixes and improvements to them are welcome, and so are proposals for new ones.
 
 ## Code of Conduct
 

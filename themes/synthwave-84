@@ -1,0 +1,24 @@
+# synthwave-84: a Rex theme (dark), converted from the pi theme synthwave-84.json
+# by rex-extensions/themes/convert.js. Install it with: node install.js synthwave-84
+palette = 0=#241b2f
+palette = 1=#fe4450
+palette = 2=#72f1b8
+palette = 3=#fede5d
+palette = 4=#6391ed
+palette = 5=#b893ce
+palette = 6=#03edf9
+palette = 7=#a09c9e
+palette = 8=#848bbd
+palette = 9=#fe6973
+palette = 10=#8ef4c6
+palette = 11=#fee57d
+palette = 12=#82a7f1
+palette = 13=#c6a9d8
+palette = 14=#35f1fa
+palette = 15=#ffffff
+background = #262335
+foreground = #b6b1b1
+cursor-color = #ff7edb
+cursor-text = #262335
+selection-background = #5c3a5f
+selection-foreground = #ffffff
