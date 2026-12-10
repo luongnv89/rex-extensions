@@ -111,23 +111,26 @@ function main(argv) {
 
   const before = currentThemes();
   let failed = 0;
+  let useFailed = false;
   for (const name of names) {
     try {
       rex(opts.client, ["do", "client.theme.import", `path=${path.join(DIR, name)}`]);
       process.stdout.write(`installed ${name} (${appearance(name)})\n`);
     } catch (e) {
       failed++;
+      if (name === opts.use) useFailed = true;
       process.stderr.write(`${name}: ${rexError(e)}\n`);
       if (e.code === "ENOENT") return 1;
     }
   }
 
   // Each import selected its theme. Put back what was selected before: both
-  // appearances, or with --use only the one --use's theme isn't for.
+  // appearances, or with --use only the one --use's theme isn't for. When
+  // --use's theme failed to import, it selected nothing: put both back.
   const restore = [];
   let restoreFailed = false;
   if (before) {
-    const used = opts.use ? appearance(opts.use) : null;
+    const used = opts.use && !useFailed ? appearance(opts.use) : null;
     for (const mode of ["dark", "light"]) {
       if (mode !== used && before[mode]) restore.push([mode, before[mode]]);
     }
@@ -141,7 +144,7 @@ function main(argv) {
     }
   }
   const installed = names.length - failed;
-  if (opts.use) process.stdout.write(`${opts.use} is now your ${appearance(opts.use)} theme\n`);
+  if (opts.use && !useFailed) process.stdout.write(`${opts.use} is now your ${appearance(opts.use)} theme\n`);
   else if (!installed) {
     // Nothing changed.
   } else if (before && before.dark && before.light && !restoreFailed) {

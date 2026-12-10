@@ -101,6 +101,28 @@ test("without readable preferences it restores nothing and says so", () => {
   assert.match(r.stdout, /switched to the last theme/);
 });
 
+test("a failed --use import doesn't claim the switch, and both themes go back", () => {
+  const { dir } = sandbox();
+  const copy = path.join(dir, "themes");
+  fs.mkdirSync(copy);
+  fs.copyFileSync(INSTALL, path.join(copy, "install.js"));
+  fs.writeFileSync(path.join(copy, "BADTHEME"), "# BADTHEME: (light)\n");
+  fs.writeFileSync(path.join(copy, "good"), "# good: (dark)\n");
+  const log = path.join(dir, "calls.jsonl");
+  const r = spawnSync(process.execPath, [path.join(copy, "install.js"), "--use", "BADTHEME", "good"], {
+    encoding: "utf8",
+    env: { ...process.env, REX_THEMES_REX: path.join(dir, "rex"), REX_THEMES_DEFAULTS: path.join(dir, "defaults") },
+  });
+  const calls = fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /BADTHEME: The theme is missing valid colors/);
+  assert.doesNotMatch(r.stdout, /is now your/);
+  assert.deepEqual(calls.slice(-2), [
+    ["do", "client.setting.themes.dark.palette", "value=phosphor"],
+    ["do", "client.setting.themes.light.palette", "value=merino"],
+  ]);
+});
+
 test("a failed import is reported and exits 1, and the rest still install", () => {
   const { dir } = sandbox();
   // install.js installs the themes beside it, so copy it next to a theme the fake rex rejects.
