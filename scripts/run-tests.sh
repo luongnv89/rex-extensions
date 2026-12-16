@@ -5,7 +5,7 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 # The Lua specs skip, not fail, when no Lua is found, which would hide a
-# broken lib.lua behind a green run. Fail here instead.
+# broken Lua file behind a green run. Fail here instead.
 if ! command -v lua5.1 >/dev/null && ! command -v luajit >/dev/null && ! command -v lua >/dev/null; then
   echo "run-tests.sh: no lua5.1, luajit or lua on PATH; the Lua specs would be skipped" >&2
   exit 1

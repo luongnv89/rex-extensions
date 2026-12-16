@@ -9,15 +9,11 @@ Extensions for Rex, the terminal multiplexer. Each one is a folder with a Lua fi
 | --- | --- | --- |
 | [github](github/README.md) | The open pull requests and issues of the repo you're in, from GitHub or GitLab, in a side pane. Resolve an issue or review a pull request with an agent, from a button on each row, with the agent profile and prompt you choose, merge a pull request from its own Merge button, close an issue from its own Close button, and run one agent on the issues you check with Auto-pilot. | `cmd+shift+g` |
 | [mcc](mcc/README.md) | The 5-hour and weekly Claude Code usage of every [mcc](https://github.com/luongnv89/mcc) account, and the spend of its API-key profiles, in a strip along the bottom of the tab, with a button to look them up live, and the machine's CPU, memory, disk space, network speed and disk read/write speed. | `cmd+shift+u` |
-| [tabs](tabs/README.md) | The machine in each session's name and the folder in each tab's name, such as `devbox` over `skills · claude`, so the sidebar shows where every tab is. Works over ssh. | `cmd+shift+l` |
-| [sshtab](sshtab/README.md) | A new tab or split pane opened from one that's ssh'd into a machine connects to that machine too, with the same ssh options, from the + button, the menu, the command palette or the keys. After Rex restarts, the Claude Code, Codex and other agent sessions that were running come back in their panes and folders. | `cmd+alt+t` |
 | [themes](themes/README.md) | Eight color themes converted from the pi-extensions themes, such as `aura`, `synthwave-84` and `zed-light`, with `install.js` to install one, several or all of them as Rex custom themes. | none |
 
 ![The GitHub panel in Rex](github/docs/preview.svg)
 
 The github panel. The other extensions show their output in their own READMEs.
-
-<!-- TODO: add a screenshot or GIF of tabs and sshtab in the Rex sidebar, for example docs/demo.gif. -->
 
 ## Quick start
 
@@ -62,20 +58,6 @@ Each extension's README explains every feature in full. This is the list.
 - **Machine stats:** every 5 seconds, on two lines: CPU, memory and disk space, then network speed and disk read/write speed. A narrow pane fits them on one line, with an online dot and a disk activity dot after the percents.
 - **Fits itself** to its accounts, collapses to one summary line, and opens under the github panel when the tab has one.
 
-### tabs: where every tab is, in the sidebar
-
-- **Machine in the session name**, such as `devbox,Laptop:deploy`, and **folder in the tab name**, such as `api · claude`. ([tabs README](tabs/README.md))
-- **Follows ssh:** a tab running `ssh`, `mosh`, `et` or `autossh` shows the remote machine and folder.
-- **Keeps your names:** rename a session or tab as usual and the machine or folder is added back.
-- **Turns off cleanly:** the key puts every name back as it was, and off is remembered across restarts.
-
-### sshtab: new tabs follow ssh, agents come back after a restart
-
-- **Same-machine tabs and splits:** a new tab or split pane opened from one that's ssh'd into a machine connects to that machine, from the **+** button, the menu, the palette or `cmd+t`. ([sshtab README](sshtab/README.md))
-- **Carries the ssh options** (`-p`, `-i`, `-J`, `-o` and the rest) and drops what would break a shell: the remote command, port forwards and flags such as `-N` and `-f`.
-- **Leaves scripts alone:** tabs and panes made by `rex` commands, scripts and agents are never touched. Each decision goes to a log.
-- **Agent sessions after a Rex restart:** a pane that ran an agent resumes the same session in the same folder. Claude Code always comes back; Codex, OpenCode, Cursor Agent and pi come back when they were started with a session id; Gemini, Amp, Qwen, Copilot and Kimi don't. A palette action turns this part off on its own. ([Agent sessions after a restart](sshtab/README.md#agent-sessions-after-a-restart))
-
 ### themes: pi's color themes for Rex
 
 - **Eight themes**, six dark and two light, converted from the pi-extensions themes, with all 16 terminal colors. ([themes README](themes/README.md))
@@ -101,8 +83,6 @@ Run each extension's `install.js`:
 ```sh
 node ~/.config/rex/rex-extensions/github/install.js
 node ~/.config/rex/rex-extensions/mcc/install.js
-node ~/.config/rex/rex-extensions/tabs/install.js
-node ~/.config/rex/rex-extensions/sshtab/install.js
 ```
 
 Each one:
@@ -136,8 +116,6 @@ Press the extension's key in any Rex pane:
 | --- | --- | --- | --- |
 | github | `cmd+shift+g` | `github_panel` | **PR and Issue Panel** |
 | mcc | `cmd+shift+u` | `mcc_usage` | **mcc Usage Panel** |
-| tabs | `cmd+shift+l` | `tab_locations` | **Tab Locations** (turns it off or on; it runs on its own) |
-| sshtab | `cmd+alt+t` | `same_host_tabs` | **Same-Machine Tabs** (turns it off or on; it runs on its own). `restore_agent_sessions`, **Restore Agent Sessions**, turns agent session restore alone off or on. |
 
 Without the key, pick the extension in Rex's command palette, or run its action from a shell with `rex do ACTION`, such as `rex do mcc_usage`.
 
@@ -167,6 +145,32 @@ To skip `install.js`, add the `dofile` and `rex.bind` lines above to `init.lua` 
 - **Update:** run `git pull` in the clone. Every extension updates at once. A change to a pane's script shows the next time the pane opens; a change to an extension's Lua file needs `rex config reload`.
 - **Disable or remove:** `node ~/.config/rex/rex-extensions/mcc/install.js --remove` takes the extension's lines out of `init.lua` and reloads the config. Run `install.js` again to bring it back.
 
+## Retired extensions
+
+Two extensions were removed once Rex could do their job itself:
+
+- **sshtab** opened new tabs and splits on the machine the current tab was ssh'd into, and resumed agent sessions after a Rex restart. Rex now resumes Claude Code, Codex, Gemini, OpenCode, pi and other agents in their panes on its own, and a session on a Rex host (`rex hosts`) opens its new tabs and splits on that machine.
+- **tabs** put the machine in session names and the folder in tab names. Rex's sidebar groups sessions by host, and **Prefer generated titles** in Rex › Settings › Terminal shows each tab's program and folder.
+
+Their last code is at commit `1b96a4d`: [sshtab](https://github.com/luongnv89/rex-extensions/tree/1b96a4d/sshtab), [tabs](https://github.com/luongnv89/rex-extensions/tree/1b96a4d/tabs).
+
+If you installed either one, remove it before you `git pull`, or `init.lua` will load a file that no longer exists:
+
+```sh
+node ~/.config/rex/rex-extensions/sshtab/install.js --remove
+node ~/.config/rex/rex-extensions/tabs/install.js --remove
+```
+
+Already pulled? Bring the old folders back for a moment, remove the extensions, then delete them:
+
+```sh
+cd ~/.config/rex/rex-extensions
+git restore --source=1b96a4d -- sshtab tabs
+node sshtab/install.js --remove
+node tabs/install.js --remove
+rm -rf sshtab tabs ~/.cache/rex-sshtab ~/.cache/rex-tabs
+```
+
 ## Configuration
 
 Each extension is configured by its key, which you pass to `install.js`, and by a few environment variables:
@@ -190,7 +194,7 @@ Each extension is configured by its key, which you pass to `install.js`, and by 
 
 ```
 rex-extensions/
-  github/ mcc/ tabs/ sshtab/   one folder per extension
+  github/ mcc/                 one folder per extension
   themes/                      color themes, convert.js and install.js
   docs/                        architecture, development guide, changelog index
   .github/                     CI workflow, issue and pull request templates
@@ -222,10 +226,10 @@ rex do ./rex-github.lua --action github_panel
 
 ## Documentation
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how Rex loads an extension, the shared install flow, and the panel and watcher patterns.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how Rex loads an extension, the shared install flow, and the panel pattern.
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): requirements, tests, environment variables and debugging.
 - [docs/CHANGELOG.md](docs/CHANGELOG.md): where each extension's changelog is.
-- Each extension's README: [github](github/README.md), [mcc](mcc/README.md), [tabs](tabs/README.md), [sshtab](sshtab/README.md).
+- Each extension's README: [github](github/README.md), [mcc](mcc/README.md), [themes](themes/README.md).
 
 ## Contributing
 
