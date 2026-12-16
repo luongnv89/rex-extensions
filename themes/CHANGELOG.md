@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0 (2026-12-16)
+
 ### Added
 
 - Eight Rex themes converted from the pi-extensions themes: `aura`, `neon-green`, `neon-green-light`, `omarchy`, `opencode`, `synthwave-84`, `zed-dark` and `zed-light`, each a Ghostty theme file that Rex imports as a custom theme.
