@@ -34,12 +34,10 @@
     <ul>
       <li><strong>github:</strong> the repo of the focused pane, through <code>git</code>, and its pull requests and issues, through <code>gh</code> or <code>glab</code>. It keeps its profiles in <code>~/.config/rex-github/profiles.json</code>, and which list you chose, the panel's width and the merge mode in <code>~/.local/state/rex-github/</code>.</li>
       <li><strong>mcc:</strong> mcc's usage cache, through <code>mcc usage</code>, and this machine's CPU, memory, disk space, network and disk read/write figures. It keeps whether the panel was collapsed in <code>~/.local/state/rex-mcc/collapsed</code>.</li>
-      <li><strong>sshtab:</strong> the command line of the program in a pane, and from an agent's environment only <code>CLAUDE_CONFIG_DIR</code>, <code>CODEX_HOME</code>, <code>EDITOR</code> and <code>VISUAL</code>. In <code>~/.cache/rex-sshtab/</code> it keeps a log and, for each pane with an agent, the agent's name, session id and folder; no prompt is kept.</li>
-      <li><strong>tabs:</strong> the folder and title of each tab, to name sessions and tabs. It keeps its watcher's pid, and whether you turned it off, in <code>~/.cache/rex-tabs/</code>.</li>
     </ul>
 
     <h2 id="use">2. How we use it</h2>
-    <p>Only to show the panels and names you see, and to type the ssh and resume commands sshtab types. Nothing leaves your machine for the author.</p>
+    <p>Only to show the panels you see. Nothing leaves your machine for the author.</p>
 
     <h2 id="cookies">3. Cookies and analytics</h2>
     <p>None on this site. The slideshow stores nothing in your browser.</p>
@@ -53,7 +51,7 @@
     </ul>
 
     <h2 id="retention">5. Retention</h2>
-    <p>The files the extensions write stay on your machine until you delete them. sshtab deletes its record of agent sessions when you turn Restore Agent Sessions off.</p>
+    <p>The files the extensions write stay on your machine until you delete them.</p>
 
     <h2 id="choices">6. Your choices</h2>
     <p>Remove an extension with <code>node ~/.config/rex/rex-extensions/&lt;extension&gt;/install.js --remove</code>, and delete the files listed above. The author holds no data about you to access, correct or export.</p>

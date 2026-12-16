@@ -30,7 +30,6 @@
     <p class="meta">On <code>main</code>, not yet in a tagged release.</p>
     <h3>New</h3>
     <ul>
-      <li><strong>tabs:</strong> the sidebar shows the machine in each session's name and the folder in each tab's name, including tabs that run ssh, and keeps the names you give them.</li>
       <li><strong>github:</strong> the panel header shows GitHub's own service status, so an outage is in view without leaving the terminal.</li>
       <li><strong>mcc:</strong> each account's weekly Fable limit shows in a column after the weekly window, from mcc 0.18. Numbers older than an hour are dimmed, but a limit you've reached still shows <code>!!</code> in red.</li>
     </ul>
@@ -41,6 +40,14 @@
     <h3>Fixed</h3>
     <ul>
       <li><strong>github:</strong> the panel follows your pane and sizes itself again under a Rex that sets only <code>REX_BLOCK</code>.</li>
+    </ul>
+    <h3>Removed</h3>
+    <ul>
+      <li><strong>sshtab</strong> and <strong>tabs</strong> are retired. Rex now resumes agent sessions after a restart on its own, a session on a Rex host opens its new tabs on that machine, and Prefer generated titles in Rex's Terminal settings shows each tab's folder.</li>
+    </ul>
+    <h3>Action needed</h3>
+    <ul>
+      <li>If you installed sshtab or tabs, run its <code>install.js --remove</code> before you <code>git pull</code>. Already pulled? The <a href="https://github.com/luongnv89/rex-extensions#retired-extensions">README</a> says how to remove them.</li>
     </ul>
 
     <h2 id="mcc-0-2-0">mcc 0.2.0</h2>
@@ -122,7 +129,7 @@
       <li>The panel fits its height to its rows, and collapses to one line that shows the highest percent of each window.</li>
     </ul>
 
-    <p class="meta">Full history: <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/github/CHANGELOG.md">github</a> · <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/mcc/CHANGELOG.md">mcc</a> · <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/tabs/CHANGELOG.md">tabs</a> · <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/sshtab/CHANGELOG.md">sshtab</a></p>
+    <p class="meta">Full history: <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/github/CHANGELOG.md">github</a> · <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/mcc/CHANGELOG.md">mcc</a> · <a href="https://github.com/luongnv89/rex-extensions/blob/1b96a4d/tabs/CHANGELOG.md">tabs</a> · <a href="https://github.com/luongnv89/rex-extensions/blob/1b96a4d/sshtab/CHANGELOG.md">sshtab</a></p>
   </main>
   <footer class="foot">
     <a href="LICENSE">MIT © Luong NGUYEN</a>

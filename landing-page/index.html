@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>rex-extensions: extensions for Rex, the terminal multiplexer</title>
-<meta name="description" content="Three extensions for Rex, each shown from install to use: a side pane of pull requests and issues, a strip of Claude Code usage per mcc account, and new tabs that follow ssh.">
+<meta name="description" content="Two extensions for Rex, each shown from install to use: a side pane of pull requests and issues, and a strip of Claude Code usage per mcc account.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#d6d6d6" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#262626" media="(prefers-color-scheme: dark)">
@@ -19,10 +19,10 @@
       <a class="brand" href="./">rex-extensions</a>
       <p class="tagline">Extensions for Rex, the terminal multiplexer. One install.js each.</p>
     </div>
-    <h1 class="sr-only">rex-extensions: three extensions for Rex, the terminal multiplexer, each shown from install to use</h1>
+    <h1 class="sr-only">rex-extensions: two extensions for Rex, the terminal multiplexer, each shown from install to use</h1>
     <div class="top-controls">
       <a class="cta" href="https://github.com/luongnv89/rex-extensions#quick-start">Install from GitHub</a>
-      <p class="counter"><span id="current">01</span> / <span id="total">03</span></p>
+      <p class="counter"><span id="current">01</span> / <span id="total">02</span></p>
       <button id="autoplay" class="ctl" type="button" aria-label="Autoplay" aria-pressed="true" title="Autoplay (Space)">
         <svg class="icon icon-pause" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/></svg>
         <svg class="icon icon-play" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
@@ -121,33 +121,7 @@
     "label": "Details with <kbd>d</kbd>"
    }
   ]
- },
- {
-  "id": "sshtab",
-  "scene": "sshtab",
-  "duration": 18000,
-  "group": "sshtab · cmd+alt+t",
-  "title": "New tabs follow ssh; agents return after restarts",
-  "blurb": "A tab or split opened from one that's ssh'd into a machine connects to that machine too, with the same ssh options. After Rex restarts, Claude Code sessions resume in their panes and folders.",
-  "command": "node ~/.config/rex/rex-extensions/sshtab/install.js",
-  "prompt": "Run node ~/.config/rex/rex-extensions/sshtab/install.js to add same-machine tabs to my Rex config. If that folder doesn't exist, clone https://github.com/luongnv89/rex-extensions into it first.",
-  "alt": "A simulated Rex window: the sshtab extension is installed, cmd+t in a tab ssh'd into devbox opens a new tab that types the same ssh command, and after Rex restarts a pane types claude --resume to bring its session back.",
-  "steps": [
-   {
-    "at": 0,
-    "label": "Install"
-   },
-   {
-    "at": 5600,
-    "label": "<kbd>⌘T</kbd> in an ssh tab"
-   },
-   {
-    "at": 11000,
-    "label": "Rex restarts"
-   }
-  ]
- }
-]
+ }]
 </script>
 </body>
 </html>

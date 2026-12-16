@@ -1,4 +1,4 @@
-// rex-extensions: three slides, each a simulated Rex window that installs one extension and then uses it.
+// rex-extensions: two slides, each a simulated Rex window that installs one extension and then uses it.
 // A slide's simulation is a function of one clock, elapsed: every frame shows what the window holds at that time,
 // so pausing, seeking to the last frame (reduced motion) and the progress bar all read the same clock.
 // The clock runs unless the visitor paused it (Autoplay off, or Space) or the tab is hidden. When a slide's
@@ -122,46 +122,6 @@
           { at: 0, prompt: "~/code/api $ ", cmd: "node " + HOME + "/mcc/install.js", typeAt: 500, speed: 30 },
           { at: 2600, text: "mcc usage panel on cmd+shift+u: added to " + INIT + " (backup: init.lua.bak-rex-mcc)" },
           { at: 2900, prompt: "~/code/api $ " },
-        ],
-      },
-    },
-
-    sshtab: {
-      html: win("Rex · simulated",
-        '<div class="sess">Laptop</div>' +
-        '<div class="tab" data-cur="0-5600">zsh</div>' +
-        '<div class="tab" data-cur="5600-7600">devbox · ssh</div>' +
-        '<div class="tab" data-show="7600" data-cur="7600-11000">devbox · ssh</div>' +
-        '<div class="tab" data-cur="12000">project · claude</div>',
-        '<div class="panes">' +
-          '<div class="pane" data-show="0-5600"><pre class="tx" data-term="local"></pre></div>' +
-          '<div class="pane" data-show="5600-7600"><pre class="tx" data-term="ssh"></pre></div>' +
-          '<div class="pane" data-show="7600-11000"><pre class="tx" data-term="newtab"></pre></div>' +
-          '<div class="pane" data-show="11000"><pre class="tx" data-term="restored"></pre></div>' +
-        '</div>' +
-        '<div class="blank" data-show="11000-12000">Rex restarts…</div>' +
-        keys("6600-7500", "⌘", "T")),
-      terms: {
-        local: [
-          { at: 0, prompt: "~ $ ", cmd: "node " + HOME + "/sshtab/install.js", typeAt: 500, speed: 30 },
-          { at: 2700, text: "Same-machine tabs on, turned off and on with cmd+alt+t: added to " + INIT + " (backup: init.lua.bak-rex-sshtab)" },
-          { at: 3000, prompt: "~ $ " },
-        ],
-        ssh: [
-          { at: 0, prompt: "~ $ ", cmd: "ssh -p 2222 you@devbox" },
-          { at: 0, text: "Last login: Tue Nov 24 09:12 from laptop", cls: "dim" },
-          { at: 0, prompt: "you@devbox:~$ " },
-        ],
-        newtab: [
-          { at: 7600, prompt: "~ $ ", cmd: "ssh -p 2222 you@devbox", typeAt: 8300, speed: 14 },
-          { at: 9100, text: "Last login: Wed Nov 25 10:03 from laptop", cls: "dim" },
-          { at: 9100, prompt: "you@devbox:~$ " },
-        ],
-        restored: [
-          { at: 12000, prompt: "~/project $ ", cmd: "cd /Users/you/project && claude --resume 3f2a…", typeAt: 12900, speed: 18 },
-          { at: 14200, text: " " },
-          { at: 14200, text: "Claude Code", cls: "hi" },
-          { at: 14200, text: "Resumed session 3f2a… in /Users/you/project", cls: "dim" },
         ],
       },
     },

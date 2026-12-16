@@ -10,8 +10,6 @@ labels: bug
 
 - [ ] github
 - [ ] mcc
-- [ ] tabs
-- [ ] sshtab
 - [ ] themes
 
 **What happened**
@@ -38,7 +36,6 @@ labels: bug
 
 **Extension-specific**
 
-- sshtab: the relevant lines of `~/.cache/rex-sshtab/log`
 - github: `gh --version` or `glab --version`, and whether the repo is on GitHub or GitLab, hosted or self-hosted
 - mcc: `mcc --version`
 

@@ -6,7 +6,7 @@ labels: enhancement
 
 **Extension**
 
-<!-- github, mcc, tabs, sshtab, themes, or "new extension" -->
+<!-- github, mcc, themes, or "new extension" -->
 
 **Problem**
 

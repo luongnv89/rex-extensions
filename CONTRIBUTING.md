@@ -1,6 +1,6 @@
 # Contributing to rex-extensions
 
-This repo holds four self-contained extensions for Rex, the terminal multiplexer: [github](github/README.md), [mcc](mcc/README.md), [tabs](tabs/README.md) and [sshtab](sshtab/README.md), plus color [themes](themes/README.md). Fixes and improvements to them are welcome, and so are proposals for new ones.
+This repo holds two self-contained extensions for Rex, the terminal multiplexer, [github](github/README.md) and [mcc](mcc/README.md), plus color [themes](themes/README.md). Fixes and improvements to them are welcome, and so are proposals for new ones.
 
 ## Code of Conduct
 
@@ -23,7 +23,7 @@ This project follows the [Code of Conduct](CODE_OF_CONDUCT.md). By taking part y
 
 ## Workflow
 
-1. Fork the repo and branch from `main`, for example `fix/github-gitlab-labels` or `feat/sshtab-mosh`.
+1. Fork the repo and branch from `main`, for example `fix/github-gitlab-labels` or `feat/mcc-devin-usage`.
 2. Make the change, and add or adjust tests in `<extension>/test/`.
 3. Run the checks (see [Run the checks](docs/DEVELOPMENT.md#run-the-checks)):
 
@@ -42,9 +42,9 @@ This project follows the [Code of Conduct](CODE_OF_CONDUCT.md). By taking part y
 Use [Conventional Commits](https://www.conventionalcommits.org), with the extension as the scope, as the history already does:
 
 ```
-feat(sshtab): follow split panes too
+feat(mcc): show each account's weekly Fable limit
 fix(github): ...
-test(tabs): ...
+test(themes): ...
 docs: ...
 ci: ...
 ```
