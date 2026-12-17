@@ -155,6 +155,8 @@ end
 -- link), "unknown" when it can't be read, or nil when the call failed. list_dir runs where the terminal does, so
 -- this works on another Rex host too. A host whose last three lists failed isn't
 -- asked again for a while, so a tab there costs no failing call at each change.
+-- When a list fails, or isn't asked for, an answer that expired still stands: a
+-- tab keeps the project it showed until a list says otherwise.
 local has_git = {} -- host_id .. " " .. folder -> { yes, at }
 local failed_lists = {} -- host_id -> { count, at }: the calls that failed in a row
 local function git_in(session_id, block, folder)
@@ -163,11 +165,11 @@ local function git_in(session_id, block, folder)
   local known = has_git[key]
   if known and os.time() - known.at < PROJECT_TTL then return known.yes end
   local failed = failed_lists[host]
-  if failed and failed.count >= 3 and os.time() - failed.at < PROJECT_TTL then return nil end
+  if failed and failed.count >= 3 and os.time() - failed.at < PROJECT_TTL then return known and known.yes end
   local list = block_call(session_id, block.block_id, "list_dir", { path = folder, prefix = ".git", files = true, limit = 100 })
   if not list then
     failed_lists[host] = { count = (failed and failed.count or 0) + 1, at = os.time() }
-    return nil
+    return known and known.yes
   end
   failed_lists[host] = nil
   local yes = false

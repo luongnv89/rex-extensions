@@ -359,6 +359,26 @@ eq(#server.reads, 3, "isn't asked to list again for a while")
 now = now + 301
 w.fire("terminal.title_changed", nil, "cd7")
 eq(label("cd7"), "Laptop · web · Quiet", "and is, after that")
+-- cd1's answers expired long ago: a list that fails now keeps its project.
+server.fail_list = 1
+find("cd1").term.title = "Serve late"
+w.fire("terminal.title_changed", nil, "cd1")
+eq(server.fail_list, 0, "an expired answer is asked again")
+eq(label("cd1"), "Laptop · api · Serve late", "and a list that fails keeps the project the tab showed")
+server.fail_list = 3
+for _, title in ipairs({ "Serve 1", "Serve 2", "Serve 3", "Serve 4" }) do
+  now = now + 301
+  find("cd1").term.title = title
+  w.fire("terminal.title_changed", nil, "cd1")
+  eq(label("cd1"), "Laptop · api · " .. title, "lists that keep failing keep it too: " .. title)
+end
+eq(server.fail_list, 0, "lists that keep failing")
+server.git["/src/api"] = nil
+now = now + 301
+find("cd1").term.title = "Serve gone"
+w.fire("terminal.title_changed", nil, "cd1")
+eq(label("cd1"), "Laptop · src · Serve gone", "until a list says the project is gone")
+server.fail_list = 0
 for i = #server.windows, 1, -1 do
   if server.windows[i].id:match("^cd") then table.remove(server.windows, i) end
 end
