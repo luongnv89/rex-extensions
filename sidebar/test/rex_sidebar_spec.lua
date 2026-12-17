@@ -123,10 +123,19 @@ fresh()
 os.remove(DIR .. "/error")
 os.remove(DIR .. "/owner")
 os.execute("chmod 500 '" .. DIR .. "'")
-local loaded = pcall(load, nil)
-os.execute("chmod 700 '" .. DIR .. "'")
-eq(loaded, true, "a failed start in a folder it can't write doesn't stop the load")
-eq(#started, 0, "and starts nothing")
+-- Root writes anyway; then there's nothing to check.
+local probe = io.open(DIR .. "/probe", "w")
+if probe then
+  probe:close()
+  os.execute("chmod 700 '" .. DIR .. "'")
+  os.remove(DIR .. "/probe")
+else
+  local loaded = pcall(load, nil)
+  os.execute("chmod 700 '" .. DIR .. "'")
+  eq(loaded, true, "a failed start in a folder it can't write doesn't stop the load")
+  eq(#started, 0, "and starts nothing")
+  eq(exists("error"), false, "and leaves no error file")
+end
 
 if failures > 0 then
   io.stderr:write(string.format("%d of %d checks failed\n", failures, count))
