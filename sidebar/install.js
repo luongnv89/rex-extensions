@@ -9,6 +9,7 @@
 //   node install.js ctrl+alt+p bind this key
 //   node install.js --host devbox      label the tabs of this Rex host too (see rex hosts)
 //   node install.js --no-host devbox   stop, and put that host's names back
+//   node install.js --no-host devbox --force   the same, even when its names can't be put back
 //   node install.js --remove   stop the watcher, put the names back, take it out of init.lua
 //   node install.js --remove --force   the same, even when a host's names can't be put back
 "use strict";
@@ -211,30 +212,50 @@ function hostProblem(hosts, known) {
   return null;
 }
 
-// Add and drop hosts of an installed extension.
+// Write a hosts change Rex accepts and reload, or put `config` back. Returns what
+// Rex said against it, or null.
+function writeHosts(file, config, next) {
+  if (next === config) return null;
+  fs.writeFileSync(file, next);
+  const check = checkConfig(file);
+  if (!check.ok) {
+    fs.writeFileSync(file, config);
+    return check.text;
+  }
+  reload();
+  return null;
+}
+
+// Add and drop hosts of an installed extension. A host whose names can't be put
+// back stays in init.lua, as --remove keeps the extension: that line is all that
+// says its names are still to put back, so a later run, or --remove, can do it.
 function changeHosts(file, config, opts) {
   const before = configHosts(config);
-  const after = [...new Set([...before, ...opts.hosts])].filter((h) => !opts.noHosts.includes(h));
+  const wanted = [...new Set([...before, ...opts.hosts])];
+  const after = wanted.filter((h) => !opts.noHosts.includes(h));
   const next = withHosts(config, after);
   if (next === null) return fail(`Not changed: ${file} loads the extension without install.js's comment line. Add this before its dofile: ${hostsLine(after).trim()}`);
-  if (next !== config) {
-    fs.writeFileSync(`${file}.bak-rex-sidebar`, config);
-    fs.writeFileSync(file, next);
-    const check = checkConfig(file);
-    if (!check.ok) {
-      fs.writeFileSync(file, config);
-      return fail(`Not changed: Rex rejected it: ${check.text}`);
-    }
-    reload();
+  if (next !== config) fs.writeFileSync(`${file}.bak-rex-sidebar`, config);
+  const rejected = writeHosts(file, config, next);
+  if (rejected) return fail(`Not changed: Rex rejected it: ${rejected}`);
+  const labelling = (hosts) => console.log(hosts.length ? `Labelling this machine's tabs and those of ${hosts.join(", ")}` : "Labelling this machine's tabs only");
+  if (process.env.REX_SIDEBAR_NO_RELOAD) return labelling(after);
+  // The reload has stopped the dropped hosts' watchers, so the names can go back now.
+  const failed = before.filter((h) => !after.includes(h)).map((h) => [h, restoreNames(h)]).filter(([, problem]) => problem);
+  const problems = failed.map(([, problem]) => problem).join("; ");
+  if (failed.length && !opts.force) {
+    const kept = wanted.filter((h) => after.includes(h) || failed.some(([f]) => f === h));
+    // Rex took this list with these hosts in it before; if it doesn't now, the old config still has them.
+    if (writeHosts(file, next, withHosts(config, kept))) writeHosts(file, next, config);
+    labelling(configHosts(fs.readFileSync(file, "utf8")));
+    return fail(`Not stopped for ${failed.map(([h]) => h).join(", ")}: can't put the tabs' names back: ${problems}\nCheck that Rex is running there, then run this again, or add --force to leave those names as they are.`);
   }
-  console.log(after.length ? `Labelling this machine's tabs and those of ${after.join(", ")}` : "Labelling this machine's tabs only");
-  if (process.env.REX_SIDEBAR_NO_RELOAD) return;
-  const problems = before.filter((h) => !after.includes(h)).map(restoreNames).filter(Boolean);
-  if (problems.length) fail(`Some tabs keep their labels: ${problems.join("; ")}`);
+  labelling(after);
+  if (failed.length) console.log(`Some tabs keep their labels: ${problems}`);
 }
 
 const USAGE = `usage: node install.js [KEY] [--host LABEL]...
-       node install.js --no-host LABEL
+       node install.js --no-host LABEL [--force]
        node install.js --remove [--force]`;
 
 function parseArgs(argv) {

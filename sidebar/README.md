@@ -51,6 +51,8 @@ node sidebar/install.js --host devbox       # repeat for more; works on a new or
 node sidebar/install.js --no-host devbox    # stop, and put that host's tab names back
 ```
 
+When the host can't be reached, `--no-host` keeps it, so its tabs keep their labels, and says so: run it again once the host is back, or add `--force` to stop anyway and leave its labels as they are.
+
 This adds a line above the `dofile`, such as `rex_sidebar = { hosts = { "devbox" } }`. Nothing is installed on the host: a second watcher runs here and connects to its server, as `rex -S devbox` does, over ssh when that's how the host is reached. The label starts with the host's name in `rex hosts`. When the connection drops, it's tried again every 30 seconds. Only the hosts you name are ever connected to.
 
 Rex allows 128 characters in a label. A longer title ends in `…`, and a machine or folder name over 48 characters is cut too. How much of that the sidebar shows depends on its width.
@@ -84,6 +86,7 @@ Rex on macOS or Linux, and Node 20 or later for `install.js`.
 - **No labels.** Check that `rex config check` is clean, and read `~/.local/state/rex-sidebar/error`, which says why the watcher didn't start when `init.lua` loaded. Then press the key twice, or run `rex do sidebar_labels` until it answers `on: true`: it shows the error when the watcher still can't start.
 - **Labels stopped changing.** The watcher may have been killed: `rex config reload` starts it again. On one host only, check `rex hosts check`.
 - **`Not removed: can't put the tabs' names back`.** `install.js --remove` needs Rex to undo the labels, on this machine and on each host you named. Make sure they're reachable and run it again, or add `--force` to leave an unreachable host's labels as they are.
+- **`Not stopped for HOST: can't put the tabs' names back`.** `install.js --no-host` keeps labelling a host until it can put that host's names back. Make sure it's reachable and run the same command again, or add `--force` to stop anyway and leave its labels as they are.
 - **`still loads the retired tabs extension`.** [Remove tabs](../README.md#retired-extensions), then install sidebar.
 
 ## Remove
