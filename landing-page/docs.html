@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Docs · rex-extensions</title>
-<meta name="description" content="Install, use, configure and remove the Rex extensions: github, mcc and themes.">
+<meta name="description" content="Install, use, configure and remove the Rex extensions: github, mcc, sidebar and themes.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#d6d6d6" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#262626" media="(prefers-color-scheme: dark)">
@@ -40,7 +40,8 @@
     <p>Any folder works. <code>init.lua</code> loads the extensions from where you cloned them, so keep the clone there.</p>
     <h3>2. Install the extensions you want</h3>
 <pre class="code"><code>node ~/.config/rex/rex-extensions/github/install.js
-node ~/.config/rex/rex-extensions/mcc/install.js</code></pre>
+node ~/.config/rex/rex-extensions/mcc/install.js
+node ~/.config/rex/rex-extensions/sidebar/install.js</code></pre>
     <p>Each one:</p>
     <ol>
       <li>adds three lines to <code>init.lua</code>: a comment, a <code>dofile</code> that loads the extension, and a <code>rex.bind</code> for its key;</li>
@@ -56,6 +57,7 @@ node ~/.config/rex/rex-extensions/mcc/install.js</code></pre>
       <tbody>
         <tr><td>github</td><td><code>cmd+shift+g</code></td><td><code>github_panel</code></td><td>PR and Issue Panel</td></tr>
         <tr><td>mcc</td><td><code>cmd+shift+u</code></td><td><code>mcc_usage</code></td><td>mcc Usage Panel</td></tr>
+        <tr><td>sidebar</td><td><code>cmd+shift+l</code></td><td><code>sidebar_labels</code></td><td>Sidebar Labels (turns them off or on; they run on their own)</td></tr>
       </tbody>
     </table></div>
     <p>Without the key, pick the extension in Rex's command palette, or run its action from a shell with <code>rex do ACTION</code>, such as <code>rex do mcc_usage</code>. To check that an extension is enabled:</p>
@@ -84,7 +86,7 @@ node ~/.config/rex/rex-extensions/github/install.js</code></pre>
       <li><strong><code>install.js</code> says <code>Not installed: … already has problems</code>:</strong> <code>rex config check</code> already reports a problem with your <code>init.lua</code>, so it changed nothing. Fix the problem it quotes, then run it again.</li>
       <li><strong><code>Not installed: Rex rejected it</code>:</strong> the check rejected the edited file, and <code>install.js</code> put the old one back.</li>
       <li><strong>The key does something else:</strong> <code>install.js</code> can't see the shortcuts built into the Rex app. Remove the extension and install it again with another key.</li>
-      <li>Each extension's README has a Troubleshooting section for its own messages: <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/github/README.md#troubleshooting">github</a>, <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/mcc/README.md#troubleshooting">mcc</a>.</li>
+      <li>Each extension's README has a Troubleshooting section for its own messages: <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/github/README.md#troubleshooting">github</a>, <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/mcc/README.md#troubleshooting">mcc</a>, <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/sidebar/README.md#troubleshooting">sidebar</a>.</li>
     </ul>
 
     <h2 id="configuration">Configuration</h2>
@@ -102,6 +104,7 @@ node ~/.config/rex/rex-extensions/github/install.js</code></pre>
     <ul>
       <li><a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/github/README.md">github</a>: the pull requests and issues side pane, agent profiles, custom prompts, Auto-pilot, Merge and Close.</li>
       <li><a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/mcc/README.md">mcc</a>: the usage strip, API-key profiles, login warnings, details and machine stats.</li>
+      <li><a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/sidebar/README.md">sidebar</a>: each tab's machine and folder before its title in the left sidebar.</li>
       <li><a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/themes/README.md">themes</a>: eight color themes for Rex, installed with <code>install.js</code>.</li>
       <li><a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/docs/DEVELOPMENT.md">Development guide</a> and <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/docs/ARCHITECTURE.md">architecture</a>.</li>
     </ul>

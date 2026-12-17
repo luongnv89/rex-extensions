@@ -1,0 +1,287 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { stateDir, configHosts, withHosts, configPath, luaString, block, loadsModule, removeBlock, pickKey, MARKER, CANDIDATES } = require("../install.js");
+
+const INSTALL = path.join(__dirname, "..", "install.js");
+const MODULE = path.join(__dirname, "..", "rex-sidebar.lua");
+
+// A stand-in for rex: `config check FILE` fails on a file holding BROKEN, or
+// holding sidebar_labels when FAKE_REX_REJECT is set; `do` answers the key query
+// install.js sends, writing keys as Rex does (modifiers sorted, so "cmd+shift+l"
+// and "shift+cmd+l" match), and does nothing for the watcher's restore run;
+// `config reload` is logged.
+const FAKE = `#!/usr/bin/env node
+const fs = require("node:fs");
+let args = process.argv.slice(2);
+const host = args[0] === "-S" ? args[1] : "";
+if (host) args = args.slice(2);
+fs.appendFileSync(process.env.FAKE_REX_LOG, (host ? "-S " + host + " " : "") + args.slice(0, 2).join(" ") + "\\n");
+if (args[0] === "hosts") { process.stdout.write(JSON.stringify({ home: {}, hosts: [{ host: { label: "devbox", endpoints: ["ssh://devbox"] } }, { host: { label: 'g"pu', endpoints: ["unix:gpu"] } }, { host: { label: "devbox2", endpoints: ["unix:x", "ssh://devbox"] } }] })); process.exit(0); }
+if (args[1] === "check" && !process.env.REX_SIDEBAR_NO_START) { process.stderr.write("error: the check would start the watcher\\n"); process.exit(1); }
+if (args[0] === "do" && args[1].endsWith("watcher.lua")) {
+  const a = JSON.parse(args[args.indexOf("--args") + 1]);
+  if (a.mode !== "restore" || (a.host || "") !== host) { process.stderr.write("Error: bad restore run\\n"); process.exit(1); }
+  if (process.env.FAKE_REX_DOWN === (host || "here")) { process.stderr.write("Error: no server\\n"); process.exit(1); }
+  process.exit(0);
+}
+const norm = (k) => { const p = k.split("+"); return [...p.slice(0, -1).sort(), p.at(-1)].join("+"); };
+if (args[0] === "config" && args[1] === "check") {
+  const text = fs.readFileSync(args[2], "utf8");
+  if (text.includes("BROKEN") || (process.env.FAKE_REX_REJECT && text.includes("sidebar_labels"))) {
+    process.stdout.write("path: " + args[2] + "\\n");
+    process.stderr.write("error: " + args[2] + " at EOF: syntax error\\nError: the configuration has errors\\n");
+    process.exit(1);
+  }
+  process.stdout.write("path: " + args[2] + "\\n");
+} else if (args[0] === "do" && args.includes("--args")) {
+  const { file, keys } = JSON.parse(args[args.indexOf("--args") + 1]);
+  const used = file ? [...fs.readFileSync(file, "utf8").matchAll(/rex\\.bind\\("([^"]+)"/g)].map((m) => norm(m[1])) : [];
+  const out = {};
+  for (const k of keys.split(" ")) {
+    if (!/^((cmd|ctrl|alt|shift)\\+)*[a-z0-9]$/.test(k)) { process.stderr.write('error -e:9: unknown key "' + k + '"\\n'); process.exit(1); }
+    out[k] = norm(k);
+  }
+  process.stdout.write(JSON.stringify({ used: used.length ? used : {}, keys: out }));
+}
+`;
+
+// A temp folder with the stand-in rex, and a run of install.js against `config`.
+function sandbox(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rex-sidebar-install-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const rex = path.join(dir, "rex");
+  fs.writeFileSync(rex, FAKE, { mode: 0o755 });
+  const file = path.join(dir, "config", "init.lua");
+  const log = path.join(dir, "rex.log");
+  const state = path.join(dir, "state");
+  fs.writeFileSync(log, "");
+  const run = (args = [], env = {}) => spawnSync(process.execPath, [INSTALL, ...args], {
+    encoding: "utf8",
+    env: { ...process.env, REX_SIDEBAR_REX: rex, REX_CONFIG: file, REX_SIDEBAR_STATE: state, FAKE_REX_LOG: log, REX_SIDEBAR_NO_RELOAD: "", ...env },
+  });
+  const read = () => fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+  const write = (text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+  const calls = () => fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
+  return { dir, file, state, run, read, write, calls };
+}
+
+test("configPath: REX_CONFIG, else XDG_CONFIG_HOME, else ~/.config", () => {
+  assert.equal(configPath({ REX_CONFIG: "/x/init.lua", XDG_CONFIG_HOME: "/y" }), "/x/init.lua");
+  assert.equal(configPath({ XDG_CONFIG_HOME: "/y" }), "/y/rex/init.lua");
+  assert.equal(configPath({}), path.join(os.homedir(), ".config", "rex", "init.lua"));
+});
+
+test("stateDir: REX_SIDEBAR_STATE, else ~/.local/state, whatever XDG_STATE_HOME says", () => {
+  assert.equal(stateDir({ REX_SIDEBAR_STATE: "/x" }), "/x");
+  assert.equal(stateDir({ XDG_STATE_HOME: "/y" }), stateDir({}));
+  assert.equal(stateDir({}), path.join(os.homedir(), ".local", "state", "rex-sidebar"));
+});
+
+test("luaString escapes quotes and backslashes and refuses control characters", () => {
+  assert.equal(luaString('/a "b"\\c'), '"/a \\"b\\"\\\\c"');
+  assert.throws(() => luaString("/a\nb"));
+  assert.throws(() => luaString("/a\x1bb"));
+});
+
+test("block loads the module and binds the key; removeBlock takes exactly it out", () => {
+  const text = block("cmd+shift+l", "/p/rex-sidebar.lua");
+  assert.ok(text.includes(MARKER));
+  assert.ok(text.includes('dofile("/p/rex-sidebar.lua")'));
+  assert.ok(text.includes('rex.bind("cmd+shift+l", "sidebar_labels")'));
+  for (const config of ['rex.bind("cmd+k", "pane.split.right")\n', "-- mine\n\nlocal x = 1\n", ""]) {
+    const installed = config ? config + text : text.trimStart();
+    assert.ok(loadsModule(installed));
+    assert.ok(!loadsModule(config));
+    assert.equal(removeBlock(installed), config);
+  }
+  // Lines of yours around it stay.
+  assert.equal(removeBlock(`a\n${text}b\n`), "a\nb\n");
+  assert.ok(loadsModule("dofile('/elsewhere/rex-sidebar.lua')"));
+  assert.ok(!loadsModule('-- dofile("/p/rex-sidebar.lua")'));
+});
+
+test("pickKey: the asked key when free, else the first free candidate", () => {
+  assert.equal(pickKey(new Set(), undefined), CANDIDATES[0]);
+  assert.equal(pickKey(new Set([CANDIDATES[0]]), undefined), CANDIDATES[1]);
+  assert.equal(pickKey(new Set(CANDIDATES), undefined), null);
+  assert.equal(pickKey(new Set(["cmd+k"]), "cmd+k"), null);
+  assert.equal(pickKey(new Set(), "cmd+k"), "cmd+k");
+});
+
+test("a fresh install writes init.lua, checks it and reloads the config", (t) => {
+  const s = sandbox(t);
+  const r = s.run();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Sidebar labels on, turned off and on with cmd\+shift\+l: added to /);
+  assert.equal(s.read(), block("cmd+shift+l", MODULE).trimStart());
+  assert.ok(!fs.existsSync(`${s.file}.bak-rex-sidebar`), "nothing to back up");
+  assert.deepEqual(s.calls(), ["do -e", "config check", "config reload"]);
+  // A second run changes nothing.
+  const again = s.run();
+  assert.equal(again.status, 0);
+  assert.match(again.stdout, /already in/);
+  assert.equal(s.read(), block("cmd+shift+l", MODULE).trimStart());
+});
+
+test("a key the config already binds, in any modifier order, is skipped for the next one", (t) => {
+  const s = sandbox(t);
+  const mine = 'rex.bind("shift+cmd+l", "pane.split.right")\n';
+  s.write(mine);
+  const r = s.run([], { REX_SIDEBAR_NO_RELOAD: "1" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /with cmd\+alt\+l: added to .*\(backup: init\.lua\.bak-rex-sidebar\)/);
+  assert.equal(s.read(), mine + block("cmd+alt+l", MODULE));
+  assert.equal(fs.readFileSync(`${s.file}.bak-rex-sidebar`, "utf8"), mine);
+  assert.ok(!s.calls().includes("config reload"), "REX_SIDEBAR_NO_RELOAD reloaded");
+});
+
+test("an asked key is used as given, and refused when it's taken or unknown", (t) => {
+  const s = sandbox(t);
+  const mine = 'rex.bind("cmd+k", "pane.split.right")\n';
+  s.write(mine);
+  let r = s.run(["cmd+k"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /cmd\+k is already bound in .*: pick another key/);
+  assert.equal(s.read(), mine);
+  r = s.run(["not+a+key!"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /Rex doesn't know the key not\+a\+key!/);
+  assert.equal(s.read(), mine);
+  r = s.run(["ctrl+alt+p"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(s.read(), mine + block("ctrl+alt+p", MODULE));
+});
+
+test("a config that already fails the check is left alone", (t) => {
+  const s = sandbox(t);
+  s.write("BROKEN\n");
+  const r = s.run();
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /already has problems: error: .* syntax error/);
+  assert.equal(s.read(), "BROKEN\n");
+  assert.deepEqual(s.calls(), ["config check"]);
+});
+
+test("when Rex rejects the edited config, it goes back as it was", (t) => {
+  const s = sandbox(t);
+  s.write("-- mine\n");
+  let r = s.run([], { FAKE_REX_REJECT: "1" });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /Not installed: Rex rejected it: error: .* syntax error/);
+  assert.equal(s.read(), "-- mine\n");
+  assert.ok(!s.calls().includes("config reload"));
+  // With no config before, none after.
+  fs.rmSync(s.file);
+  r = s.run([], { FAKE_REX_REJECT: "1" });
+  assert.equal(r.status, 1);
+  assert.equal(s.read(), null);
+});
+
+test("--remove turns the watcher off, takes the lines out and keeps the rest", (t) => {
+  const s = sandbox(t);
+  s.write("-- mine\n");
+  assert.equal(s.run().status, 0);
+  const r = s.run(["--remove"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Took the sidebar extension out of/);
+  assert.equal(s.read(), "-- mine\n");
+  assert.ok(fs.existsSync(path.join(s.state, "off")), "the watcher was not told to stop");
+  assert.ok(s.calls().includes(`do ${path.join(__dirname, "..", "watcher.lua")}`), "labels were not restored");
+  assert.match(s.run(["--remove"]).stdout, /isn't in/);
+  // Installing again turns it back on.
+  assert.equal(s.run().status, 0);
+  assert.ok(!fs.existsSync(path.join(s.state, "off")), "still off after a new install");
+});
+
+test("--remove keeps the extension when the names can't be put back", (t) => {
+  const s = sandbox(t);
+  assert.equal(s.run().status, 0);
+  const installed = s.read();
+  const r = s.run(["--remove"], { FAKE_REX_DOWN: "here" });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /Not removed: can't put the tabs' names back: .*\n.*run this again/);
+  assert.equal(s.read(), installed);
+  assert.equal(s.run(["--remove"]).status, 0);
+  assert.equal(s.read(), "");
+});
+
+test("configHosts and withHosts read and write the hosts in init.lua", () => {
+  const plain = "-- mine\n" + block("cmd+shift+l", "/p/rex-sidebar.lua") + "-- after\n";
+  assert.deepEqual(configHosts(plain), []);
+  const two = withHosts(plain, ["devbox", 'g"pu\\x']);
+  assert.ok(two.includes('rex_sidebar = { hosts = { "devbox", "g\\"pu\\\\x" } }\ndofile('));
+  assert.deepEqual(configHosts(two), ["devbox", 'g"pu\\x']);
+  assert.equal(withHosts(two, []), plain);
+  assert.equal(removeBlock(two), "-- mine\n-- after\n");
+  assert.equal(withHosts('dofile("/p/rex-sidebar.lua")\n', ["devbox"]), null);
+});
+
+test("--host labels another Rex host's tabs, and --no-host puts them back", (t) => {
+  const s = sandbox(t);
+  s.write("-- mine\n");
+  let r = s.run(["--host", "nope"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /No host named nope in rex hosts\. It has: devbox, g"pu, devbox2/);
+  assert.equal(s.read(), "-- mine\n");
+  r = s.run(["--host", "devbox"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(s.read(), "-- mine\n" + block("cmd+shift+l", MODULE, ["devbox"]));
+  // The same server under another label would get two watchers.
+  r = s.run(["--host", "devbox2"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /devbox2 and devbox are the same server \(ssh:\/\/devbox\)/);
+  // On an extension that's installed, it adds to the hosts and reloads.
+  r = s.run(["--host", 'g"pu']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /those of devbox, g"pu/);
+  assert.equal(s.read(), "-- mine\n" + block("cmd+shift+l", MODULE, ["devbox", 'g"pu']));
+  assert.equal(s.calls().at(-1), "config reload");
+  r = s.run(["--no-host", "devbox"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(configHosts(s.read()), ['g"pu']);
+  assert.match(s.calls().at(-1), /^-S devbox do .*watcher\.lua$/, "devbox's names were not put back");
+  // Rex rejects the edit: the config stays.
+  const before = s.read();
+  r = s.run(["--host", "devbox"], { FAKE_REX_REJECT: "1" });
+  assert.equal(r.status, 1);
+  assert.equal(s.read(), before);
+  assert.match(s.run(["--host"]).stdout, /--host needs a host's label/);
+});
+
+test("--remove puts every host's names back, and --force leaves an unreachable one's", (t) => {
+  const s = sandbox(t);
+  s.write("-- mine\n");
+  assert.equal(s.run(["--host", "devbox"]).status, 0);
+  const installed = s.read();
+  let r = s.run(["--remove"], { FAKE_REX_DOWN: "devbox" });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /Not removed: .*devbox: no server/);
+  assert.equal(s.read(), installed);
+  r = s.run(["--remove", "--force"], { FAKE_REX_DOWN: "devbox" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Some tabs keep their labels: devbox: no server/);
+  assert.equal(s.read(), "-- mine\n");
+});
+
+test("it isn't installed beside the retired tabs extension", (t) => {
+  const s = sandbox(t);
+  const mine = 'dofile("/p/tabs/rex-tabs.lua")\n';
+  s.write(mine);
+  const r = s.run();
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /still loads the retired tabs extension/);
+  assert.equal(s.read(), mine);
+});
+
+test("without rex, nothing is written", (t) => {
+  const s = sandbox(t);
+  const r = s.run([], { REX_SIDEBAR_REX: path.join(s.dir, "no-such-rex") });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /rex isn't installed/);
+  assert.equal(s.read(), null);
+});

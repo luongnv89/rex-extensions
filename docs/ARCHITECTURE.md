@@ -1,6 +1,6 @@
 # Architecture
 
-How the extensions hook into Rex. This is for contributors; for what each extension does and how to use it, see its README: [github](../github/README.md), [mcc](../mcc/README.md), [themes](../themes/README.md).
+How the extensions hook into Rex. This is for contributors; for what each extension does and how to use it, see its README: [github](../github/README.md), [mcc](../mcc/README.md), [sidebar](../sidebar/README.md), [themes](../themes/README.md).
 
 ## How Rex loads an extension
 
@@ -18,7 +18,9 @@ flowchart LR
   S -->|"dofile"| L["rex-name.lua: rex.action"]
   L -->|"panel: key toggles"| P["pane labelled rex-name running node panel.js"]
   P -->|"rex api call"| S
-  S --> U["panes"]
+  L -->|"watcher: started at load"| W["detached rex do watcher.lua --all"]
+  W -->|"rex.on events, rex.call"| S
+  S --> U["panes, tab labels"]
 ```
 
 ## The shared install flow
@@ -28,13 +30,13 @@ Every `install.js` is the same code with different constants (`ACTION`, `MODULE`
 1. Resolves the config path: `REX_CONFIG`, else `$XDG_CONFIG_HOME/rex/init.lua`, else `~/.config/rex/init.lua`.
 2. Does nothing if the config already loads the extension (`loadsModule`), so running it twice is safe.
 3. Refuses to touch a config that already fails `rex config check`.
-4. Lists the keys the config binds, with a `rex do -e` script that stubs out `rex.on`, `rex.every` and `rex.after`, loads `init.lua` and reads `rex.bindings()`.
+4. Lists the keys the config binds, with a `rex do -e` script that stubs out `rex.on`, `rex.every` and `rex.after`, loads `init.lua` and reads `rex.bindings()`. `rex.args` is set inside `rex do`, which is how sidebar knows not to start its watcher then. `rex config check` runs `init.lua` without it, so sidebar's `install.js` sets `REX_SIDEBAR_NO_START` for the checks.
 5. Picks the key that was asked for, or the first free one of `CANDIDATES` (`pickKey`).
 6. Saves the old file as `init.lua.bak-rex-<name>` and appends three lines: the `MARKER` comment, the `dofile` and the `rex.bind`. Paths and keys are written as Lua strings, and any with control characters are refused.
 7. Runs `rex config check` again and puts the old file back if it fails.
 8. Runs `rex config reload`.
 
-`--remove` strips the block by its `MARKER`.
+`--remove` strips the block by its `MARKER`. sidebar's first stops the watcher and puts the tabs' names back, and keeps the lines when that fails.
 
 ## Pattern A: panel extensions (github, mcc)
 
@@ -49,6 +51,20 @@ Every `install.js` is the same code with different constants (`ACTION`, `MODULE`
 
 The full list of what each panel runs is in its README's "What it runs": [github](../github/README.md#what-it-runs), [mcc](../mcc/README.md#what-it-runs).
 
+## Pattern B: watcher extension (sidebar)
+
+`init.lua` is never sent events, so an extension that reacts to them runs a script beside the server.
+
+- When the server loads `rex-sidebar.lua` (`rex.args == nil`), it starts `rex do watcher.lua --all --args '{"state": DIR, "owner": TOKEN}'` with `rex.exec.start{ detach = true }`. `DIR` is `~/.local/state/rex-sidebar`.
+  - For each host in `rex_sidebar.hosts`, set in `init.lua`, that watcher starts another with `rex -S HOST do watcher.lua`, here, connected to the host's server, and starts it again within 30 seconds when it ends. It shares the `owner` and `off` files and keeps its own `tabs-HOST.json`.
+  - Only one watcher per server may set labels: two would each take the other's labels for names a person gave. Every load writes a new token to `DIR/owner` and starts a watcher with it. A watcher that finds another token there exits, and a new one waits half a second before its first pass, so they never overlap. A config reload therefore also loads updated code.
+  - `watcher.pid`, checked with `ps` against the command line, only tells the action whether a watcher runs.
+  - An `off` file in the same folder keeps it off across restarts. The action toggles it, and the watcher looks for it every second.
+- `watcher.lua` listens to `session_view_changed`, `session_created`, `terminal.title_changed`, `terminal.pwd_changed`, `terminal.process_changed`, `hosts_changed` and `window_closed`. A session is refreshed 0.3 seconds after the first event of a burst: it reads each tab's focused terminal (`title`, `pwd`, `process`) and sets the tab's label when it would change.
+  - It tells a name someone gave a tab from its own label by comparing the label in `session.view` with the last two it set, kept in `tabs.json` and saved before each is set. It never compares with a label event, which can be older than its own latest label.
+  - It never changes a session's label, because `rex -s NAME` finds sessions by it.
+- `lib.lua` holds the logic that makes no `rex` calls: finding the machine and folder, and building and reading labels.
+
 ## Rex API surface
 
 The server must speak API revision 8 or later.
@@ -57,11 +73,17 @@ The server must speak API revision 8 or later.
 | --- | --- | --- |
 | `rex.action` | all | Register the extension's action. |
 | `rex.bind`, `rex.bindings` | every `install.js` (inside `rex do`) | List the keys `init.lua` binds, in Rex's normalized form. |
-| `rex.args` | `install.js` scripts | Script arguments. |
-| `rex.call("session.view")` | github, mcc | Read a session's windows, layers and blocks. |
+| `rex.args` | `install.js` scripts, sidebar | Script arguments; also how `rex-sidebar.lua` tells a `rex do` run from a server load. |
+| `rex.call("session.view")` | github, mcc, sidebar | Read a session's windows, layers and blocks. |
 | `rex.call("session.new_split")` | github, mcc | Open the panel. |
 | `rex.call("block.close")` | github, mcc | Close the panel. |
 | `rex.call("block.method", { method = "process" })` | github (Lua and `panel.js`), mcc `panel.js` | The program running in a pane, and its folder. |
+| `rex.call("session.list")` | sidebar | Every session, at start and when it's turned off. |
+| `rex.call("session.set_window_label")` | sidebar | Name a tab. |
+| `rex.call("server.status")`, `rex.call("hosts.list")` | sidebar | Whether a block runs on another host, and that host's label. |
+| `rex.block.call` (terminal `title`, `pwd`, `process`) | sidebar | What a tab runs, and where. |
+| `rex.on`, `rex.after`, `rex.every`, `rex.stop` | sidebar's watcher | Events, debounce, and the `off` check. |
+| `rex.exec`, `rex.exec.start`, `rex.json`, `rex.log` | sidebar | Run `ps`, `mkdir` and `hostname`; start the watcher; keep `tabs.json`; warn when the watcher can't start. |
 | `session.resize_pane` (via `rex api call`) | github and mcc `panel.js` | Fit the panel's width (github) or height (mcc). |
 | `rex api call`, `rex split` (CLI) | github and mcc `panel.js` | Talk to Rex from the panel; start the agent pane. |
 
@@ -69,7 +91,7 @@ The server must speak API revision 8 or later.
 
 - **Self-contained folders.** The duplication between them is deliberate: each extension can be installed, removed and versioned on its own.
 - **No dependencies.** Plain Node and Lua 5.1, no npm packages.
-- **No hidden state.** Panels are found by their label.
+- **No hidden state.** Panels are found by their label. sidebar's watcher keeps a pid file, an `owner` token, an `off` file and `tabs.json`, listed in its README.
 - **"What it runs" is a contract.** Everything runs as your user with no sandbox, so each README says what it runs and writes. See [SECURITY.md](../SECURITY.md).
 
 ## Testing
@@ -77,6 +99,6 @@ The server must speak API revision 8 or later.
 - Each folder runs its own tests with `node --test`.
 - `install.test.js` points `REX_<NAME>_REX` at a stand-in `rex` script, steered by `FAKE_REX_LOG` and `FAKE_REX_REJECT`, and `REX_CONFIG` at a temporary file.
 - `github/test/panel.test.js` replaces `child_process.spawn` and `execFile` to fake `git`, `gh`, `glab` and `rex`.
-- `github` and `mcc` run `test/rex_<name>_spec.lua` under Lua 5.1 or LuaJIT through `test/rex_<name>.test.js`.
+- `github` and `mcc` run `test/rex_<name>_spec.lua` under Lua 5.1 or LuaJIT through `test/rex_<name>.test.js`. `sidebar` runs its three specs, with a stand-in `rex` for the watcher and the loader, through `test/lua.test.js`.
 
 How to run them is in [DEVELOPMENT.md](DEVELOPMENT.md#run-the-checks).

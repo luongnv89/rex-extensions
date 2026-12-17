@@ -1,0 +1,104 @@
+-- Tests for rex-sidebar.lua with a stand-in rex, run by lua.test.js with a plain
+-- Lua 5.1: lua rex_sidebar_spec.lua MODULE DIR (REX_SIDEBAR_STATE=DIR)
+local MODULE, DIR = arg[1], arg[2]
+local failures, count = 0, 0
+local function eq(got, want, what)
+  count = count + 1
+  if got ~= want then
+    failures = failures + 1
+    io.stderr:write(string.format("FAIL %s: got %s, want %s\n", what, tostring(got), tostring(want)))
+  end
+end
+local function exists(name) local f = io.open(DIR .. "/" .. name) if f then f:close() end return f ~= nil end
+local function touch(name, text) local f = io.open(DIR .. "/" .. name, "w") f:write(text or "") f:close() end
+local function reset() os.remove(DIR .. "/off") os.remove(DIR .. "/watcher.pid") end
+
+-- ps answers with the command line of the pids in alive.
+local alive, started, action
+local function load(args)
+  action = nil
+  rex = {
+    args = args,
+    log = function() end,
+    json = { encode = function(v)
+      return "state=" .. v.state .. " owner=" .. v.owner .. (v.hosts and " hosts=" .. table.concat(v.hosts, ",") .. " rex=" .. v.rex or "")
+    end },
+    action = function(spec) action = spec end,
+    exec = setmetatable({ start = function(argv, opts)
+      started[#started + 1] = argv
+      local pid = 100 + #started
+      alive[pid] = table.concat(argv, " ")
+      return { pid = pid, detached = opts.detach }
+    end }, { __call = function(_, argv)
+      if argv[1] == "ps" then
+        local line = alive[tonumber(argv[4])]
+        return { ok = line ~= nil, stdout = line or "" }
+      end
+      return { ok = true, stdout = "/bin/rex\n" }
+    end }),
+  }
+  dofile(MODULE)
+end
+local function fresh() reset() alive, started = {}, {} end
+
+-- install.js sets it for `rex config check`, which runs init.lua.
+if os.getenv("REX_SIDEBAR_NO_START") == "1" then
+  fresh()
+  load(nil)
+  eq(#started, 0, "REX_SIDEBAR_NO_START keeps the watcher from starting")
+  eq(action ~= nil, true, "and the action is still there")
+  if failures > 0 then os.exit(1) end
+  print("2 checks passed")
+  return
+end
+
+fresh()
+load(nil)
+eq(#started, 1, "loading it from init.lua starts the watcher")
+eq(started[1][2] .. " " .. started[1][4] .. " " .. started[1][5], "do --all --args", "for every session")
+local f = io.open(DIR .. "/owner")
+local owner = f:read("*a")
+f:close()
+eq(started[1][6], "state=" .. DIR .. " owner=" .. owner, "with its state folder, and the token that makes it the one that may set labels")
+eq(started[1][3]:match("[^/]+$"), "watcher.lua", "the watcher")
+eq(action.name, "sidebar_labels", "the action install.js binds")
+load(nil)
+eq(#started, 2, "a config reload starts one that takes over")
+eq(started[2][6] ~= started[1][6], true, "with a token of its own")
+alive[102] = "vim notes.txt"
+eq(action.run().on, true, "a reused pid isn't the watcher, so the action starts it")
+eq(#started, 3, "again")
+
+fresh()
+rex_sidebar = { hosts = { "devbox", "gpu" } }
+load(nil)
+eq(started[1][6]:match(" hosts=.*"), " hosts=devbox,gpu rex=/bin/rex", "with the hosts init.lua names")
+rex_sidebar = nil
+
+fresh()
+load({ file = "init.lua" })
+eq(#started, 0, "a rex do script doesn't start it")
+eq(action ~= nil, true, "but has its action")
+
+fresh()
+load(nil)
+eq(action.run().on, false, "the action turns a running watcher off")
+eq(exists("off"), true, "through the off file")
+eq(action.run().on, true, "and on again")
+eq(exists("off"), false, "which takes the off file away")
+eq(#started, 2, "and starts one that takes over from the one turned off")
+action.run()
+alive = {}
+load(nil)
+eq(#started, 2, "off is remembered across restarts")
+eq(action.run().on, true, "on after a restart")
+eq(#started, 3, "starts it")
+alive = {}
+eq(action.run().on, true, "the action restarts a watcher that died")
+eq(#started, 4, "with a new process")
+
+if failures > 0 then
+  io.stderr:write(string.format("%d of %d checks failed\n", failures, count))
+  os.exit(1)
+end
+print(string.format("%d checks passed", count))

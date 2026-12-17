@@ -1,6 +1,6 @@
 # Contributing to rex-extensions
 
-This repo holds two self-contained extensions for Rex, the terminal multiplexer, [github](github/README.md) and [mcc](mcc/README.md), plus color [themes](themes/README.md). Fixes and improvements to them are welcome, and so are proposals for new ones.
+This repo holds three self-contained extensions for Rex, the terminal multiplexer, [github](github/README.md), [mcc](mcc/README.md) and [sidebar](sidebar/README.md), plus color [themes](themes/README.md). Fixes and improvements to them are welcome, and so are proposals for new ones.
 
 ## Code of Conduct
 
@@ -19,7 +19,7 @@ This project follows the [Code of Conduct](CODE_OF_CONDUCT.md). By taking part y
 - **One extension per folder, each self-contained.** No npm packages and no code shared between folders. The `install.js` in each folder is duplicated on purpose, so each extension can be installed, removed and versioned on its own.
 - **JavaScript is plain Node, CommonJS**, with `"use strict"` and `node:`-prefixed built-ins. The floor is Node 20, the lowest version CI tests.
 - **Lua must run on Lua 5.1**, which is what Rex embeds. Put logic that doesn't call `rex` in a `lib.lua`, so plain Lua can test it.
-- **Keep the extension's README accurate**, especially the list of commands it runs and files it writes ("What it runs" in github and mcc).
+- **Keep the extension's README accurate**, especially the list of commands it runs and files it writes ("What it runs" in github, mcc and sidebar).
 
 ## Workflow
 
