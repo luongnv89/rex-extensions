@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0 (2026-12-17)
+
 ### Added
 
 - Sidebar labels: each tab's line in the left sidebar reads `<machine> · <folder> · <title>`, so a title that's cut off still leaves the machine and project in view. Labels follow the tab's folder, machine and title, work over ssh, and keep the names you give tabs. Session names are left alone. (#101)
