@@ -151,36 +151,52 @@ local function machine_from_command(program)
 end
 
 -- Whether a folder on the terminal's machine holds .git (a folder, or a file in a
--- worktree), or nil when it couldn't be listed. list_dir runs where the terminal
--- does, so this works on another Rex host too.
+-- worktree): true, false, "home" for the home folder however it's reached (a
+-- link), or nil when it can't be told. list_dir runs where the terminal does, so
+-- this works on another Rex host too. A host that can't list folders isn't asked
+-- again for a while, so a tab there costs no failing call at each change.
 local has_git = {} -- host_id .. " " .. folder -> { yes, at }
+local cannot_list = {} -- host_id -> when it failed
 local function git_in(session_id, block, folder)
-  local key = (block.host_id or "") .. " " .. folder
+  local host = block.host_id or ""
+  if cannot_list[host] and os.time() - cannot_list[host] < PROJECT_TTL then return nil end
+  local key = host .. " " .. folder
   local known = has_git[key]
   if known and os.time() - known.at < PROJECT_TTL then return known.yes end
   local list = block_call(session_id, block.block_id, "list_dir", { path = folder, prefix = ".git", files = true, limit = 100 })
-  if not list then return nil end
+  if not list then
+    cannot_list[host] = os.time()
+    return nil
+  end
+  -- A folder it may not read could still be a project: better its own folder than another's.
+  if list.status == "denied" then return nil end
   local yes = false
-  for _, entry in ipairs(list.entries or {}) do yes = yes or entry.name == ".git" end
+  if list.home and list.home ~= "" and list.path == list.home then
+    yes = "home"
+  else
+    for _, entry in ipairs(list.entries or {}) do yes = yes or entry.name == ".git" end
+  end
   has_git[key] = { yes = yes, at = os.time() }
   return yes
 end
 
--- The folder the project a terminal works in starts at: the nearest one with .git.
+-- The folder the project a terminal works in starts at: the nearest one with
+-- .git, below the home folder.
 local function project_of(session_id, block, home)
   return function(cwd)
     for _, folder in ipairs(lib.parents(cwd, home)) do
       local yes = git_in(session_id, block, folder)
-      if yes == nil then return nil end
+      if yes == nil or yes == "home" then return nil end
       if yes then return folder end
     end
     return nil
   end
 end
 
--- Tabs whose last update stopped short, as when their process couldn't be read:
--- the next look at their session takes them again.
-local unfinished = {}
+-- Tabs whose last update stopped short, as when their process couldn't be read
+-- or their label couldn't be set: the next look at their session takes them
+-- again. read_from is the terminal each tab was last read from.
+local unfinished, read_from = {}, {}
 
 local function update_tab(session_id, window)
   local id = window.window_id
@@ -189,7 +205,7 @@ local function update_tab(session_id, window)
   unfinished[id] = true
   local title = block_call(session_id, block.block_id, "title") or {}
   local process = block_call(session_id, block.block_id, "process")
-  -- Without its process the folder would be missing for a moment: wait for the next event.
+  -- Without its process the folder would be missing for a moment: wait for the next look.
   if not process then return end
   local tab = tabs[id]
   local away, host = host_of(block)
@@ -216,13 +232,13 @@ local function update_tab(session_id, window)
     if not current then return end
     label, name = wanted(current)
   end
-  unfinished[id] = nil
+  unfinished[id], read_from[id] = nil, block.block_id
   if label == "" then return end
   if tab and not tab.closed and tab.set == label and current == label and tab.name == name and (tab.at or {}).pid == at.pid then return end
   -- Saved before it's set: a watcher killed in between still knows both labels.
   tabs[id] = { set = label, was = current, prefix = prefix, name = name, at = at }
   save()
-  if label ~= current then set_label(session_id, id, label) end
+  if label ~= current and not set_label(session_id, id, label) then unfinished[id] = true end
 end
 
 -- Whether a tab needs reading again. what is what changed in its session since
@@ -233,19 +249,29 @@ end
 local function due(window, what)
   if what.all then return true end
   local id = window.window_id
+  if unfinished[id] then return true end
+  -- Which terminal the tab shows, without settling it: only a tab that is read does.
   local before = shown[id]
   local block = focused_terminal(window)
+  shown[id] = before
   local block_id = block and block.block_id
   if block_id and what.blocks[block_id] then return true end
   if not what.view then return false end
   local tab = tabs[id]
-  return unfinished[id] or not tab or tab.closed ~= nil or window.label ~= tab.set or block_id ~= before
+  return not tab or tab.closed ~= nil or window.label ~= tab.set or block_id ~= read_from[id]
 end
 
+local soon
 local function refresh(session_id, what)
   if not tabs or read(OFF) then return end
-  what = what or { all = true }
+  what = what or { all = true, blocks = {} }
   local view = call("session.view", { session_id = session_id })
+  -- Unread, the changes would wait for that terminal's next one: look again,
+  -- a few times, as a closed session never answers.
+  if not view then
+    if (what.tries or 0) < 3 then soon(session_id, what) end
+    return
+  end
   for _, window in ipairs(view and view.windows or {}) do
     if due(window, what) then
       if not owns() then return rex.stop(0) end
@@ -329,8 +355,9 @@ end
 -- first one; later ones ride along, adding what they changed. (Waiting for a quiet
 -- moment instead would never refresh a tab whose title keeps changing, as an
 -- agent's does.) Without a block or "view", everything in the session changed.
-local pending = {} -- session_id -> { all, view, blocks = { block_id = true } }
-local function soon(session_id, block_id, view)
+-- A what instead of a block_id adds that refresh's changes, to try them again.
+local pending = {} -- session_id -> { all, view, blocks = { block_id = true }, tries }
+function soon(session_id, block_id, view)
   if not session_id then return end
   local what = pending[session_id]
   if not what then
@@ -341,7 +368,12 @@ local function soon(session_id, block_id, view)
       refresh(session_id, what)
     end)
   end
-  if block_id then
+  if type(block_id) == "table" then
+    local failed = block_id
+    what.all, what.view = what.all or failed.all, what.view or failed.view
+    for id in pairs(failed.blocks) do what.blocks[id] = true end
+    what.tries = math.max(what.tries or 0, (failed.tries or 0) + 1)
+  elseif block_id then
     what.blocks[block_id] = true
   elseif view then
     what.view = true
@@ -369,7 +401,7 @@ rex.on("hosts_changed", function()
 end)
 
 rex.on("window_closed", function(_, ev)
-  shown[ev.window_id], unfinished[ev.window_id] = nil, nil
+  shown[ev.window_id], unfinished[ev.window_id], read_from[ev.window_id] = nil, nil, nil
   local tab = tabs and tabs[ev.window_id]
   if not tab or not owns() then return end
   tab.closed = os.time()

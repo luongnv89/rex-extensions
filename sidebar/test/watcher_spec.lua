@@ -65,6 +65,10 @@ local function start(mode, extra)
       if method == "session.list" then return { sessions = { { session_id = "s" } } } end
       if method == "session.view" then
         server.views = server.views + 1
+        if (server.fail_view or 0) > 0 then
+          server.fail_view = server.fail_view - 1
+          return nil, "busy"
+        end
         if server.on_view then server.on_view() end
         local windows = {}
         for i, w in ipairs(server.windows) do
@@ -88,9 +92,12 @@ local function start(mode, extra)
     block = { call = function(_, method, args)
       server.reads[#server.reads + 1] = method .. " " .. args.block_id
       if method == "list_dir" then
+        -- server.links: a folder that is a link to another, as Rex reports it.
+        local path = (server.links or {})[args.path] or args.path
+        if (server.denied or {})[path] then return { path = path, home = "/Users/me", status = "denied", entries = {} } end
         local entries = { { name = ".github" } }
-        if server.git[args.path] then entries[2] = { name = ".git" } end
-        return { path = args.path, status = "ok", entries = entries }
+        if server.git[path] then entries[2] = { name = ".git" } end
+        return { path = path, home = "/Users/me", status = "ok", entries = entries }
       end
       local w = find(args.block_id)
       local term = w and w.term
@@ -242,6 +249,22 @@ server.reads = {}
 find("ab6").panes[1].term.title = "Still testing"
 w.fire("terminal.title_changed", nil, "ab6f")
 eq(#server.reads, 0, "a pane the tab doesn't show is not read")
+find("ab6").focus = "ab6f"
+find("ab5").term.title = "Task 5 again"
+w.fire("terminal.title_changed", nil, "ab5")
+w.fire("session_view_changed")
+eq(label("ab6"), "Laptop · t6 · Still testing", "a refocus that another tab's burst saw first")
+find("ab5").term.title = "Task 5 at last"
+server.fail_view = 1
+w.fire("terminal.title_changed", nil, "ab5")
+eq(label("ab5"), "Laptop · t5 · Task 5 at last", "a change whose view couldn't be read is tried again")
+find("ab8").term.title = "Refused once"
+server.refuse = true
+w.fire("terminal.title_changed", nil, "ab8")
+server.refuse = false
+w.fire("terminal.title_changed", nil, "ab9")
+eq(label("ab8"), "Laptop · t8 · Refused once", "a label Rex refused is set at the next look")
+server.reads = {}
 local calls = #server.calls
 find("ab7").label = "review"
 w.fire("session_view_changed")
@@ -270,12 +293,18 @@ add("cd1", { title = "Serve", cwd = "/src/api/src" })
 add("cd2", { title = "Build", cwd = "/src/web/src" })
 add("cd3", { title = "Sort", cwd = "/Users/me/Downloads" })
 add("cd4", { title = "Try", cwd = "/tmp/scratch" })
+add("cd5", { title = "Hide", cwd = "/src/api/secret" })
+add("cd6", { title = "Jot", cwd = "/home2/me/notes" })
+server.denied = { ["/src/api/secret"] = true }
+server.links = { ["/home2/me"] = "/Users/me" }
 server.reads = {}
 w.fire("session_view_changed")
 eq(label("cd1"), "Laptop · api · Serve", "a tab in api/src shows api")
 eq(label("cd2"), "Laptop · web · Build", "a tab in web/src shows web")
 eq(label("cd3"), "Laptop · Downloads · Sort", "a home folder in git is no project")
 eq(label("cd4"), "Laptop · scratch · Try", "outside any project, the tab's own folder")
+eq(label("cd5"), "Laptop · secret · Hide", "a folder Rex may not read keeps its own name")
+eq(label("cd6"), "Laptop · notes · Jot", "a home folder reached by a link is no project either")
 find("cd1").term.title = "Serve again"
 server.reads = {}
 w.fire("terminal.title_changed", nil, "cd1")
@@ -288,7 +317,7 @@ eq(listed, false, "an ssh tab's remote folder isn't looked for here")
 for i = #server.windows, 1, -1 do
   if server.windows[i].id:match("^cd") then table.remove(server.windows, i) end
 end
-server.git = {}
+server.git, server.denied, server.links = {}, nil, nil
 
 -- Another watcher (after a Rex restart) picks up where this one stopped.
 w = start()
