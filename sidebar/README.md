@@ -68,7 +68,8 @@ Rex on macOS or Linux, and Node 20 or later for `install.js`.
 - It writes to `~/.local/state/rex-sidebar/`:
   - `watcher.pid` and `owner`, which watcher is the current one;
   - `tabs.json`, each tab's label, machine and folder, and the name you gave it, so a restart doesn't lose it, and `tabs-HOST.json`, the same for each host you named. A closed tab is dropped after an hour, once another tab closes or the watcher restarts;
-  - `off`, while it's turned off.
+  - `off`, while it's turned off;
+  - `error`, why the watcher didn't start when `init.lua` last loaded, until a start works.
 
 ## Limits
 
@@ -80,7 +81,7 @@ Rex on macOS or Linux, and Node 20 or later for `install.js`.
 
 ## Troubleshooting
 
-- **No labels.** Check that `rex config check` is clean, then press the key twice, or run `rex do sidebar_labels` until it answers `on: true`.
+- **No labels.** Check that `rex config check` is clean, and read `~/.local/state/rex-sidebar/error`, which says why the watcher didn't start when `init.lua` loaded. Then press the key twice, or run `rex do sidebar_labels` until it answers `on: true`: it shows the error when the watcher still can't start.
 - **Labels stopped changing.** The watcher may have been killed: `rex config reload` starts it again. On one host only, check `rex hosts check`.
 - **`Not removed: can't put the tabs' names back`.** `install.js --remove` needs Rex to undo the labels, on this machine and on each host you named. Make sure they're reachable and run it again, or add `--force` to leave an unreachable host's labels as they are.
 - **`still loads the retired tabs extension`.** [Remove tabs](../README.md#retired-extensions), then install sidebar.

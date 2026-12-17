@@ -11,10 +11,12 @@ local function eq(got, want, what)
 end
 local function exists(name) local f = io.open(DIR .. "/" .. name) if f then f:close() end return f ~= nil end
 local function touch(name, text) local f = io.open(DIR .. "/" .. name, "w") f:write(text or "") f:close() end
+local function cat(name) local f = io.open(DIR .. "/" .. name) if not f then return nil end local text = f:read("*a") f:close() return text end
 local function reset() os.remove(DIR .. "/off") os.remove(DIR .. "/watcher.pid") end
 
--- ps answers with the command line of the pids in alive.
-local alive, started, action
+-- ps answers with the command line of the pids in alive. exec.start fails with
+-- fail_start when it's set.
+local alive, started, action, fail_start
 local function load(args)
   action = nil
   rex = {
@@ -25,6 +27,7 @@ local function load(args)
     end },
     action = function(spec) action = spec end,
     exec = setmetatable({ start = function(argv, opts)
+      if fail_start then return nil, fail_start end
       started[#started + 1] = argv
       local pid = 100 + #started
       alive[pid] = table.concat(argv, " ")
@@ -96,6 +99,43 @@ eq(#started, 3, "starts it")
 alive = {}
 eq(action.run().on, true, "the action restarts a watcher that died")
 eq(#started, 4, "with a new process")
+
+-- rex.log has no effect in init.lua, so a failed start at load is kept in the
+-- error file instead.
+fresh()
+fail_start = "no such file"
+load(nil)
+eq(cat("error"), "rex-sidebar: can't start the watcher: no such file\n", "a failed start at load leaves its reason in the error file")
+load({ file = "init.lua" })
+eq(exists("error"), true, "which a rex do script leaves alone")
+fail_start = nil
+load(nil)
+eq(exists("error"), false, "and a start that works takes away")
+fresh()
+fail_start = "no such file"
+load(nil)
+fail_start = nil
+eq(action.run().on, true, "the action starts it after a failed load")
+eq(exists("error"), false, "and takes the error file away too")
+
+-- A folder it can't write leaves no error file, but the load still doesn't fail.
+fresh()
+os.remove(DIR .. "/error")
+os.remove(DIR .. "/owner")
+os.execute("chmod 500 '" .. DIR .. "'")
+-- Root writes anyway; then there's nothing to check.
+local probe = io.open(DIR .. "/probe", "w")
+if probe then
+  probe:close()
+  os.execute("chmod 700 '" .. DIR .. "'")
+  os.remove(DIR .. "/probe")
+else
+  local loaded = pcall(load, nil)
+  os.execute("chmod 700 '" .. DIR .. "'")
+  eq(loaded, true, "a failed start in a folder it can't write doesn't stop the load")
+  eq(#started, 0, "and starts nothing")
+  eq(exists("error"), false, "and leaves no error file")
+end
 
 if failures > 0 then
   io.stderr:write(string.format("%d of %d checks failed\n", failures, count))

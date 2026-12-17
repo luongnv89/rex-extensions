@@ -60,6 +60,7 @@ The full list of what each panel runs is in its README's "What it runs": [github
   - Only one watcher per server may set labels: two would each take the other's labels for names a person gave. Every load writes a new token to `DIR/owner` and starts a watcher with it. A watcher that finds another token there exits, and a new one waits half a second before its first pass, so they never overlap. A config reload therefore also loads updated code.
   - `watcher.pid`, checked with `ps` against the command line, only tells the action whether a watcher runs.
   - An `off` file in the same folder keeps it off across restarts. The action toggles it, and the watcher looks for it every second.
+  - When the watcher can't start at load, the reason goes to an `error` file in the same folder, since `rex.log` has no effect in `init.lua`. The next start that works removes it. The action raises the same error itself.
 - `watcher.lua` listens to `session_view_changed`, `session_created`, `terminal.title_changed`, `terminal.pwd_changed`, `terminal.process_changed`, `hosts_changed` and `window_closed`. A session is refreshed 0.3 seconds after the first event of a burst: it reads each tab's focused terminal (`title`, `pwd`, `process`) and sets the tab's label when it would change.
   - It tells a name someone gave a tab from its own label by comparing the label in `session.view` with the last two it set, kept in `tabs.json` and saved before each is set. It never compares with a label event, which can be older than its own latest label.
   - It never changes a session's label, because `rex -s NAME` finds sessions by it.
@@ -83,7 +84,7 @@ The server must speak API revision 8 or later.
 | `rex.call("server.status")`, `rex.call("hosts.list")` | sidebar | Whether a block runs on another host, and that host's label. |
 | `rex.block.call` (terminal `title`, `pwd`, `process`) | sidebar | What a tab runs, and where. |
 | `rex.on`, `rex.after`, `rex.every`, `rex.stop` | sidebar's watcher | Events, debounce, and the `off` check. |
-| `rex.exec`, `rex.exec.start`, `rex.json`, `rex.log` | sidebar | Run `ps`, `mkdir` and `hostname`; start the watcher; keep `tabs.json`; warn when the watcher can't start. |
+| `rex.exec`, `rex.exec.start`, `rex.json`, `rex.log` | sidebar | Run `ps`, `mkdir` and `hostname`; start the watcher; keep `tabs.json`; log a failed Rex call from the watcher at the `debug` level. |
 | `session.resize_pane` (via `rex api call`) | github and mcc `panel.js` | Fit the panel's width (github) or height (mcc). |
 | `rex api call`, `rex split` (CLI) | github and mcc `panel.js` | Talk to Rex from the panel; start the agent pane. |
 
@@ -91,7 +92,7 @@ The server must speak API revision 8 or later.
 
 - **Self-contained folders.** The duplication between them is deliberate: each extension can be installed, removed and versioned on its own.
 - **No dependencies.** Plain Node and Lua 5.1, no npm packages.
-- **No hidden state.** Panels are found by their label. sidebar's watcher keeps a pid file, an `owner` token, an `off` file and `tabs.json`, listed in its README.
+- **No hidden state.** Panels are found by their label. sidebar's watcher keeps a pid file, an `owner` token, an `off` file, an `error` file and `tabs.json`, listed in its README.
 - **"What it runs" is a contract.** Everything runs as your user with no sandbox, so each README says what it runs and writes. See [SECURITY.md](../SECURITY.md).
 
 ## Testing
