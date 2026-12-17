@@ -9,6 +9,7 @@ Extensions for Rex, the terminal multiplexer. Each one is a folder with a Lua fi
 | --- | --- | --- |
 | [github](github/README.md) | The open pull requests and issues of the repo you're in, from GitHub or GitLab, in a side pane. Resolve an issue or review a pull request with an agent, from a button on each row, with the agent profile and prompt you choose, merge a pull request from its own Merge button, close an issue from its own Close button, and run one agent on the issues you check with Auto-pilot. | `cmd+shift+g` |
 | [mcc](mcc/README.md) | The 5-hour and weekly Claude Code usage of every [mcc](https://github.com/luongnv89/mcc) account, and the spend of its API-key profiles, in a strip along the bottom of the tab, with a button to look them up live, and the machine's CPU, memory, disk space, network speed and disk read/write speed. | `cmd+shift+u` |
+| [sidebar](sidebar/README.md) | Each tab's machine and folder before its title in the left sidebar, such as `devbox · api · Upgrade the driver`, so you can tell tabs apart when the title is cut off. Works over ssh. | `cmd+shift+l` |
 | [themes](themes/README.md) | Eight color themes converted from the pi-extensions themes, such as `aura`, `synthwave-84` and `zed-light`, with `install.js` to install one, several or all of them as Rex custom themes. | none |
 
 ![The GitHub panel in Rex](github/docs/preview.svg)
@@ -58,6 +59,13 @@ Each extension's README explains every feature in full. This is the list.
 - **Machine stats:** every 5 seconds, on two lines: CPU, memory and disk space, then network speed and disk read/write speed. A narrow pane fits them on one line, with an online dot and a disk activity dot after the percents.
 - **Fits itself** to its accounts, collapses to one summary line, and opens under the github panel when the tab has one.
 
+### sidebar: which tab is which, in the left sidebar
+
+- **Sidebar labels** read machine, folder, then title, so the title is what gets cut when the line is too long. ([sidebar README](sidebar/README.md))
+- **Follows each tab** as its folder, machine or title changes, including a tab running `ssh`, `mosh`, `et` or `autossh`.
+- **Keeps your names:** a name you give a tab takes the title's place. Session names don't change, so `rex -s NAME` still works.
+- **Turns off cleanly:** the key puts every tab's name back, and off is remembered across restarts.
+
 ### themes: pi's color themes for Rex
 
 - **Eight themes**, six dark and two light, converted from the pi-extensions themes, with all 16 terminal colors. ([themes README](themes/README.md))
@@ -83,6 +91,7 @@ Run each extension's `install.js`:
 ```sh
 node ~/.config/rex/rex-extensions/github/install.js
 node ~/.config/rex/rex-extensions/mcc/install.js
+node ~/.config/rex/rex-extensions/sidebar/install.js
 ```
 
 Each one:
@@ -116,6 +125,7 @@ Press the extension's key in any Rex pane:
 | --- | --- | --- | --- |
 | github | `cmd+shift+g` | `github_panel` | **PR and Issue Panel** |
 | mcc | `cmd+shift+u` | `mcc_usage` | **mcc Usage Panel** |
+| sidebar | `cmd+shift+l` | `sidebar_labels` | **Sidebar Labels** (turns them off or on; they run on their own) |
 
 Without the key, pick the extension in Rex's command palette, or run its action from a shell with `rex do ACTION`, such as `rex do mcc_usage`.
 
@@ -150,7 +160,7 @@ To skip `install.js`, add the `dofile` and `rex.bind` lines above to `init.lua` 
 Two extensions were removed once Rex could do their job itself:
 
 - **sshtab** opened new tabs and splits on the machine the current tab was ssh'd into, and resumed agent sessions after a Rex restart. Rex now resumes Claude Code, Codex, Gemini, OpenCode, pi and other agents in their panes on its own, and a session on a Rex host (`rex hosts`) opens its new tabs and splits on that machine.
-- **tabs** put the machine in session names and the folder in tab names. Rex's sidebar groups sessions by host, and **Prefer generated titles** in Rex › Settings › Terminal shows each tab's program and folder.
+- **tabs** put the machine in session names and the folder in tab names. Rex's sidebar groups sessions by host, and **Prefer generated titles** in Rex › Settings › Terminal shows each tab's program and folder. To see the machine and folder before each tab's own title, install [sidebar](sidebar/README.md), which replaces it.
 
 Their last code is at commit `1b96a4d`: [sshtab](https://github.com/luongnv89/rex-extensions/tree/1b96a4d/sshtab), [tabs](https://github.com/luongnv89/rex-extensions/tree/1b96a4d/tabs).
 
@@ -194,7 +204,7 @@ Each extension is configured by its key, which you pass to `install.js`, and by 
 
 ```
 rex-extensions/
-  github/ mcc/                 one folder per extension
+  github/ mcc/ sidebar/        one folder per extension
   themes/                      color themes, convert.js and install.js
   docs/                        architecture, development guide, changelog index
   .github/                     CI workflow, issue and pull request templates
@@ -226,10 +236,10 @@ rex do ./rex-github.lua --action github_panel
 
 ## Documentation
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how Rex loads an extension, the shared install flow, and the panel pattern.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how Rex loads an extension, the shared install flow, and the panel and watcher patterns.
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): requirements, tests, environment variables and debugging.
 - [docs/CHANGELOG.md](docs/CHANGELOG.md): where each extension's changelog is.
-- Each extension's README: [github](github/README.md), [mcc](mcc/README.md), [themes](themes/README.md).
+- Each extension's README: [github](github/README.md), [mcc](mcc/README.md), [sidebar](sidebar/README.md), [themes](themes/README.md).
 
 ## Contributing
 
