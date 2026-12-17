@@ -11,7 +11,8 @@ const INSTALL = path.join(__dirname, "..", "install.js");
 const MODULE = path.join(__dirname, "..", "rex-sidebar.lua");
 
 // A stand-in for rex: `config check FILE` fails on a file holding BROKEN, or
-// holding sidebar_labels when FAKE_REX_REJECT is set; `do` answers the key query
+// holding sidebar_labels when FAKE_REX_REJECT is set, or holding the text in
+// FAKE_REX_REJECT_IF when that is set; `do` answers the key query
 // install.js sends, writing keys as Rex does (modifiers sorted, so "cmd+shift+l"
 // and "shift+cmd+l" match), and does nothing for the watcher's restore run;
 // `config reload` is logged.
@@ -32,7 +33,8 @@ if (args[0] === "do" && args[1].endsWith("watcher.lua")) {
 const norm = (k) => { const p = k.split("+"); return [...p.slice(0, -1).sort(), p.at(-1)].join("+"); };
 if (args[0] === "config" && args[1] === "check") {
   const text = fs.readFileSync(args[2], "utf8");
-  if (text.includes("BROKEN") || (process.env.FAKE_REX_REJECT && text.includes("sidebar_labels"))) {
+  const rejectIf = process.env.FAKE_REX_REJECT_IF;
+  if (text.includes("BROKEN") || (process.env.FAKE_REX_REJECT && text.includes("sidebar_labels")) || (rejectIf && text.includes(rejectIf))) {
     process.stdout.write("path: " + args[2] + "\\n");
     process.stderr.write("error: " + args[2] + " at EOF: syntax error\\nError: the configuration has errors\\n");
     process.exit(1);
@@ -288,6 +290,25 @@ test("a failed --no-host keeps the host and still adds a --host given with it", 
   assert.equal(r.status, 1);
   assert.match(r.stdout, /those of devbox, g"pu\nNot stopped for devbox/);
   assert.deepEqual(configHosts(s.read()), ["devbox", 'g"pu']);
+});
+
+test("when Rex refuses the hosts line that keeps the host, init.lua goes back to the config Rex was running", (t) => {
+  const s = sandbox(t);
+  s.write("-- mine\n");
+  assert.equal(s.run(["--host", "devbox"]).status, 0);
+  const installed = s.read();
+  const seen = s.calls().length;
+  // Dropping devbox (leaving g"pu) passes the check; keeping devbox beside the
+  // new g"pu, after its names can't be put back, is refused.
+  const r = s.run(["--host", 'g"pu', "--no-host", "devbox"], { FAKE_REX_DOWN: "devbox", FAKE_REX_REJECT_IF: 'hosts = { "devbox", "g\\"pu" }' });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /those of devbox\nNot stopped for devbox: can't put the tabs' names back: devbox: no server\n.*run this again, or add --force/);
+  // The config from before this run, not the refused one, nor the one without devbox.
+  assert.equal(s.read(), installed);
+  assert.deepEqual(configHosts(s.read()), ["devbox"], "the --host given in the same run was kept");
+  const after = s.calls().slice(seen);
+  assert.ok(after.some((c) => /^-S devbox do .*watcher\.lua$/.test(c)), "devbox's names were not tried");
+  assert.deepEqual(after.slice(-2), ["config check", "config reload"], "Rex wasn't reloaded on the config it was running");
 });
 
 test("after a failed --no-host, --remove still puts that host's names back", (t) => {
