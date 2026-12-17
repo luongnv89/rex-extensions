@@ -35,6 +35,9 @@ local TAKEOVER = 0.5
 local CLOSED = 3600
 -- How often a host whose watcher ended, as when its connection drops, is tried again.
 local RETRY = 30
+-- How long whether a folder holds .git is remembered, in seconds, so a title that
+-- keeps changing doesn't list folders each time.
+local PROJECT_TTL = 300
 
 local function read(path)
   local f = io.open(path, "r")
@@ -52,8 +55,10 @@ local function call(method, args)
   return result
 end
 
-local function block_call(session_id, block_id, method)
-  local ok, result = pcall(rex.block.call, TERMINAL, method, { session_id = session_id, block_id = block_id })
+local function block_call(session_id, block_id, method, args)
+  local params = { session_id = session_id, block_id = block_id }
+  for k, v in pairs(args or {}) do params[k] = v end
+  local ok, result = pcall(rex.block.call, TERMINAL, method, params)
   if ok then return result end
   return nil
 end
@@ -145,10 +150,43 @@ local function machine_from_command(program)
   return r and r.ok and lib.ssh_host(r.stdout) or program.name
 end
 
+-- Whether a folder on the terminal's machine holds .git (a folder, or a file in a
+-- worktree), or nil when it couldn't be listed. list_dir runs where the terminal
+-- does, so this works on another Rex host too.
+local has_git = {} -- host_id .. " " .. folder -> { yes, at }
+local function git_in(session_id, block, folder)
+  local key = (block.host_id or "") .. " " .. folder
+  local known = has_git[key]
+  if known and os.time() - known.at < PROJECT_TTL then return known.yes end
+  local list = block_call(session_id, block.block_id, "list_dir", { path = folder, prefix = ".git", files = true, limit = 100 })
+  if not list then return nil end
+  local yes = false
+  for _, entry in ipairs(list.entries or {}) do yes = yes or entry.name == ".git" end
+  has_git[key] = { yes = yes, at = os.time() }
+  return yes
+end
+
+-- The folder the project a terminal works in starts at: the nearest one with .git.
+local function project_of(session_id, block, home)
+  return function(cwd)
+    for _, folder in ipairs(lib.parents(cwd, home)) do
+      local yes = git_in(session_id, block, folder)
+      if yes == nil then return nil end
+      if yes then return folder end
+    end
+    return nil
+  end
+end
+
+-- Tabs whose last update stopped short, as when their process couldn't be read:
+-- the next look at their session takes them again.
+local unfinished = {}
+
 local function update_tab(session_id, window)
   local id = window.window_id
   local block = focused_terminal(window)
   if not block then return end
+  unfinished[id] = true
   local title = block_call(session_id, block.block_id, "title") or {}
   local process = block_call(session_id, block.block_id, "process")
   -- Without its process the folder would be missing for a moment: wait for the next event.
@@ -162,6 +200,7 @@ local function update_tab(session_id, window)
     here = HERE,
     away = away,
     host = host,
+    project = project_of(session_id, block, process.home),
   }, tab and tab.at)
   if at.pid and not at.machine then at.machine = machine_from_command(process.foreground) end
 
@@ -177,6 +216,7 @@ local function update_tab(session_id, window)
     if not current then return end
     label, name = wanted(current)
   end
+  unfinished[id] = nil
   if label == "" then return end
   if tab and not tab.closed and tab.set == label and current == label and tab.name == name and (tab.at or {}).pid == at.pid then return end
   -- Saved before it's set: a watcher killed in between still knows both labels.
@@ -185,12 +225,32 @@ local function update_tab(session_id, window)
   if label ~= current then set_label(session_id, id, label) end
 end
 
-local function refresh(session_id)
+-- Whether a tab needs reading again. what is what changed in its session since
+-- the last look: all, a view (tabs renamed, added, focused or split) or the
+-- terminals in blocks. A change in one terminal reads only the tab showing it, and
+-- a view reads only the tabs it changed, so a title that keeps changing, or the
+-- view that follows a label set, doesn't read every tab of the session.
+local function due(window, what)
+  if what.all then return true end
+  local id = window.window_id
+  local before = shown[id]
+  local block = focused_terminal(window)
+  local block_id = block and block.block_id
+  if block_id and what.blocks[block_id] then return true end
+  if not what.view then return false end
+  local tab = tabs[id]
+  return unfinished[id] or not tab or tab.closed ~= nil or window.label ~= tab.set or block_id ~= before
+end
+
+local function refresh(session_id, what)
   if not tabs or read(OFF) then return end
+  what = what or { all = true }
   local view = call("session.view", { session_id = session_id })
   for _, window in ipairs(view and view.windows or {}) do
-    if not owns() then return rex.stop(0) end
-    update_tab(session_id, window)
+    if due(window, what) then
+      if not owns() then return rex.stop(0) end
+      update_tab(session_id, window)
+    end
   end
 end
 
@@ -266,27 +326,41 @@ if rex.args.mode == "restore" then
 end
 
 -- Changes come in bursts, so a session is refreshed once, shortly after the
--- first one; later ones ride along. (Waiting for a quiet moment instead would
--- never refresh a tab whose title keeps changing, as an agent's does.)
-local pending = {}
-local function soon(session_id)
-  if not session_id or pending[session_id] then return end
-  pending[session_id] = rex.after(DEBOUNCE, function()
-    pending[session_id] = nil
-    refresh(session_id)
-  end)
+-- first one; later ones ride along, adding what they changed. (Waiting for a quiet
+-- moment instead would never refresh a tab whose title keeps changing, as an
+-- agent's does.) Without a block or "view", everything in the session changed.
+local pending = {} -- session_id -> { all, view, blocks = { block_id = true } }
+local function soon(session_id, block_id, view)
+  if not session_id then return end
+  local what = pending[session_id]
+  if not what then
+    what = { blocks = {} }
+    pending[session_id] = what
+    rex.after(DEBOUNCE, function()
+      pending[session_id] = nil
+      refresh(session_id, what)
+    end)
+  end
+  if block_id then
+    what.blocks[block_id] = true
+  elseif view then
+    what.view = true
+  else
+    what.all = true
+  end
 end
 
 -- session_view_changed also follows a tab's rename, so a new name is picked up
 -- from the next view, never from an event that may be older than our own label.
-local function on_change(ctx, ev) soon(ctx.session_id or ev.session_id) end
+rex.on("session_view_changed", function(ctx, ev) soon(ctx.session_id or ev.session_id, nil, true) end)
+rex.on("session_created", function(ctx, ev) soon(ctx.session_id or ev.session_id) end)
+-- A terminal changed: only the tab showing it, when the event says which it is.
+local function on_terminal(ctx, ev) soon(ctx.session_id or ev.session_id, ctx.block_id or ev.block_id) end
 for _, event in ipairs({
-  "session_view_changed",
-  "session_created",
   "terminal.title_changed",
   "terminal.pwd_changed",
   "terminal.process_changed",
-}) do rex.on(event, on_change) end
+}) do rex.on(event, on_terminal) end
 
 -- A host was renamed, added or removed.
 rex.on("hosts_changed", function()
@@ -295,7 +369,7 @@ rex.on("hosts_changed", function()
 end)
 
 rex.on("window_closed", function(_, ev)
-  shown[ev.window_id] = nil
+  shown[ev.window_id], unfinished[ev.window_id] = nil, nil
   local tab = tabs and tabs[ev.window_id]
   if not tab or not owns() then return end
   tab.closed = os.time()

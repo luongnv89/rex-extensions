@@ -187,6 +187,26 @@ tab.set = "Laptop · skills · deploy"
 eq(lib.given_name(tab, tab.set, P), "deploy", "a given name is kept")
 eq(lib.given_name(tab, "Window 8bff1484", P), nil, "a given name cleared")
 
+-- parents: where a project could start, nearest first
+eq(table.concat(lib.parents("/Users/me/src/api/src", "/Users/me"), ","), "/Users/me/src/api/src,/Users/me/src/api,/Users/me/src", "parents stop below home")
+eq(#lib.parents("/Users/me", "/Users/me/"), 0, "home itself is no project")
+eq(table.concat(lib.parents("/srv/web/", "/Users/me"), ","), "/srv/web,/srv", "parents stop below the root")
+eq(#lib.parents("/", "/Users/me"), 0, "the root is no project")
+eq(#lib.parents("~/src", "/Users/me"), 0, "a path that isn't absolute isn't looked up")
+eq(#lib.parents("/a/b/c/d/e/f/g/h/i/j", nil), lib.PROJECT_DEPTH, "parents go up a few folders at most")
+
+-- locate: a local program in a project's subfolder shows the project
+local function project(cwd) return cwd:match("^(/src/%w+)/") end
+local function in_folder(cwd, fg_name)
+  return { process = { foreground = { pid = 3, name = fg_name or "claude", cwd = cwd }, home = "/Users/me" }, here = "Laptop", project = project }
+end
+eq(at(in_folder("/src/api/src")), "Laptop|api", "locate names the project")
+eq(at(in_folder("/src/web/src")), "Laptop|web", "and tells it from another project's src")
+eq(at(in_folder("/tmp/scratch")), "Laptop|scratch", "locate outside any project")
+local ssh_info = in_folder("/src/api/src", "ssh")
+ssh_info.title = { title = "you@devbox:~/db/src" }
+eq(at(ssh_info), "devbox|src", "a remote folder isn't looked up here")
+
 if failures > 0 then
   io.stderr:write(string.format("%d of %d checks failed\n", failures, count))
   os.exit(1)

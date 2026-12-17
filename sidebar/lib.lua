@@ -80,6 +80,25 @@ function M.basename(path, home)
   return path:match("([^/]+)$")
 end
 
+-- The folders a project holding path could start at, path's own first, at most
+-- PROJECT_DEPTH of them. A project never starts at the home folder, above it, or
+-- at the root: a home folder kept in git would make every tab in it that project.
+M.PROJECT_DEPTH = 8
+function M.parents(path, home)
+  path = trim(path)
+  if path:sub(1, 1) ~= "/" then return {} end
+  path = path:gsub("/+$", "")
+  home = (home or ""):gsub("/+$", "")
+  if home ~= "" and path == home then return {} end
+  local stop = home ~= "" and path:sub(1, #home + 1) == home .. "/" and home or ""
+  local out = {}
+  while path ~= stop and path ~= "" and #out < M.PROJECT_DEPTH do
+    out[#out + 1] = path
+    path = path:match("^(.*)/[^/]*$")
+  end
+  return out
+end
+
 -- The short form of a host name: "devbox" for "devbox.example.com", and an
 -- IP address as it is.
 function M.short_host(host)
@@ -122,13 +141,15 @@ end
 --            process = { foreground = {...}, ancestors = {...}, home = "..." },
 --            here = "Laptop",     this server's machine
 --            away = true,         set when the terminal runs on another Rex host
---            host = "studio" }    that host's label, when it's known
+--            host = "studio",     that host's label, when it's known
+--            project = fn }       fn(folder) is the folder its project starts at, or nil
 -- last is what this returned for the same tab before. An ssh tab whose program
 -- changed the title (an agent on the other machine) keeps the place its shell
 -- reported, for as long as the same ssh runs.
 -- Returns { machine, folder, pid }; machine and folder may be nil, and pid is
 -- set only for a remote program. A remote program never gets this machine's
--- name or folder: those would be the ssh client's own.
+-- name or folder: those would be the ssh client's own. The folder of a local
+-- program is its project's, as "api" for one working in api/src, else its own.
 function M.locate(info, last)
   local proc = info.process or {}
   local fg = proc.foreground
@@ -156,7 +177,7 @@ function M.locate(info, last)
   local here = not info.away and M.short_host(info.here) or nil
   return {
     machine = info.host or here or M.short_host(pwd_host) or (info.away and "remote") or nil,
-    folder = M.basename(cwd, proc.home),
+    folder = M.basename(cwd and info.project and info.project(cwd) or cwd, proc.home),
   }
 end
 
