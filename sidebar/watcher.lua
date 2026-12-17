@@ -1,13 +1,18 @@
 -- rex-sidebar watcher: keeps every tab's label as "<machine> · <folder> · <title>",
 -- the line Rex's sidebar shows for it. rex-sidebar.lua starts it with
 --
---   rex do watcher.lua --all state=DIR owner=TOKEN
+--   rex do watcher.lua --all --args '{"state": DIR, "owner": TOKEN}'
+--
+-- With "hosts": [LABEL, ...] and "rex": PATH it also keeps one more watcher
+-- running for each of those Rex hosts, here, connected to that host's server:
+--
+--   rex -S LABEL do watcher.lua --all --args '{"state": DIR, "owner": TOKEN, "host": LABEL}'
 --
 -- and stops it by creating DIR/off: the watcher then puts the labels back as
 -- they were and exits. mode=restore only puts the labels back.
 --
--- DIR/owner holds the token of the one watcher that may set labels. Two at once
--- would each take the other's labels for names a person gave, so each start
+-- DIR/owner holds the token of the watchers that may set labels, one per server. Two
+-- on one server would each take the other's labels for names a person gave, so each start
 -- writes a new token, and a watcher that finds another's there exits.
 --
 -- Session labels are never touched: rex -s NAME finds a session by its label.
@@ -19,12 +24,17 @@ local TERMINAL = "com.superlogical.terminal"
 local STATE = assert(rex.args.state, "rex-sidebar: pass state=DIR")
 local OWNER = STATE .. "/owner"
 local OFF = STATE .. "/off"
-local NAMES = STATE .. "/tabs.json"
+-- The Rex host this watcher labels, or nil for the server on this machine. Files
+-- and commands are this machine's either way.
+local HOST = rex.args.host
+local NAMES = STATE .. "/tabs" .. (HOST and "-" .. HOST:gsub("[^%w._-]", "_") or "") .. ".json"
 local DEBOUNCE = 0.3
 -- How long a new watcher waits, so the one it replaces has finished its last tab.
 local TAKEOVER = 0.5
 -- How long a closed tab is remembered, in seconds: Rex can reopen one, with its ID.
 local CLOSED = 3600
+-- How often a host whose watcher ended, as when its connection drops, is tried again.
+local RETRY = 30
 
 local function read(path)
   local f = io.open(path, "r")
@@ -48,7 +58,7 @@ local function block_call(session_id, block_id, method)
   return nil
 end
 
-local HERE = (function()
+local HERE = HOST or (function()
   local r = rex.exec({ "hostname", "-s" })
   local name = r and r.ok and r.stdout:gsub("%s+$", "") or ""
   return name ~= "" and name or nil
@@ -128,8 +138,9 @@ local function label_now(session_id, window_id)
 end
 
 -- The machine in a remote program's command line, else the program's name, which
--- at least says it isn't this machine.
+-- at least says it isn't this machine. On another host, ps here can't see it.
 local function machine_from_command(program)
+  if HOST then return program.name end
   local r = rex.exec({ "ps", "-ww", "-p", tostring(program.pid), "-o", "command=" })
   return r and r.ok and lib.ssh_host(r.stdout) or program.name
 end
@@ -285,7 +296,7 @@ end)
 rex.on("window_closed", function(_, ev)
   shown[ev.window_id] = nil
   local tab = tabs and tabs[ev.window_id]
-  if not tab then return end
+  if not tab or not owns() then return end
   tab.closed = os.time()
   forget_closed()
 end)
@@ -298,9 +309,26 @@ rex.every(1, function()
   rex.stop(0)
 end)
 
+-- One watcher per host in "hosts". They end by themselves: each checks the off
+-- and owner files, as this one does.
+local children = {} -- label -> handle
+local function watch_hosts()
+  if read(OFF) or not owns() then return end
+  for _, label in ipairs(rex.args.hosts or {}) do
+    if not (children[label] and children[label]:running()) then
+      children[label] = rex.exec.start({
+        rex.args.rex or "rex", "-S", label, "do", here .. "/watcher.lua", "--all",
+        "--args", rex.json.encode({ state = STATE, owner = rex.args.owner, host = label }),
+      }, { detach = true, stdout = false, stderr = false })
+    end
+  end
+end
+if not HOST then rex.every(RETRY, watch_hosts) end
+
 rex.after(TAKEOVER, function()
   if not owns() then return rex.stop(0) end
   load_tabs()
+  watch_hosts()
   find_closed()
   each_session(refresh)
 end)

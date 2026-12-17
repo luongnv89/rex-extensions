@@ -34,7 +34,7 @@
     <ul>
       <li><strong>github:</strong> the repo of the focused pane, through <code>git</code>, and its pull requests and issues, through <code>gh</code> or <code>glab</code>. It keeps its profiles in <code>~/.config/rex-github/profiles.json</code>, and which list you chose, the panel's width and the merge mode in <code>~/.local/state/rex-github/</code>.</li>
       <li><strong>mcc:</strong> mcc's usage cache, through <code>mcc usage</code>, and this machine's CPU, memory, disk space, network and disk read/write figures. It keeps whether the panel was collapsed in <code>~/.local/state/rex-mcc/collapsed</code>.</li>
-      <li><strong>sidebar:</strong> the title, folder and program name of each tab, to name it. In <code>~/.local/state/rex-sidebar/</code> it keeps each open tab's label and any name you gave it, its watcher's process ID, and whether you turned it off.</li>
+      <li><strong>sidebar:</strong> the title, folder and program name of each tab, to name it. In <code>~/.local/state/rex-sidebar/</code> it keeps each open tab's label and any name you gave it, its watcher's process ID, and whether you turned it off. It reads and names the tabs of another Rex host only when you name that host with <code>--host</code>.</li>
     </ul>
 
     <h2 id="use">2. How we use it</h2>
@@ -47,7 +47,7 @@
     <ul>
       <li><strong>GitHub or GitLab</strong>, through <code>gh</code> or <code>glab</code>, when the github panel reads, merges or closes; and your repo's remote, when it runs <code>git pull</code> or <code>git fetch</code> after a merge.</li>
       <li><strong>Anthropic</strong>, when you press refresh in the mcc panel: mcc sends each account's login to Anthropic's usage endpoint.</li>
-      <li><strong>Your other machines</strong>, over SSH, when mcc is set up to reach them: every 30 seconds while the mcc panel is open.</li>
+      <li><strong>Your other machines</strong>, over SSH, when mcc is set up to reach them: every 30 seconds while the mcc panel is open. And the Rex hosts you name with sidebar's <code>--host</code>, for as long as Rex runs.</li>
       <li><strong>GitHub Pages</strong>, which hosts this site.</li>
     </ul>
 

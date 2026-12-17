@@ -10,11 +10,18 @@
 --   dofile("/path/to/rex-extensions/sidebar/rex-sidebar.lua")
 --   rex.bind("cmd+shift+l", "sidebar_labels")
 --
+-- To label the tabs of other Rex hosts too, name them, as rex hosts does, before
+-- the dofile:
+--
+--   rex_sidebar = { hosts = { "devbox" } }
+--
 -- init.lua is never sent events, so loading this file starts watcher.lua in the
 -- background, unless it was turned off. It takes over from one that already runs,
 -- so a config reload also loads an updated watcher. The action turns it off,
 -- which puts every tab's name back, or on again. Off is remembered across
 -- restarts by the off file in STATE.
+
+local HOSTS = type(rex_sidebar) == "table" and rex_sidebar.hosts or {}
 
 local here = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/[^/]*$") or "."
 local WATCHER = here .. "/watcher.lua"
@@ -76,7 +83,10 @@ local function start()
   -- A new token: a watcher that still runs with another one exits (see watcher.lua).
   local owner = "w" .. os.time() .. tostring({}):gsub("%W", "")
   if not write(OWNER, owner) then return nil, "can't write " .. OWNER end
-  local argv = { rex_bin(), "do", WATCHER, "--all", "state=" .. STATE, "owner=" .. owner }
+  local bin = rex_bin()
+  local args = { state = STATE, owner = owner }
+  if #HOSTS > 0 then args.hosts, args.rex = HOSTS, bin end
+  local argv = { bin, "do", WATCHER, "--all", "--args", rex.json.encode(args) }
   local h, err = rex.exec.start(argv, { detach = true, cwd = here, stdout = false, stderr = false })
   if not h then return nil, tostring(err) end
   write(PIDFILE, tostring(h.pid))

@@ -20,6 +20,9 @@ local function load(args)
   rex = {
     args = args,
     log = function() end,
+    json = { encode = function(v)
+      return "state=" .. v.state .. " owner=" .. v.owner .. (v.hosts and " hosts=" .. table.concat(v.hosts, ",") .. " rex=" .. v.rex or "")
+    end },
     action = function(spec) action = spec end,
     exec = setmetatable({ start = function(argv, opts)
       started[#started + 1] = argv
@@ -52,11 +55,11 @@ end
 fresh()
 load(nil)
 eq(#started, 1, "loading it from init.lua starts the watcher")
-eq(started[1][2] .. " " .. started[1][4] .. " " .. started[1][5], "do --all state=" .. DIR, "for every session, with its state folder")
+eq(started[1][2] .. " " .. started[1][4] .. " " .. started[1][5], "do --all --args", "for every session")
 local f = io.open(DIR .. "/owner")
 local owner = f:read("*a")
 f:close()
-eq(started[1][6], "owner=" .. owner, "with the token that makes it the one that may set labels")
+eq(started[1][6], "state=" .. DIR .. " owner=" .. owner, "with its state folder, and the token that makes it the one that may set labels")
 eq(started[1][3]:match("[^/]+$"), "watcher.lua", "the watcher")
 eq(action.name, "sidebar_labels", "the action install.js binds")
 load(nil)
@@ -65,6 +68,12 @@ eq(started[2][6] ~= started[1][6], true, "with a token of its own")
 alive[102] = "vim notes.txt"
 eq(action.run().on, true, "a reused pid isn't the watcher, so the action starts it")
 eq(#started, 3, "again")
+
+fresh()
+rex_sidebar = { hosts = { "devbox", "gpu" } }
+load(nil)
+eq(started[1][6]:match(" hosts=.*"), " hosts=devbox,gpu rex=/bin/rex", "with the hosts init.lua names")
+rex_sidebar = nil
 
 fresh()
 load({ file = "init.lua" })

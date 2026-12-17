@@ -27,20 +27,25 @@ local function add(id, term) server.windows[#server.windows + 1] = { id = id, la
 local function find(id) for i, w in ipairs(server.windows) do if w.id == id then return w, i end end end
 
 local starts = 0
-local function start(mode)
-  local env = { handlers = {}, timers = {}, every = {} }
+local function start(mode, extra)
+  local env = { handlers = {}, timers = {}, every = {}, children = {} }
   starts = starts + 1
   local owner = io.open(DIR .. "/owner", "w")
   owner:write("w" .. starts)
   owner:close()
   local api = {
-    args = { state = DIR, mode = mode, owner = "w" .. starts },
+    args = { state = DIR, mode = mode, owner = "w" .. starts, host = extra and extra.host, hosts = extra and extra.hosts, rex = "/bin/rex" },
     log = function() end,
     stop = function(code) env.stopped = code end,
-    exec = function(argv)
+    exec = setmetatable({ start = function(argv, opts)
+      local child = { argv = argv, detached = opts.detach, alive = true }
+      function child.running() return child.alive end
+      env.children[#env.children + 1] = child
+      return child
+    end }, { __call = function(_, argv)
       if argv[1] == "ps" then return { ok = true, stdout = "ssh you@box.lan claude\n" } end
       return { ok = true, stdout = "Laptop\n" }
-    end,
+    end }),
     on = function(event, fn) env.handlers[event] = fn end,
     after = function(_, fn) env.timers[#env.timers + 1] = fn return {} end,
     every = function(_, fn) env.every[#env.every + 1] = fn end,
@@ -243,6 +248,30 @@ w = start("restore")
 eq(label("a1"), "deploy", "restore: a person's name")
 eq(label("c3"), "Window c3", "restore: Rex's default")
 eq(w.stopped, 0, "restore ends by itself")
+
+-- Another Rex host: a watcher of its own, here, labels that server's tabs.
+find("a1").label = "Window a1"
+w = start(nil, { hosts = { "devbox", "gpu box" } })
+eq(#w.children, 2, "one watcher per host")
+eq(w.children[1].argv[2] .. " " .. w.children[1].argv[3], "-S devbox", "connected to that host's server")
+local child = encoded[w.children[2].argv[8]]
+eq(child.host, "gpu box", "told which host it labels")
+eq(child.owner, "w" .. starts, "with this watcher's token, so they end together")
+eq(w.children[1].detached, true, "outliving the timer that starts it")
+w.tick()
+eq(#w.children, 2, "a running one isn't started again")
+w.children[1].alive = false
+w.tick()
+eq(#w.children, 3, "one that ended, as when the connection drops, is")
+eq(w.children[3].argv[3], "devbox", "for the same host")
+for _, tab in ipairs(server.windows) do tab.label = "Window " .. tab.id end
+local there = start(nil, { host = "gpu box" })
+eq(label("a1"), "gpu box · mcc · Yet another title", "the host's label is the machine")
+eq(label("c3"), "ssh · Upgrade the driver", "this machine's ps says nothing about a program there")
+eq(#there.children, 0, "a host's watcher starts no others")
+eq(exists(DIR .. "/tabs-gpu_box.json"), true, "its tabs are recorded apart")
+start("restore", { host = "gpu box" })
+eq(label("a1"), "Window a1", "and put back from there")
 
 -- rex -s NAME finds a session by its label.
 eq(server.label, "work", "the session's label is left alone")

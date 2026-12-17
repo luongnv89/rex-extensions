@@ -63,6 +63,7 @@ Each extension's README explains every feature in full. This is the list.
 
 - **Sidebar labels** read machine, folder, then title, so the title is what gets cut when the line is too long. ([sidebar README](sidebar/README.md))
 - **Follows each tab** as its folder, machine or title changes, including a tab running `ssh`, `mosh`, `et` or `autossh`.
+- **Labels other Rex hosts** you name with `install.js --host`, with nothing to install on them. ([Other Rex hosts](sidebar/README.md#other-rex-hosts))
 - **Keeps your names:** a name you give a tab takes the title's place. Session names don't change, so `rex -s NAME` still works.
 - **Turns off cleanly:** the key puts every tab's name back, and off is remembered across restarts.
 

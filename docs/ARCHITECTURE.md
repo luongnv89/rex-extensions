@@ -55,8 +55,9 @@ The full list of what each panel runs is in its README's "What it runs": [github
 
 `init.lua` is never sent events, so an extension that reacts to them runs a script beside the server.
 
-- When the server loads `rex-sidebar.lua` (`rex.args == nil`), it starts `rex do watcher.lua --all state=DIR owner=TOKEN` with `rex.exec.start{ detach = true }`. `DIR` is `~/.local/state/rex-sidebar`.
-  - Only one watcher may set labels: two would each take the other's labels for names a person gave. Every load writes a new token to `DIR/owner` and starts a watcher with it. A watcher that finds another token there exits, and a new one waits half a second before its first pass, so they never overlap. A config reload therefore also loads updated code.
+- When the server loads `rex-sidebar.lua` (`rex.args == nil`), it starts `rex do watcher.lua --all --args '{"state": DIR, "owner": TOKEN}'` with `rex.exec.start{ detach = true }`. `DIR` is `~/.local/state/rex-sidebar`.
+  - For each host in `rex_sidebar.hosts`, set in `init.lua`, that watcher starts another with `rex -S HOST do watcher.lua`, here, connected to the host's server, and starts it again within 30 seconds when it ends. It shares the `owner` and `off` files and keeps its own `tabs-HOST.json`.
+  - Only one watcher per server may set labels: two would each take the other's labels for names a person gave. Every load writes a new token to `DIR/owner` and starts a watcher with it. A watcher that finds another token there exits, and a new one waits half a second before its first pass, so they never overlap. A config reload therefore also loads updated code.
   - `watcher.pid`, checked with `ps` against the command line, only tells the action whether a watcher runs.
   - An `off` file in the same folder keeps it off across restarts. The action toggles it, and the watcher looks for it every second.
 - `watcher.lua` listens to `session_view_changed`, `session_created`, `terminal.title_changed`, `terminal.pwd_changed`, `terminal.process_changed`, `hosts_changed` and `window_closed`. A session is refreshed 0.3 seconds after the first event of a burst: it reads each tab's focused terminal (`title`, `pwd`, `process`) and sets the tab's label when it would change.

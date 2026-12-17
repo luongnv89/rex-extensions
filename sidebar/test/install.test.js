@@ -5,7 +5,7 @@ const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { stateDir, configPath, luaString, block, loadsModule, removeBlock, pickKey, MARKER, CANDIDATES } = require("../install.js");
+const { stateDir, configHosts, withHosts, configPath, luaString, block, loadsModule, removeBlock, pickKey, MARKER, CANDIDATES } = require("../install.js");
 
 const INSTALL = path.join(__dirname, "..", "install.js");
 const MODULE = path.join(__dirname, "..", "rex-sidebar.lua");
@@ -17,10 +17,18 @@ const MODULE = path.join(__dirname, "..", "rex-sidebar.lua");
 // `config reload` is logged.
 const FAKE = `#!/usr/bin/env node
 const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(process.env.FAKE_REX_LOG, args.slice(0, 2).join(" ") + "\\n");
+let args = process.argv.slice(2);
+const host = args[0] === "-S" ? args[1] : "";
+if (host) args = args.slice(2);
+fs.appendFileSync(process.env.FAKE_REX_LOG, (host ? "-S " + host + " " : "") + args.slice(0, 2).join(" ") + "\\n");
+if (args[0] === "hosts") { process.stdout.write(JSON.stringify({ home: {}, hosts: [{ host: { label: "devbox", endpoints: ["ssh://devbox"] } }, { host: { label: 'g"pu', endpoints: ["unix:gpu"] } }, { host: { label: "devbox2", endpoints: ["unix:x", "ssh://devbox"] } }] })); process.exit(0); }
 if (args[1] === "check" && !process.env.REX_SIDEBAR_NO_START) { process.stderr.write("error: the check would start the watcher\\n"); process.exit(1); }
-if (args[0] === "do" && args.includes("mode=restore") && process.env.FAKE_REX_DOWN) { process.stderr.write("Error: no server\\n"); process.exit(1); }
+if (args[0] === "do" && args[1].endsWith("watcher.lua")) {
+  const a = JSON.parse(args[args.indexOf("--args") + 1]);
+  if (a.mode !== "restore" || (a.host || "") !== host) { process.stderr.write("Error: bad restore run\\n"); process.exit(1); }
+  if (process.env.FAKE_REX_DOWN === (host || "here")) { process.stderr.write("Error: no server\\n"); process.exit(1); }
+  process.exit(0);
+}
 const norm = (k) => { const p = k.split("+"); return [...p.slice(0, -1).sort(), p.at(-1)].join("+"); };
 if (args[0] === "config" && args[1] === "check") {
   const text = fs.readFileSync(args[2], "utf8");
@@ -194,12 +202,70 @@ test("--remove keeps the extension when the names can't be put back", (t) => {
   const s = sandbox(t);
   assert.equal(s.run().status, 0);
   const installed = s.read();
-  const r = s.run(["--remove"], { FAKE_REX_DOWN: "1" });
+  const r = s.run(["--remove"], { FAKE_REX_DOWN: "here" });
   assert.equal(r.status, 1);
   assert.match(r.stdout, /Not removed: can't put the tabs' names back: .*\n.*run this again/);
   assert.equal(s.read(), installed);
   assert.equal(s.run(["--remove"]).status, 0);
   assert.equal(s.read(), "");
+});
+
+test("configHosts and withHosts read and write the hosts in init.lua", () => {
+  const plain = "-- mine\n" + block("cmd+shift+l", "/p/rex-sidebar.lua") + "-- after\n";
+  assert.deepEqual(configHosts(plain), []);
+  const two = withHosts(plain, ["devbox", 'g"pu\\x']);
+  assert.ok(two.includes('rex_sidebar = { hosts = { "devbox", "g\\"pu\\\\x" } }\ndofile('));
+  assert.deepEqual(configHosts(two), ["devbox", 'g"pu\\x']);
+  assert.equal(withHosts(two, []), plain);
+  assert.equal(removeBlock(two), "-- mine\n-- after\n");
+  assert.equal(withHosts('dofile("/p/rex-sidebar.lua")\n', ["devbox"]), null);
+});
+
+test("--host labels another Rex host's tabs, and --no-host puts them back", (t) => {
+  const s = sandbox(t);
+  s.write("-- mine\n");
+  let r = s.run(["--host", "nope"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /No host named nope in rex hosts\. It has: devbox, g"pu, devbox2/);
+  assert.equal(s.read(), "-- mine\n");
+  r = s.run(["--host", "devbox"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(s.read(), "-- mine\n" + block("cmd+shift+l", MODULE, ["devbox"]));
+  // The same server under another label would get two watchers.
+  r = s.run(["--host", "devbox2"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /devbox2 and devbox are the same server \(ssh:\/\/devbox\)/);
+  // On an extension that's installed, it adds to the hosts and reloads.
+  r = s.run(["--host", 'g"pu']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /those of devbox, g"pu/);
+  assert.equal(s.read(), "-- mine\n" + block("cmd+shift+l", MODULE, ["devbox", 'g"pu']));
+  assert.equal(s.calls().at(-1), "config reload");
+  r = s.run(["--no-host", "devbox"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(configHosts(s.read()), ['g"pu']);
+  assert.match(s.calls().at(-1), /^-S devbox do .*watcher\.lua$/, "devbox's names were not put back");
+  // Rex rejects the edit: the config stays.
+  const before = s.read();
+  r = s.run(["--host", "devbox"], { FAKE_REX_REJECT: "1" });
+  assert.equal(r.status, 1);
+  assert.equal(s.read(), before);
+  assert.match(s.run(["--host"]).stdout, /--host needs a host's label/);
+});
+
+test("--remove puts every host's names back, and --force leaves an unreachable one's", (t) => {
+  const s = sandbox(t);
+  s.write("-- mine\n");
+  assert.equal(s.run(["--host", "devbox"]).status, 0);
+  const installed = s.read();
+  let r = s.run(["--remove"], { FAKE_REX_DOWN: "devbox" });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /Not removed: .*devbox: no server/);
+  assert.equal(s.read(), installed);
+  r = s.run(["--remove", "--force"], { FAKE_REX_DOWN: "devbox" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Some tabs keep their labels: devbox: no server/);
+  assert.equal(s.read(), "-- mine\n");
 });
 
 test("it isn't installed beside the retired tabs extension", (t) => {

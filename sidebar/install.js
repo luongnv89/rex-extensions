@@ -7,7 +7,10 @@
 //
 //   node install.js            bind cmd+shift+l, or the first free fallback
 //   node install.js ctrl+alt+p bind this key
+//   node install.js --host devbox      label the tabs of this Rex host too (see rex hosts)
+//   node install.js --no-host devbox   stop, and put that host's names back
 //   node install.js --remove   stop the watcher, put the names back, take it out of init.lua
+//   node install.js --remove --force   the same, even when a host's names can't be put back
 "use strict";
 // oxlint-disable no-control-regex -- matching terminal escapes and control characters is on purpose here
 const { execFileSync } = require("node:child_process");
@@ -35,8 +38,12 @@ function luaString(text) {
   return `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
-const block = (key, module = MODULE) =>
-  `\n${MARKER} (https://github.com/luongnv89/rex-extensions/tree/main/sidebar)\ndofile(${luaString(module)})\nrex.bind(${luaString(key)}, "${ACTION}")\n`;
+// The line that names the hosts to label too, which rex-sidebar.lua reads.
+const hostsLine = (hosts) => (hosts.length ? `rex_sidebar = { hosts = { ${hosts.map(luaString).join(", ")} } }\n` : "");
+const HOSTS_LINE = /^rex_sidebar\s*=\s*\{\s*hosts\s*=\s*\{(.*)\}\s*\}\s*$/;
+
+const block = (key, module = MODULE, hosts = []) =>
+  `\n${MARKER} (https://github.com/luongnv89/rex-extensions/tree/main/sidebar)\n${hostsLine(hosts)}dofile(${luaString(module)})\nrex.bind(${luaString(key)}, "${ACTION}")\n`;
 
 // Whether a config still loads the retired tabs extension, which names the same tabs.
 const loadsTabs = (config) => /^\s*dofile\s*\(?\s*["'][^"'\n]*rex-tabs\.lua["']/m.test(config);
@@ -51,12 +58,30 @@ function removeBlock(config) {
   for (let i = 0; i < lines.length; i++) {
     if (lines[i].startsWith(MARKER)) {
       if (out.length && out[out.length - 1].trim() === "") out.pop();
-      while (i + 1 < lines.length && /^\s*(dofile\s*\(.*rex-sidebar\.lua|rex\.bind\s*\(.*"sidebar_labels")/.test(lines[i + 1])) i++;
+      while (i + 1 < lines.length && /^\s*(rex_sidebar\s*=|dofile\s*\(.*rex-sidebar\.lua|rex\.bind\s*\(.*"sidebar_labels")/.test(lines[i + 1])) i++;
       continue;
     }
     out.push(lines[i]);
   }
   return out.join("");
+}
+
+// The hosts named in the lines block() added.
+function configHosts(config) {
+  const lines = config.split("\n");
+  const line = lines[lines.findIndex((l) => l.startsWith(MARKER)) + 1] ?? "";
+  const list = HOSTS_LINE.exec(line)?.[1] ?? "";
+  return [...list.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\\(.)/g, "$1"));
+}
+
+// The config with those hosts instead. Null when it has no line of ours to put them after.
+function withHosts(config, hosts) {
+  const lines = config.split(/(?<=\n)/);
+  const at = lines.findIndex((l) => l.startsWith(MARKER));
+  if (at < 0) return null;
+  const old = HOSTS_LINE.test((lines[at + 1] ?? "").trimEnd()) ? 1 : 0;
+  lines.splice(at + 1, old, ...(hosts.length ? [hostsLine(hosts)] : []));
+  return lines.join("");
 }
 
 // The first free key: `asked` when given and free, else the first free candidate.
@@ -122,42 +147,130 @@ function fail(message) {
   process.exitCode = 1;
 }
 
-// Stop the watcher and put every tab's name back. A new owner token makes the
-// running watcher exit, and the restore run then works from what it recorded; the
+// What a failed rex call said, in a line.
+const reason = (e) => `${e.stderr || e.message || ""}`.trim().split("\n")[0].replace(/^Error:\s*|:$/g, "") || "rex failed";
+
+// Put the tab names back on this machine's server, or on a host's, from what its
+// watcher recorded. Returns what went wrong, or null.
+function restoreNames(host) {
+  const args = { state: stateDir(), mode: "restore", ...(host ? { host } : {}) };
+  try {
+    rex([...(host ? ["-S", host] : []), "do", WATCHER, "--all", "--args", JSON.stringify(args)], { timeout: 30000 });
+    return null;
+  } catch (e) { return `${host ? `${host}: ` : ""}${reason(e)}`; }
+}
+
+// Stop the watchers and put every tab's name back. A new owner token makes the
+// running ones exit, and the restore runs then work from what they recorded; the
 // off file keeps a reload from starting another. The next install clears it.
-// Returns what went wrong, or null.
-function stopWatcher() {
-  if (process.env.REX_SIDEBAR_NO_RELOAD) return null;
+// Returns what went wrong, if anything.
+function stopWatcher(hosts) {
+  if (process.env.REX_SIDEBAR_NO_RELOAD) return [];
   const dir = stateDir();
-  const owner = `r${Date.now()}${process.pid}`;
   try {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "off"), "");
-    fs.writeFileSync(path.join(dir, "owner"), owner);
-    rex(["do", WATCHER, "--all", `state=${dir}`, `owner=${owner}`, "mode=restore"], { timeout: 30000 });
-    return null;
-  } catch (e) {
-    return `${e.stderr || e.message || ""}`.trim().split("\n")[0] || "the restore run failed";
-  }
+    fs.writeFileSync(path.join(dir, "owner"), `r${Date.now()}${process.pid}`);
+  } catch (e) { return [reason(e)]; }
+  return [null, ...hosts].map(restoreNames).filter(Boolean);
 }
 
-function remove(file) {
+function remove(file, force) {
   const config = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
   if (!config.includes(MARKER)) return console.log(`The sidebar extension isn't in ${file}`);
   // Without the extension nothing could put the names back later, so keep it until they are.
-  const problem = stopWatcher();
-  if (problem) return fail(`Not removed: can't put the tabs' names back: ${problem}\nCheck that Rex is running, then run this again.`);
+  const problems = stopWatcher(configHosts(config));
+  if (problems.length && !force) {
+    return fail(`Not removed: can't put the tabs' names back: ${problems.join("; ")}\nCheck that Rex is running there, then run this again, or add --force to leave those names as they are.`);
+  }
   fs.writeFileSync(`${file}.bak-rex-sidebar`, config);
   fs.writeFileSync(file, removeBlock(config));
   reload();
   console.log(`Took the sidebar extension out of ${file} (backup: ${path.basename(file)}.bak-rex-sidebar)`);
+  if (problems.length) console.log(`Some tabs keep their labels: ${problems.join("; ")}`);
+}
+
+// The hosts in `rex hosts`: label, which is what rex -S takes, to endpoints.
+function knownHosts() {
+  const out = JSON.parse(rex(["hosts", "--json"], { timeout: 15000 }));
+  return new Map((out.hosts ?? []).map((h) => h.host ?? h).filter((h) => h.label).map((h) => [h.label, h.endpoints ?? []]));
+}
+
+// What's wrong with labelling these hosts, or null. One server can be in rex hosts
+// under two labels, and two watchers on it would each rename the other's tabs.
+function hostProblem(hosts, known) {
+  const unknown = hosts.filter((h) => !known.has(h));
+  if (unknown.length) return `No host named ${unknown.join(", ")} in rex hosts. It has: ${[...known.keys()].join(", ") || "none"}`;
+  const seen = new Map();
+  for (const h of new Set(hosts)) {
+    for (const endpoint of known.get(h)) {
+      if (seen.has(endpoint) && seen.get(endpoint) !== h) return `${h} and ${seen.get(endpoint)} are the same server (${endpoint}): label it under one name`;
+      seen.set(endpoint, h);
+    }
+  }
+  return null;
+}
+
+// Add and drop hosts of an installed extension.
+function changeHosts(file, config, opts) {
+  const before = configHosts(config);
+  const after = [...new Set([...before, ...opts.hosts])].filter((h) => !opts.noHosts.includes(h));
+  const next = withHosts(config, after);
+  if (next === null) return fail(`Not changed: ${file} loads the extension without install.js's comment line. Add this before its dofile: ${hostsLine(after).trim()}`);
+  if (next !== config) {
+    fs.writeFileSync(`${file}.bak-rex-sidebar`, config);
+    fs.writeFileSync(file, next);
+    const check = checkConfig(file);
+    if (!check.ok) {
+      fs.writeFileSync(file, config);
+      return fail(`Not changed: Rex rejected it: ${check.text}`);
+    }
+    reload();
+  }
+  console.log(after.length ? `Labelling this machine's tabs and those of ${after.join(", ")}` : "Labelling this machine's tabs only");
+  if (process.env.REX_SIDEBAR_NO_RELOAD) return;
+  const problems = before.filter((h) => !after.includes(h)).map(restoreNames).filter(Boolean);
+  if (problems.length) fail(`Some tabs keep their labels: ${problems.join("; ")}`);
+}
+
+const USAGE = `usage: node install.js [KEY] [--host LABEL]...
+       node install.js --no-host LABEL
+       node install.js --remove [--force]`;
+
+function parseArgs(argv) {
+  const opts = { key: undefined, hosts: [], noHosts: [], remove: false, force: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--host" || a === "--no-host") {
+      if (!argv[i + 1] || argv[i + 1].startsWith("-")) throw new Error(`${a} needs a host's label`);
+      (a === "--host" ? opts.hosts : opts.noHosts).push(argv[++i]);
+    } else if (a === "--remove") opts.remove = true;
+    else if (a === "--force") opts.force = true;
+    else if (a.startsWith("-")) throw new Error(`unknown option ${a}`);
+    else if (opts.key === undefined) opts.key = a;
+    else throw new Error(`unexpected ${a}`);
+  }
+  return opts;
 }
 
 function main(argv = process.argv.slice(2)) {
   const file = configPath();
-  if (argv[0] === "--remove") return remove(file);
+  let opts;
+  try { opts = parseArgs(argv); } catch (e) { return fail(`${e.message}\n${USAGE}`); }
+  if (opts.remove) return remove(file, opts.force);
   const config = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-  if (loadsModule(config)) return console.log(`The sidebar extension is already in ${file}`);
+  if (opts.hosts.length) {
+    let known;
+    try { known = knownHosts(); } catch (e) { return fail(`Not installed: can't read rex hosts: ${e.code === "ENOENT" ? "rex isn't installed" : reason(e)}`); }
+    const kept = configHosts(config).filter((h) => known.has(h) && !opts.noHosts.includes(h));
+    const problem = hostProblem([...kept, ...opts.hosts], known);
+    if (problem) return fail(problem);
+  }
+  if (loadsModule(config)) {
+    if (opts.hosts.length || opts.noHosts.length) return changeHosts(file, config, opts);
+    return console.log(`The sidebar extension is already in ${file}`);
+  }
+  if (opts.noHosts.length) return fail(`The sidebar extension isn't in ${file}`);
   if (loadsTabs(config)) return fail(`Not installed: ${file} still loads the retired tabs extension, which names the same tabs. Remove it first: https://github.com/luongnv89/rex-extensions#retired-extensions`);
 
   // Rex may not load a config that already fails the check, so a key added to it
@@ -167,7 +280,7 @@ function main(argv = process.argv.slice(2)) {
     if (!before.ok) return fail(`Not installed: ${file} already has problems: ${before.text}`);
   }
 
-  const asked = argv[0];
+  const asked = opts.key;
   let taken;
   try { taken = inspectKeys(config ? file : "", asked ? [asked] : CANDIDATES); } catch (e) {
     const why = (e.code === "ENOENT" ? "rex isn't installed" : `${e.stderr || e.message || ""}`).trim().split("\n")[0].replace(/^error -e:\d+:\s*/, "");
@@ -179,7 +292,7 @@ function main(argv = process.argv.slice(2)) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const backup = `${file}.bak-rex-sidebar`;
   if (config) fs.writeFileSync(backup, config);
-  fs.writeFileSync(file, config ? config + block(key) : block(key).trimStart());
+  fs.writeFileSync(file, config ? config + block(key, MODULE, opts.hosts) : block(key, MODULE, opts.hosts).trimStart());
 
   // The config passed the check before the edit, so a failure now is ours: undo it.
   const after = checkConfig(file);
@@ -194,4 +307,4 @@ function main(argv = process.argv.slice(2)) {
 }
 
 if (require.main === module) main();
-else module.exports = { stateDir, configPath, luaString, block, loadsModule, loadsTabs, removeBlock, pickKey, checkConfig, inspectKeys, main, MARKER, CANDIDATES };
+else module.exports = { stateDir, configPath, luaString, block, loadsModule, loadsTabs, configHosts, withHosts, parseArgs, removeBlock, pickKey, checkConfig, inspectKeys, main, MARKER, CANDIDATES };
