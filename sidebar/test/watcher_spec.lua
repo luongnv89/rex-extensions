@@ -237,7 +237,7 @@ now = now + 2 * 3600
 table.insert(server.windows, 1, closed)
 w = start()
 eq(label("a1"), "Laptop · themes · deploy", "a name outlives a watcher away for two hours")
-eq(saved().a1 and saved().a1.closed, nil, "and the tab is open, not closed")
+eq(saved().a1 ~= nil and saved().a1.closed, nil, "and the tab is open, not closed")
 eq(saved().f6, nil, "a tab closed two hours ago is forgotten")
 now = now + 2 * 3600
 w = start()
