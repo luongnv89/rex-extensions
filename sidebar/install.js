@@ -245,8 +245,11 @@ function changeHosts(file, config, opts) {
   const problems = failed.map(([, problem]) => problem).join("; ");
   if (failed.length && !opts.force) {
     const kept = wanted.filter((h) => after.includes(h) || failed.some(([f]) => f === h));
-    // Rex took this list with these hosts in it before; if it doesn't now, the old config still has them.
-    if (writeHosts(file, next, withHosts(config, kept))) writeHosts(file, next, config);
+    // If Rex won't take that now, the config it was running before still has them.
+    if (writeHosts(file, next, withHosts(config, kept))) {
+      fs.writeFileSync(file, config);
+      reload();
+    }
     labelling(configHosts(fs.readFileSync(file, "utf8")));
     return fail(`Not stopped for ${failed.map(([h]) => h).join(", ")}: can't put the tabs' names back: ${problems}\nCheck that Rex is running there, then run this again, or add --force to leave those names as they are.`);
   }

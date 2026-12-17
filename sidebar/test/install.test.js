@@ -270,6 +270,7 @@ test("--no-host keeps an unreachable host until its names are back, so running i
   r = s.run(["--no-host", "devbox"], { FAKE_REX_DOWN: "devbox" });
   assert.equal(r.status, 1);
   assert.ok(s.calls().slice(seen).some((c) => WATCHER_RUN.test(c)), "the second run didn't try to put devbox's names back");
+  assert.equal(s.read(), installed);
   // Once it's back, the same command puts its names back.
   seen = s.calls().length;
   r = s.run(["--no-host", "devbox"]);
@@ -277,6 +278,16 @@ test("--no-host keeps an unreachable host until its names are back, so running i
   assert.match(r.stdout, /tabs only/);
   assert.ok(s.calls().slice(seen).some((c) => WATCHER_RUN.test(c)), "devbox's names were not put back");
   assert.equal(s.read(), "-- mine\n" + block("cmd+shift+l", MODULE));
+});
+
+test("a failed --no-host keeps the host and still adds a --host given with it", (t) => {
+  const s = sandbox(t);
+  s.write("-- mine\n");
+  assert.equal(s.run(["--host", "devbox"]).status, 0);
+  const r = s.run(["--host", 'g"pu', "--no-host", "devbox"], { FAKE_REX_DOWN: "devbox" });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /those of devbox, g"pu\nNot stopped for devbox/);
+  assert.deepEqual(configHosts(s.read()), ["devbox", 'g"pu']);
 });
 
 test("after a failed --no-host, --remove still puts that host's names back", (t) => {
