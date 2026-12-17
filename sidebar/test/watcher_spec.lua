@@ -262,6 +262,27 @@ find("ab5").term.title = "Task 5 at last"
 server.fail_view = 1
 w.fire("terminal.title_changed", nil, "ab5")
 eq(label("ab5"), "Laptop · t5 · Task 5 at last", "a change whose view couldn't be read is tried again")
+server.fail_view, server.views = 10, 0
+find("ab5").term.title = "Task 5 unseen"
+w.fire("terminal.title_changed", nil, "ab5")
+eq(server.views, 4, "a view that keeps failing is tried again three times, no more")
+eq(label("ab5"), "Laptop · t5 · Task 5 at last", "and nothing is set from it")
+server.fail_view = 0
+w.fire("terminal.title_changed", nil, "ab5")
+eq(label("ab5"), "Laptop · t5 · Task 5 unseen", "the next change reads it")
+-- A terminal event that names no terminal reads every tab of its session.
+find("ab3").term.title = "Task three"
+find("ab4").term.title = "Task four"
+server.reads = {}
+w.fire("terminal.title_changed")
+eq(label("ab3"), "Laptop · t3 · Task three", "a terminal event without a block")
+eq(label("ab4"), "Laptop · t4 · Task four", "updates every tab it changed")
+local unread = {}
+for _, tab in ipairs(server.windows) do
+  local shown_block = tab.focus or tab.id
+  if reads_of(shown_block) == 0 then unread[#unread + 1] = tab.id end
+end
+eq(#server.windows .. " tabs, unread: " .. table.concat(unread, " "), "23 tabs, unread: ", "and reads every tab of the session")
 find("ab8").term.title = "Refused once"
 server.refuse = true
 w.fire("terminal.title_changed", nil, "ab8")
