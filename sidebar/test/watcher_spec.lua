@@ -1,0 +1,225 @@
+-- Tests for watcher.lua with a stand-in rex, run by lua.test.js with a plain
+-- Lua 5.1: lua watcher_spec.lua WATCHER DIR
+local WATCHER, DIR = arg[1], arg[2]
+local failures, count = 0, 0
+local function eq(got, want, what)
+  count = count + 1
+  if got ~= want then
+    failures = failures + 1
+    io.stderr:write(string.format("FAIL %s: got %s, want %s\n", what, tostring(got), tostring(want)))
+  end
+end
+local function exists(path) local f = io.open(path) if f then f:close() end return f ~= nil end
+
+-- rex.json keeps the decoded tables by the text it made: enough for a file the
+-- watcher wrote itself.
+local encoded, serial = {}, 0
+local function copy(v)
+  if type(v) ~= "table" then return v end
+  local out = {}
+  for k, x in pairs(v) do out[k] = copy(x) end
+  return out
+end
+
+-- The server: one session, its tabs and their terminals.
+local server = { label = "work", windows = {}, calls = {} }
+local function add(id, term) server.windows[#server.windows + 1] = { id = id, label = "Window " .. id, term = term } end
+local function find(id) for i, w in ipairs(server.windows) do if w.id == id then return w, i end end end
+
+local starts = 0
+local function start(mode)
+  local env = { handlers = {}, timers = {}, every = {} }
+  starts = starts + 1
+  local owner = io.open(DIR .. "/owner", "w")
+  owner:write("w" .. starts)
+  owner:close()
+  local api = {
+    args = { state = DIR, mode = mode, owner = "w" .. starts },
+    log = function() end,
+    stop = function(code) env.stopped = code end,
+    exec = function(argv)
+      if argv[1] == "ps" then return { ok = true, stdout = "ssh you@box.lan claude\n" } end
+      return { ok = true, stdout = "Laptop\n" }
+    end,
+    on = function(event, fn) env.handlers[event] = fn end,
+    after = function(_, fn) env.timers[#env.timers + 1] = fn return {} end,
+    every = function(_, fn) env.every[#env.every + 1] = fn end,
+    json = {
+      encode = function(v) serial = serial + 1 encoded["json" .. serial] = copy(v) return "json" .. serial end,
+      decode = function(s) return copy(encoded[s]) or {} end,
+    },
+    call = function(method, args)
+      if method == "server.status" then return { host_id = "here" } end
+      if method == "hosts.list" then return { hosts = { { host_id = "there", label = "studio" } } } end
+      if method == "session.list" then return { sessions = { { session_id = "s" } } } end
+      if method == "session.view" then
+        if server.on_view then server.on_view() end
+        local windows = {}
+        for i, w in ipairs(server.windows) do
+          windows[i] = { window_id = w.id, label = w.label, focused_block_id = w.id,
+            layers = { { blocks = { { block_id = w.id, creator_name = "com.superlogical.terminal", host_id = w.term.host or "here" } } } } }
+        end
+        return { label = server.label, windows = windows }
+      end
+      server.calls[#server.calls + 1] = method
+      if server.refuse then return nil, "refused" end
+      if method == "session.set_window_label" then
+        local w = find(args.window_id)
+        w.label = args.label ~= "" and args.label or "Window " .. w.id
+        return { revision = 1 }
+      end
+      return nil, "unexpected " .. method
+    end,
+    block = { call = function(_, method, args)
+      local term = find(args.block_id).term
+      if method == "title" then return { title = term.title, owner = term.owner } end
+      if method == "pwd" then return term.pwd or {} end
+      return { home = "/Users/me", foreground = { name = term.program or "claude", pid = term.pid or 1, cwd = term.cwd } }
+    end },
+  }
+  rex = api
+  dofile(WATCHER)
+  function env.settle()
+    rex = api
+    while #env.timers > 0 do table.remove(env.timers, 1)() end
+  end
+  function env.fire(event, ev)
+    rex = api
+    env.handlers[event]({ session_id = "s" }, ev or {})
+    env.settle()
+  end
+  function env.tick() rex = api for _, fn in ipairs(env.every) do fn() end end
+  env.settle()
+  return env
+end
+local function label(id) return find(id).label end
+
+add("a1", { title = "Cut release", cwd = "/src/skills" })
+add("b2", { title = "Cut release", cwd = "/src/api", host = "there" })
+add("c3", { title = "you@devbox:~/db", program = "ssh", pid = 7, cwd = "/Users/me" })
+find("a1").label = "mine"
+
+local w = start()
+eq(label("a1"), "Laptop · skills · mine", "a name given before the watcher ran is kept")
+eq(label("b2"), "studio · api · Cut release", "a tab on another Rex host")
+eq(label("c3"), "devbox · db · ssh", "an ssh tab at its prompt")
+
+-- Each part follows its own change.
+find("a1").label = "Window a1"
+w.fire("session_view_changed")
+eq(label("a1"), "Laptop · skills · Cut release", "a cleared name gives the title back")
+find("a1").term.title = "Write the changelog"
+w.fire("terminal.title_changed")
+eq(label("a1"), "Laptop · skills · Write the changelog", "the title changed")
+find("a1").term.cwd = "/src/mcc"
+w.fire("terminal.process_changed")
+eq(label("a1"), "Laptop · mcc · Write the changelog", "the folder changed")
+find("c3").term.title = "Upgrade the driver"
+w.fire("terminal.title_changed")
+eq(label("c3"), "devbox · db · Upgrade the driver", "an agent over ssh keeps the machine and folder")
+
+-- Nothing new, nothing set.
+local before = #server.calls
+w.fire("session_view_changed")
+eq(#server.calls, before, "no label is set again when nothing changed")
+
+-- Names people give.
+find("a1").label = "deploy"
+w.fire("session_view_changed")
+eq(label("a1"), "Laptop · mcc · deploy", "a new name")
+find("a1").term.title = "Something else"
+w.fire("terminal.title_changed")
+eq(label("a1"), "Laptop · mcc · deploy", "a given name outlives the next title")
+
+-- Renamed while the watcher reads the terminal: the second look sees it.
+local views = 0
+find("a1").label = "Window a1"
+w.fire("session_view_changed")
+find("a1").term.title = "Yet another title"
+server.on_view = function() views = views + 1 if views == 2 then find("a1").label = "deploy" end end
+w.fire("terminal.title_changed")
+server.on_view = nil
+eq(label("a1"), "Laptop · mcc · deploy", "a name given at the last moment isn't overwritten")
+
+-- Rex refuses a label: the tab keeps its old one, which is still ours.
+find("c3").term.title = "Refused"
+server.refuse = true
+w.fire("terminal.title_changed")
+server.refuse = false
+find("c3").term.title = "Accepted"
+w.fire("terminal.title_changed")
+eq(label("c3"), "devbox · db · Accepted", "a label left by a failed call isn't a person's name")
+find("c3").term.title = "Upgrade the driver"
+w.fire("terminal.title_changed")
+
+-- An ssh straight into a program: only its command line says where.
+add("d4", { title = "Laptop title", owner = { pid = 1 }, program = "ssh", pid = 8, cwd = "/Users/me" })
+w.fire("session_view_changed")
+eq(label("d4"), "box · Laptop title", "the machine from the ssh command line")
+table.remove(server.windows, 4)
+
+-- Another watcher (after a Rex restart) picks up where this one stopped.
+w = start()
+eq(label("a1"), "Laptop · mcc · deploy", "a given name survives a restart")
+eq(label("c3"), "devbox · db · Upgrade the driver", "an ssh tab's place survives a restart")
+find("a1").term.cwd = "/src/themes"
+w.fire("terminal.process_changed")
+eq(label("a1"), "Laptop · themes · deploy", "and is still a name, not part of the label")
+
+-- A closed tab can be reopened, with its ID and label: its name is still known.
+local closed = table.remove(server.windows, 1)
+w.fire("window_closed", { window_id = "a1" })
+w = start()
+table.insert(server.windows, 1, closed)
+w.fire("session_view_changed")
+eq(label("a1"), "Laptop · themes · deploy", "a tab reopened after it was closed")
+
+-- A config reload starts a second watcher: the first one stops, leaving the labels.
+local old = w
+w = start()
+find("a1").term.cwd = "/src/mcc"
+before = #server.calls
+old.fire("terminal.process_changed")
+eq(#server.calls, before, "a replaced watcher sets nothing more")
+eq(old.stopped, 0, "and exits")
+w.tick()
+eq(w.stopped, nil, "the new one runs on")
+w.fire("terminal.process_changed")
+eq(label("a1"), "Laptop · mcc · deploy", "and labels the tabs")
+
+-- Off: every name goes back, and the watcher stops.
+w.tick()
+eq(w.stopped, nil, "still running without an off file")
+io.open(DIR .. "/off", "w"):close()
+w.fire("terminal.title_changed")
+w.tick()
+eq(label("a1"), "deploy", "off gives a person's name back")
+eq(label("c3"), "Window c3", "off gives Rex's default back")
+eq(w.stopped, 0, "off stops the watcher")
+w.fire("terminal.title_changed")
+eq(label("c3"), "Window c3", "no label is set while off")
+
+-- mode=restore does the same when no watcher runs.
+os.remove(DIR .. "/off")
+w = start()
+eq(label("c3"), "box · Upgrade the driver", "on again")
+server.refuse = true
+eq(start("restore").stopped, 1, "restore says when a name can't be put back")
+server.refuse = false
+w = start("restore")
+eq(label("a1"), "deploy", "restore: a person's name")
+eq(label("c3"), "Window c3", "restore: Rex's default")
+eq(w.stopped, 0, "restore ends by itself")
+
+-- rex -s NAME finds a session by its label.
+eq(server.label, "work", "the session's label is left alone")
+local only = true
+for _, method in ipairs(server.calls) do only = only and method == "session.set_window_label" end
+eq(only, true, "nothing but tab labels was ever changed")
+eq(exists(DIR .. "/tabs.json.tmp"), false, "no temporary file is left")
+
+if failures > 0 then
+  io.stderr:write(string.format("%d of %d checks failed\n", failures, count))
+  os.exit(1)
+end
+print(string.format("%d checks passed", count))
