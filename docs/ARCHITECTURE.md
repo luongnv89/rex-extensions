@@ -61,7 +61,7 @@ The full list of what each panel runs is in its README's "What it runs": [github
   - `watcher.pid`, checked with `ps` against the command line, only tells the action whether a watcher runs.
   - An `off` file in the same folder keeps it off across restarts. The action toggles it, and the watcher looks for it every second.
   - When the watcher can't start at load, the reason goes to an `error` file in the same folder, since `rex.log` has no effect in `init.lua`. The next start that works removes it. The action raises the same error itself.
-- `watcher.lua` listens to `session_view_changed`, `session_created`, `terminal.title_changed`, `terminal.pwd_changed`, `terminal.process_changed`, `hosts_changed` and `window_closed`. A session is refreshed 0.3 seconds after the first event of a burst: it reads each tab's focused terminal (`title`, `pwd`, `process`) and sets the tab's label when it would change.
+- `watcher.lua` listens to `session_view_changed`, `session_created`, `terminal.title_changed`, `terminal.pwd_changed`, `terminal.process_changed`, `hosts_changed` and `window_closed`. A session is refreshed 0.3 seconds after the first event of a burst, reading only the tabs the burst changed: a `terminal.*` event names its block, so only the tab showing that terminal is read, and a `session_view_changed` reads only the tabs that are new, reopened, renamed or refocused. `session_created`, `hosts_changed` and the first pass read every tab, and a tab not read or labelled in full last time is read at the next refresh of its session. A refresh whose `session.view` fails is tried again, up to three times. Reading a tab means its focused terminal's `title`, `pwd` and `process`, and `list_dir` on its folder and the ones above, up to eight and stopping below the home folder, to find the project, the nearest with `.git`. What `list_dir` finds is remembered for five minutes, and a host where it fails three times in a row isn't asked again for as long. The tab's label is set when it would change.
   - It tells a name someone gave a tab from its own label by comparing the label in `session.view` with the last two it set, kept in `tabs.json` and saved before each is set. It never compares with a label event, which can be older than its own latest label.
   - It never changes a session's label, because `rex -s NAME` finds sessions by it.
 - `lib.lua` holds the logic that makes no `rex` calls: finding the machine and folder, and building and reading labels.
@@ -82,7 +82,7 @@ The server must speak API revision 8 or later.
 | `rex.call("session.list")` | sidebar | Every session, at start and when it's turned off. |
 | `rex.call("session.set_window_label")` | sidebar | Name a tab. |
 | `rex.call("server.status")`, `rex.call("hosts.list")` | sidebar | Whether a block runs on another host, and that host's label. |
-| `rex.block.call` (terminal `title`, `pwd`, `process`) | sidebar | What a tab runs, and where. |
+| `rex.block.call` (terminal `title`, `pwd`, `process`, `list_dir`) | sidebar | What a tab runs, where, and in which project. |
 | `rex.on`, `rex.after`, `rex.every`, `rex.stop` | sidebar's watcher | Events, debounce, and the `off` check. |
 | `rex.exec`, `rex.exec.start`, `rex.json`, `rex.log` | sidebar | Run `ps`, `mkdir` and `hostname`; start the watcher; keep `tabs.json`; log a failed Rex call from the watcher at the `debug` level. |
 | `session.resize_pane` (via `rex api call`) | github and mcc `panel.js` | Fit the panel's width (github) or height (mcc). |

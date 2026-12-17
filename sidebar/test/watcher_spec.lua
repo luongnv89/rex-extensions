@@ -25,8 +25,10 @@ local function copy(v)
   return out
 end
 
--- The server: one session, its tabs and their terminals.
-local server = { label = "work", windows = {}, calls = {} }
+-- The server: one session, its tabs and their terminals. reads counts what the
+-- watcher asks without changing anything: views, and "method block" for each
+-- terminal call. git holds the folders with a .git in them.
+local server = { label = "work", windows = {}, calls = {}, reads = {}, views = 0, git = {} }
 local function add(id, term) server.windows[#server.windows + 1] = { id = id, label = "Window " .. id, term = term } end
 local function find(id) for i, w in ipairs(server.windows) do if w.id == id then return w, i end end end
 
@@ -62,6 +64,11 @@ local function start(mode, extra)
       if method == "hosts.list" then return { hosts = { { host_id = "there", label = server.host or "studio" } } } end
       if method == "session.list" then return { sessions = { { session_id = "s" } } } end
       if method == "session.view" then
+        server.views = server.views + 1
+        if (server.fail_view or 0) > 0 then
+          server.fail_view = server.fail_view - 1
+          return nil, "busy"
+        end
         if server.on_view then server.on_view() end
         local windows = {}
         for i, w in ipairs(server.windows) do
@@ -83,6 +90,19 @@ local function start(mode, extra)
       return nil, "unexpected " .. method
     end,
     block = { call = function(_, method, args)
+      server.reads[#server.reads + 1] = method .. " " .. args.block_id
+      if method == "list_dir" then
+        if (server.fail_list or 0) > 0 then
+          server.fail_list = server.fail_list - 1
+          error("unknown method")
+        end
+        -- server.links: a folder that is a link to another, as Rex reports it.
+        local path = (server.links or {})[args.path] or args.path
+        if (server.denied or {})[path] then return { path = path, home = "/Users/me", status = "denied", entries = {} } end
+        local entries = { { name = ".github" } }
+        if server.git[path] then entries[2] = { name = ".git" } end
+        return { path = path, home = "/Users/me", status = "ok", entries = entries }
+      end
       local w = find(args.block_id)
       local term = w and w.term
       for _, other in ipairs(server.windows) do
@@ -101,9 +121,10 @@ local function start(mode, extra)
     rex = api
     while #env.timers > 0 do table.remove(env.timers, 1)() end
   end
-  function env.fire(event, ev)
+  -- block: the terminal a terminal.* event is about.
+  function env.fire(event, ev, block)
     rex = api
-    env.handlers[event]({ session_id = "s" }, ev or {})
+    env.handlers[event]({ session_id = "s", block_id = block }, ev or {})
     env.settle()
   end
   function env.tick() rex = api for _, fn in ipairs(env.every) do fn() end end
@@ -127,13 +148,13 @@ find("a1").label = "Window a1"
 w.fire("session_view_changed")
 eq(label("a1"), "Laptop · skills · Cut release", "a cleared name gives the title back")
 find("a1").term.title = "Write the changelog"
-w.fire("terminal.title_changed")
+w.fire("terminal.title_changed", nil, "a1")
 eq(label("a1"), "Laptop · skills · Write the changelog", "the title changed")
 find("a1").term.cwd = "/src/mcc"
-w.fire("terminal.process_changed")
+w.fire("terminal.process_changed", nil, "a1")
 eq(label("a1"), "Laptop · mcc · Write the changelog", "the folder changed")
 find("c3").term.title = "Upgrade the driver"
-w.fire("terminal.title_changed")
+w.fire("terminal.title_changed", nil, "c3")
 eq(label("c3"), "devbox · db · Upgrade the driver", "an agent over ssh keeps the machine and folder")
 
 -- Nothing new, nothing set.
@@ -146,7 +167,7 @@ find("a1").label = "deploy"
 w.fire("session_view_changed")
 eq(label("a1"), "Laptop · mcc · deploy", "a new name")
 find("a1").term.title = "Something else"
-w.fire("terminal.title_changed")
+w.fire("terminal.title_changed", nil, "a1")
 eq(label("a1"), "Laptop · mcc · deploy", "a given name outlives the next title")
 
 -- Several panes: the tab follows the focused one, but never a panel of these extensions.
@@ -179,20 +200,20 @@ find("a1").label = "Window a1"
 w.fire("session_view_changed")
 find("a1").term.title = "Yet another title"
 server.on_view = function() views = views + 1 if views == 2 then find("a1").label = "deploy" end end
-w.fire("terminal.title_changed")
+w.fire("terminal.title_changed", nil, "a1")
 server.on_view = nil
 eq(label("a1"), "Laptop · mcc · deploy", "a name given at the last moment isn't overwritten")
 
 -- Rex refuses a label: the tab keeps its old one, which is still ours.
 find("c3").term.title = "Refused"
 server.refuse = true
-w.fire("terminal.title_changed")
+w.fire("terminal.title_changed", nil, "c3")
 server.refuse = false
 find("c3").term.title = "Accepted"
-w.fire("terminal.title_changed")
+w.fire("terminal.title_changed", nil, "c3")
 eq(label("c3"), "devbox · db · Accepted", "a label left by a failed call isn't a person's name")
 find("c3").term.title = "Upgrade the driver"
-w.fire("terminal.title_changed")
+w.fire("terminal.title_changed", nil, "c3")
 
 -- An ssh straight into a program: only its command line says where.
 add("d4", { title = "Laptop title", owner = { pid = 1 }, program = "ssh", pid = 8, cwd = "/Users/me" })
@@ -200,12 +221,134 @@ w.fire("session_view_changed")
 eq(label("d4"), "box · Laptop title", "the machine from the ssh command line")
 table.remove(server.windows, 4)
 
+-- A change in one terminal reads the tab showing it, however many the session has.
+local function reads_of(block)
+  local own, others = 0, 0
+  for _, r in ipairs(server.reads) do
+    if r:match(" (.*)$") == block then own = own + 1 else others = others + 1 end
+  end
+  return own, others
+end
+for i = 1, 20 do add("ab" .. i, { title = "Task " .. i, cwd = "/src/t" .. i }) end
+find("ab6").panes = { { id = "ab6f", label = "shell", term = { title = "Tests", cwd = "/src/t6" } } }
+w.fire("session_view_changed")
+eq(label("ab20"), "Laptop · t20 · Task 20", "twenty more tabs")
+server.reads, server.views = {}, 0
+find("ab5").term.title = "Task five"
+w.fire("terminal.title_changed", nil, "ab5")
+local own, others = reads_of("ab5")
+eq(label("ab5"), "Laptop · t5 · Task five", "a title changed among 23 tabs")
+eq(others, 0, "no other tab is read")
+eq(own, 3, "that tab's title, program and folder are")
+eq(server.views, 2, "one view, and one more before its label is set")
+server.reads, server.views = {}, 0
+w.fire("session_view_changed")
+eq(#server.reads, 0, "the view that follows our own label reads no terminal")
+eq(server.views, 1, "only the view")
+find("ab5").term.title = "✳ Task five"
+w.fire("terminal.title_changed", nil, "ab5")
+own, others = reads_of("ab5")
+eq(own .. " " .. others, "3 0", "a spinner's next frame reads that tab once")
+server.reads = {}
+find("ab6").panes[1].term.title = "Still testing"
+w.fire("terminal.title_changed", nil, "ab6f")
+eq(#server.reads, 0, "a pane the tab doesn't show is not read")
+find("ab6").focus = "ab6f"
+find("ab5").term.title = "Task 5 again"
+w.fire("terminal.title_changed", nil, "ab5")
+w.fire("session_view_changed")
+eq(label("ab6"), "Laptop · t6 · Still testing", "a refocus that another tab's burst saw first")
+find("ab5").term.title = "Task 5 at last"
+server.fail_view = 1
+w.fire("terminal.title_changed", nil, "ab5")
+eq(label("ab5"), "Laptop · t5 · Task 5 at last", "a change whose view couldn't be read is tried again")
+find("ab8").term.title = "Refused once"
+server.refuse = true
+w.fire("terminal.title_changed", nil, "ab8")
+server.refuse = false
+w.fire("terminal.title_changed", nil, "ab9")
+eq(label("ab8"), "Laptop · t8 · Refused once", "a label Rex refused is set at the next look")
+server.reads = {}
+local calls = #server.calls
+find("ab7").label = "review"
+w.fire("session_view_changed")
+own, others = reads_of("ab7")
+eq(label("ab7"), "Laptop · t7 · review", "a renamed tab")
+eq(others, 0, "and only that tab is read")
+eq(#server.calls, calls + 1, "and only its label set")
+server.reads = {}
+add("ab21", { title = "Task 21", cwd = "/src/t21" })
+w.fire("session_view_changed")
+eq(label("ab21"), "Laptop · t21 · Task 21", "a new tab")
+eq(select(2, reads_of("ab21")), 0, "and only that tab is read")
+server.host = "loft"
+w.fire("hosts_changed")
+eq(label("b2"), "loft · api · Cut release", "a renamed host reads every tab")
+server.host = "attic"
+w.fire("hosts_changed")
+for i = #server.windows, 1, -1 do
+  if server.windows[i].id:match("^ab") then table.remove(server.windows, i) end
+end
+
+-- A tab in a project's subfolder shows the project: the nearest folder with .git,
+-- never the home folder.
+server.git = { ["/src/api"] = true, ["/src/web"] = true, ["/Users/me"] = true }
+add("cd1", { title = "Serve", cwd = "/src/api/src" })
+add("cd2", { title = "Build", cwd = "/src/web/src" })
+add("cd3", { title = "Sort", cwd = "/Users/me/Downloads" })
+add("cd4", { title = "Try", cwd = "/tmp/scratch" })
+add("cd5", { title = "Hide", cwd = "/src/api/secret" })
+add("cd6", { title = "Jot", cwd = "/home2/me/notes" })
+server.denied = { ["/src/api/secret"] = true }
+server.links = { ["/home2/me"] = "/Users/me" }
+server.reads = {}
+w.fire("session_view_changed")
+eq(label("cd1"), "Laptop · api · Serve", "a tab in api/src shows api")
+eq(label("cd2"), "Laptop · web · Build", "a tab in web/src shows web")
+eq(label("cd3"), "Laptop · Downloads · Sort", "a home folder in git is no project")
+eq(label("cd4"), "Laptop · scratch · Try", "outside any project, the tab's own folder")
+eq(label("cd5"), "Laptop · secret · Hide", "a folder Rex may not read keeps its own name")
+eq(label("cd6"), "Laptop · notes · Jot", "a home folder reached by a link is no project either")
+find("cd1").term.title = "Serve again"
+server.reads = {}
+w.fire("terminal.title_changed", nil, "cd1")
+eq(#server.reads, 3, "a folder already looked at isn't listed again")
+local listed = false
+for _, r in ipairs(server.reads) do listed = listed or r == "list_dir c3" end
+w.fire("terminal.title_changed", nil, "c3")
+for _, r in ipairs(server.reads) do listed = listed or r == "list_dir c3" end
+eq(listed, false, "an ssh tab's remote folder isn't looked for here")
+server.fail_list = 1
+add("cd7", { title = "Once", cwd = "/src/web/lib" })
+w.fire("session_view_changed")
+eq(label("cd7"), "Laptop · lib · Once", "a list that failed: the tab's own folder")
+find("cd1").term.title = "Serve once more"
+w.fire("terminal.title_changed", nil, "cd1")
+eq(label("cd1"), "Laptop · api · Serve once more", "and a project already found stays")
+server.fail_list = 2
+for _, id in ipairs({ "cd7", "cd7", "cd7", "cd7" }) do
+  find(id).term.title = find(id).term.title .. "!"
+  w.fire("terminal.title_changed", nil, id)
+end
+eq(server.fail_list, 0, "a host whose lists keep failing")
+server.reads = {}
+find("cd7").term.title = "Quiet"
+w.fire("terminal.title_changed", nil, "cd7")
+eq(#server.reads, 3, "isn't asked to list again for a while")
+now = now + 301
+w.fire("terminal.title_changed", nil, "cd7")
+eq(label("cd7"), "Laptop · web · Quiet", "and is, after that")
+for i = #server.windows, 1, -1 do
+  if server.windows[i].id:match("^cd") then table.remove(server.windows, i) end
+end
+server.git, server.denied, server.links = {}, nil, nil
+
 -- Another watcher (after a Rex restart) picks up where this one stopped.
 w = start()
 eq(label("a1"), "Laptop · mcc · deploy", "a given name survives a restart")
 eq(label("c3"), "devbox · db · Upgrade the driver", "an ssh tab's place survives a restart")
 find("a1").term.cwd = "/src/themes"
-w.fire("terminal.process_changed")
+w.fire("terminal.process_changed", nil, "a1")
 eq(label("a1"), "Laptop · themes · deploy", "and is still a name, not part of the label")
 
 -- A closed tab can be reopened, with its ID and label: its name is still known.
@@ -248,24 +391,24 @@ local old = w
 w = start()
 find("a1").term.cwd = "/src/mcc"
 before = #server.calls
-old.fire("terminal.process_changed")
+old.fire("terminal.process_changed", nil, "a1")
 eq(#server.calls, before, "a replaced watcher sets nothing more")
 eq(old.stopped, 0, "and exits")
 w.tick()
 eq(w.stopped, nil, "the new one runs on")
-w.fire("terminal.process_changed")
+w.fire("terminal.process_changed", nil, "a1")
 eq(label("a1"), "Laptop · mcc · deploy", "and labels the tabs")
 
 -- Off: every name goes back, and the watcher stops.
 w.tick()
 eq(w.stopped, nil, "still running without an off file")
 io.open(DIR .. "/off", "w"):close()
-w.fire("terminal.title_changed")
+w.fire("terminal.title_changed", nil, "a1")
 w.tick()
 eq(label("a1"), "deploy", "off gives a person's name back")
 eq(label("c3"), "Window c3", "off gives Rex's default back")
 eq(w.stopped, 0, "off stops the watcher")
-w.fire("terminal.title_changed")
+w.fire("terminal.title_changed", nil, "a1")
 eq(label("c3"), "Window c3", "no label is set while off")
 
 -- mode=restore does the same when no watcher runs.

@@ -9,6 +9,11 @@
 - `install.js --host LABEL` labels the tabs of another Rex host too, from this machine, with nothing installed there. `--no-host LABEL` stops and puts its names back.
 - `install.js` adds the extension to `init.lua`; `--remove` stops it, puts the names back and takes it out.
 
+### Changed
+
+- A title, folder or program change in one terminal makes the watcher ask Rex about that tab only, not every tab of its session, and the view Rex sends after a label is set asks about no terminal at all. A renamed, new or refocused tab, and a renamed host, still update every label they affect. (#105)
+- The folder in a label is the project the tab works in, the nearest folder with `.git`, so tabs in `api/src` and `web/src` read `api` and `web` instead of both `src`. Outside any project it's still the tab's own folder. (#106)
+
 ### Fixed
 
 - A watcher that can't start when `init.lua` loads leaves the reason in `~/.local/state/rex-sidebar/error`, instead of a `rex.log` warning that Rex never showed. (#107)
