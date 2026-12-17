@@ -36,7 +36,7 @@ Every `install.js` is the same code with different constants (`ACTION`, `MODULE`
 7. Runs `rex config check` again and puts the old file back if it fails.
 8. Runs `rex config reload`.
 
-`--remove` strips the block by its `MARKER`. sidebar's first stops the watcher and puts the tabs' names back, and keeps the lines when that fails.
+`--remove` strips the block by its `MARKER`. sidebar's first stops the watcher and puts the tabs' names back, and keeps the lines when that fails. Its `--no-host` does the same for one host: a host whose names can't be put back stays in the hosts line, so the next run tries again.
 
 ## Pattern A: panel extensions (github, mcc)
 

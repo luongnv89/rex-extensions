@@ -253,6 +253,65 @@ test("--host labels another Rex host's tabs, and --no-host puts them back", (t) 
   assert.match(s.run(["--host"]).stdout, /--host needs a host's label/);
 });
 
+test("--no-host keeps an unreachable host until its names are back, so running it again finishes", (t) => {
+  const s = sandbox(t);
+  s.write("-- mine\n");
+  assert.equal(s.run(["--host", "devbox"]).status, 0);
+  const installed = s.read();
+  const WATCHER_RUN = /^-S devbox do .*watcher\.lua$/;
+  let r = s.run(["--no-host", "devbox"], { FAKE_REX_DOWN: "devbox" });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /Not stopped for devbox: can't put the tabs' names back: devbox: no server\n.*run this again, or add --force/);
+  assert.doesNotMatch(r.stdout, /tabs only/);
+  assert.equal(s.read(), installed, "devbox was dropped though its names are still changed");
+  assert.equal(s.calls().at(-1), "config reload", "the watcher wasn't given devbox back");
+  // Again, still unreachable: it tries again and still says so.
+  let seen = s.calls().length;
+  r = s.run(["--no-host", "devbox"], { FAKE_REX_DOWN: "devbox" });
+  assert.equal(r.status, 1);
+  assert.ok(s.calls().slice(seen).some((c) => WATCHER_RUN.test(c)), "the second run didn't try to put devbox's names back");
+  assert.equal(s.read(), installed);
+  // Once it's back, the same command puts its names back.
+  seen = s.calls().length;
+  r = s.run(["--no-host", "devbox"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /tabs only/);
+  assert.ok(s.calls().slice(seen).some((c) => WATCHER_RUN.test(c)), "devbox's names were not put back");
+  assert.equal(s.read(), "-- mine\n" + block("cmd+shift+l", MODULE));
+});
+
+test("a failed --no-host keeps the host and still adds a --host given with it", (t) => {
+  const s = sandbox(t);
+  s.write("-- mine\n");
+  assert.equal(s.run(["--host", "devbox"]).status, 0);
+  const r = s.run(["--host", 'g"pu', "--no-host", "devbox"], { FAKE_REX_DOWN: "devbox" });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /those of devbox, g"pu\nNot stopped for devbox/);
+  assert.deepEqual(configHosts(s.read()), ["devbox", 'g"pu']);
+});
+
+test("after a failed --no-host, --remove still puts that host's names back", (t) => {
+  const s = sandbox(t);
+  s.write("-- mine\n");
+  assert.equal(s.run(["--host", "devbox"]).status, 0);
+  assert.equal(s.run(["--no-host", "devbox"], { FAKE_REX_DOWN: "devbox" }).status, 1);
+  const seen = s.calls().length;
+  const r = s.run(["--remove"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(s.calls().slice(seen).some((c) => /^-S devbox do .*watcher\.lua$/.test(c)), "--remove skipped devbox");
+  assert.equal(s.read(), "-- mine\n");
+});
+
+test("--no-host --force drops an unreachable host and says its tabs keep their labels", (t) => {
+  const s = sandbox(t);
+  s.write("-- mine\n");
+  assert.equal(s.run(["--host", "devbox"]).status, 0);
+  const r = s.run(["--no-host", "devbox", "--force"], { FAKE_REX_DOWN: "devbox" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /tabs only\nSome tabs keep their labels: devbox: no server/);
+  assert.equal(s.read(), "-- mine\n" + block("cmd+shift+l", MODULE));
+});
+
 test("--remove puts every host's names back, and --force leaves an unreachable one's", (t) => {
   const s = sandbox(t);
   s.write("-- mine\n");
