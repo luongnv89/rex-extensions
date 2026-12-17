@@ -90,18 +90,28 @@ local function host_of(block)
   return true, hosts[block.host_id]
 end
 
--- The terminal a tab shows: the one it last focused, else its first.
+-- The terminal a tab is about: the one it last focused, else its first. A panel
+-- of these extensions, labelled rex-<name>, says nothing about the tab's work, so
+-- focusing one leaves the tab with the terminal it had, as long as it has another.
+local shown = {} -- window_id -> block_id
 local function focused_terminal(window)
-  local first
+  local focused, before, first, panel
   for _, layer in ipairs(window.layers or {}) do
     for _, block in ipairs(layer.blocks or {}) do
       if block.creator_name == TERMINAL then
-        if block.block_id == window.focused_block_id then return block end
-        first = first or block
+        if (block.label or ""):match("^rex%-%l+$") then
+          panel = panel or block
+        else
+          first = first or block
+          if block.block_id == window.focused_block_id then focused = block end
+          if block.block_id == shown[window.window_id] then before = block end
+        end
       end
     end
   end
-  return first
+  local block = focused or before or first or panel
+  shown[window.window_id] = block and block.block_id
+  return block
 end
 
 local function set_label(session_id, window_id, label)
@@ -266,7 +276,14 @@ for _, event in ipairs({
   "terminal.process_changed",
 }) do rex.on(event, on_change) end
 
+-- A host was renamed, added or removed.
+rex.on("hosts_changed", function()
+  hosts = nil
+  each_session(soon)
+end)
+
 rex.on("window_closed", function(_, ev)
+  shown[ev.window_id] = nil
   local tab = tabs and tabs[ev.window_id]
   if not tab then return end
   tab.closed = os.time()

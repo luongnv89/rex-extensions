@@ -160,12 +160,13 @@ function M.locate(info, last)
   }
 end
 
--- ssh options that take a value (ssh(1)); mosh's and et's -p does too.
-local VALUED = "^%-[BbcDEeFIiJLlmOoPpQRSWw]$"
+-- ssh's one-letter options that take a value (ssh(1)); mosh's and et's -p does too.
+local VALUED = "[BbcDEeFIiJLlmOoPpQRSWw]"
 
 -- The machine an ssh command line connects to, or nil when it can't be told. ps
--- joins the arguments with spaces, so one that holds a command of its own hides
--- where the next begins.
+-- joins the arguments with spaces, so one with a space of its own, such as
+-- -o "ProxyCommand nc %h", hides where the next begins: better no name than a
+-- wrong one.
 function M.ssh_host(command)
   if type(command) ~= "string" or command:find("Command", 1, true) then return nil end
   local words = {}
@@ -174,10 +175,19 @@ function M.ssh_host(command)
   local i = 2
   while words[i] do
     local word = words[i]
-    if word:match(VALUED) or (autossh and word == "-M") then
-      i = i + 2
-    elseif word:sub(1, 1) == "-" then
+    if word:sub(1, 2) == "--" then
       i = i + 1
+    elseif word:sub(1, 1) == "-" then
+      -- Letters can share a word, as in -NL or -p2222: the first that takes a
+      -- value takes the rest of the word, or else the next one.
+      local at = word:find(autossh and "[M" .. VALUED:sub(2) or VALUED, 2)
+      local value = at and word:sub(at + 1)
+      i = i + 1
+      if value == "" then
+        value = words[i]
+        i = i + 1
+      end
+      if at and word:sub(at, at) == "o" and not (value or ""):find("=", 1, true) then return nil end
     else
       local host = word:gsub("^ssh://", ""):gsub("^.*@", "")
       if not host:find("^%[") then host = host:gsub(":%d+$", "") end

@@ -50,14 +50,17 @@ local function start(mode)
     },
     call = function(method, args)
       if method == "server.status" then return { host_id = "here" } end
-      if method == "hosts.list" then return { hosts = { { host_id = "there", label = "studio" } } } end
+      if method == "hosts.list" then return { hosts = { { host_id = "there", label = server.host or "studio" } } } end
       if method == "session.list" then return { sessions = { { session_id = "s" } } } end
       if method == "session.view" then
         if server.on_view then server.on_view() end
         local windows = {}
         for i, w in ipairs(server.windows) do
-          windows[i] = { window_id = w.id, label = w.label, focused_block_id = w.id,
-            layers = { { blocks = { { block_id = w.id, creator_name = "com.superlogical.terminal", host_id = w.term.host or "here" } } } } }
+          local blocks = { { block_id = w.id, creator_name = "com.superlogical.terminal", host_id = w.term.host or "here", label = "shell" } }
+          for _, pane in ipairs(w.panes or {}) do
+            blocks[#blocks + 1] = { block_id = pane.id, creator_name = "com.superlogical.terminal", host_id = "here", label = pane.label }
+          end
+          windows[i] = { window_id = w.id, label = w.label, focused_block_id = w.focus or w.id, layers = { { blocks = blocks } } }
         end
         return { label = server.label, windows = windows }
       end
@@ -71,7 +74,13 @@ local function start(mode)
       return nil, "unexpected " .. method
     end,
     block = { call = function(_, method, args)
-      local term = find(args.block_id).term
+      local w = find(args.block_id)
+      local term = w and w.term
+      for _, other in ipairs(server.windows) do
+        for _, pane in ipairs(other.panes or {}) do
+          if pane.id == args.block_id then term = pane.term end
+        end
+      end
       if method == "title" then return { title = term.title, owner = term.owner } end
       if method == "pwd" then return term.pwd or {} end
       return { home = "/Users/me", foreground = { name = term.program or "claude", pid = term.pid or 1, cwd = term.cwd } }
@@ -130,6 +139,30 @@ eq(label("a1"), "Laptop · mcc · deploy", "a new name")
 find("a1").term.title = "Something else"
 w.fire("terminal.title_changed")
 eq(label("a1"), "Laptop · mcc · deploy", "a given name outlives the next title")
+
+-- Several panes: the tab follows the focused one, but never a panel of these extensions.
+add("e5", { title = "Shell one", cwd = "/src/one" })
+find("e5").panes = {
+  { id = "e5b", label = "shell", term = { title = "Shell two", cwd = "/src/two" } },
+  { id = "e5c", label = "rex-mcc", term = { title = "", program = "node", cwd = "/Users/me" } },
+}
+w.fire("session_view_changed")
+eq(label("e5"), "Laptop · one · Shell one", "the first pane has focus")
+find("e5").focus = "e5b"
+w.fire("session_view_changed")
+eq(label("e5"), "Laptop · two · Shell two", "the second pane has focus")
+find("e5").focus = "e5c"
+w.fire("session_view_changed")
+eq(label("e5"), "Laptop · two · Shell two", "a focused panel leaves the pane used before it")
+table.remove(find("e5").panes, 1)
+w.fire("session_view_changed")
+eq(label("e5"), "Laptop · one · Shell one", "that pane closed: the other one, not the panel")
+table.remove(server.windows, 4)
+
+-- A host renamed in rex hosts.
+server.host = "attic"
+w.fire("hosts_changed")
+eq(label("b2"), "attic · api · Cut release", "a renamed host")
 
 -- Renamed while the watcher reads the terminal: the second look sees it.
 local views = 0
