@@ -92,6 +92,10 @@ local function start(mode, extra)
     block = { call = function(_, method, args)
       server.reads[#server.reads + 1] = method .. " " .. args.block_id
       if method == "list_dir" then
+        if (server.fail_list or 0) > 0 then
+          server.fail_list = server.fail_list - 1
+          error("unknown method")
+        end
         -- server.links: a folder that is a link to another, as Rex reports it.
         local path = (server.links or {})[args.path] or args.path
         if (server.denied or {})[path] then return { path = path, home = "/Users/me", status = "denied", entries = {} } end
@@ -314,6 +318,26 @@ for _, r in ipairs(server.reads) do listed = listed or r == "list_dir c3" end
 w.fire("terminal.title_changed", nil, "c3")
 for _, r in ipairs(server.reads) do listed = listed or r == "list_dir c3" end
 eq(listed, false, "an ssh tab's remote folder isn't looked for here")
+server.fail_list = 1
+add("cd7", { title = "Once", cwd = "/src/web/lib" })
+w.fire("session_view_changed")
+eq(label("cd7"), "Laptop · lib · Once", "a list that failed: the tab's own folder")
+find("cd1").term.title = "Serve once more"
+w.fire("terminal.title_changed", nil, "cd1")
+eq(label("cd1"), "Laptop · api · Serve once more", "and a project already found stays")
+server.fail_list = 2
+for _, id in ipairs({ "cd7", "cd7", "cd7", "cd7" }) do
+  find(id).term.title = find(id).term.title .. "!"
+  w.fire("terminal.title_changed", nil, id)
+end
+eq(server.fail_list, 0, "a host whose lists keep failing")
+server.reads = {}
+find("cd7").term.title = "Quiet"
+w.fire("terminal.title_changed", nil, "cd7")
+eq(#server.reads, 3, "isn't asked to list again for a while")
+now = now + 301
+w.fire("terminal.title_changed", nil, "cd7")
+eq(label("cd7"), "Laptop · web · Quiet", "and is, after that")
 for i = #server.windows, 1, -1 do
   if server.windows[i].id:match("^cd") then table.remove(server.windows, i) end
 end

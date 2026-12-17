@@ -152,26 +152,30 @@ end
 
 -- Whether a folder on the terminal's machine holds .git (a folder, or a file in a
 -- worktree): true, false, "home" for the home folder however it's reached (a
--- link), or nil when it can't be told. list_dir runs where the terminal does, so
--- this works on another Rex host too. A host that can't list folders isn't asked
--- again for a while, so a tab there costs no failing call at each change.
+-- link), "unknown" when it can't be read, or nil when the call failed. list_dir runs where the terminal does, so
+-- this works on another Rex host too. A host whose last three lists failed isn't
+-- asked again for a while, so a tab there costs no failing call at each change.
 local has_git = {} -- host_id .. " " .. folder -> { yes, at }
-local cannot_list = {} -- host_id -> when it failed
+local failed_lists = {} -- host_id -> { count, at }: the calls that failed in a row
 local function git_in(session_id, block, folder)
   local host = block.host_id or ""
-  if cannot_list[host] and os.time() - cannot_list[host] < PROJECT_TTL then return nil end
   local key = host .. " " .. folder
   local known = has_git[key]
   if known and os.time() - known.at < PROJECT_TTL then return known.yes end
+  local failed = failed_lists[host]
+  if failed and failed.count >= 3 and os.time() - failed.at < PROJECT_TTL then return nil end
   local list = block_call(session_id, block.block_id, "list_dir", { path = folder, prefix = ".git", files = true, limit = 100 })
   if not list then
-    cannot_list[host] = os.time()
+    failed_lists[host] = { count = (failed and failed.count or 0) + 1, at = os.time() }
     return nil
   end
-  -- A folder it may not read could still be a project: better its own folder than another's.
-  if list.status == "denied" then return nil end
+  failed_lists[host] = nil
   local yes = false
-  if list.home and list.home ~= "" and list.path == list.home then
+  if list.status ~= "ok" then
+    -- A folder it may not read, or that's gone, could still be a project: better
+    -- the tab's own folder than one further up.
+    yes = "unknown"
+  elseif list.home and list.home ~= "" and list.path == list.home then
     yes = "home"
   else
     for _, entry in ipairs(list.entries or {}) do yes = yes or entry.name == ".git" end
@@ -186,7 +190,7 @@ local function project_of(session_id, block, home)
   return function(cwd)
     for _, folder in ipairs(lib.parents(cwd, home)) do
       local yes = git_in(session_id, block, folder)
-      if yes == nil or yes == "home" then return nil end
+      if yes == nil or yes == "home" or yes == "unknown" then return nil end
       if yes then return folder end
     end
     return nil
