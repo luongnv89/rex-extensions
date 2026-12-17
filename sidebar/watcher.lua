@@ -202,8 +202,9 @@ local function forget_closed()
   save()
 end
 
--- Mark the tabs closed while no watcher ran. Only when every session answered: a
--- tab that just couldn't be read isn't closed.
+-- Mark the tabs closed while no watcher ran, and clear the mark of each one open
+-- again: Rex reopens a tab with its ID, however long it was closed. Only when every
+-- session answered: a tab that just couldn't be read isn't closed.
 local function find_closed()
   local list = call("session.list", {})
   if not list then return end
@@ -214,7 +215,7 @@ local function find_closed()
     for _, window in ipairs(view.windows or {}) do open[window.window_id] = true end
   end
   for id, tab in pairs(tabs) do
-    if not open[id] then tab.closed = tab.closed or os.time() end
+    if open[id] then tab.closed = nil else tab.closed = tab.closed or os.time() end
   end
   forget_closed()
 end

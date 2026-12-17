@@ -67,7 +67,7 @@ Rex on macOS or Linux, and Node 20 or later for `install.js`.
 - The watcher runs `hostname -s` once, and `ps` for the command line of an `ssh` whose machine nothing else tells. It asks Rex for each tab's title, folder and foreground program, and changes nothing but tab labels. It never reads what a terminal shows or types into one, and uses the network only to reach the hosts you named.
 - It writes to `~/.local/state/rex-sidebar/`:
   - `watcher.pid` and `owner`, which watcher is the current one;
-  - `tabs.json`, each tab's label, machine and folder, and the name you gave it, so a restart doesn't lose it, and `tabs-HOST.json`, the same for each host you named. A closed tab is dropped after an hour, once another tab closes or the watcher restarts;
+  - `tabs.json`, each tab's label, machine and folder, and the name you gave it, so a restart doesn't lose it, and `tabs-HOST.json`, the same for each host you named. A closed tab is dropped after an hour, once another tab closes or the watcher restarts, unless it is open again by then;
   - `off`, while it's turned off;
   - `error`, why the watcher didn't start when `init.lua` last loaded, until a start works.
 

@@ -12,3 +12,4 @@
 ### Fixed
 
 - A watcher that can't start when `init.lua` loads leaves the reason in `~/.local/state/rex-sidebar/error`, instead of a `rex.log` warning that Rex never showed. (#107)
+- A tab recorded as closed that is open again when the watcher starts keeps the name you gave it, even after the watcher or Rex was stopped for more than an hour. (#103)

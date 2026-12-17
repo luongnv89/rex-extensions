@@ -11,6 +11,10 @@ local function eq(got, want, what)
 end
 local function exists(path) local f = io.open(path) if f then f:close() end return f ~= nil end
 
+-- The clock the watcher reads, which a test can move on.
+local now, clock = os.time(), os.time
+os.time = function(t) if t then return clock(t) end return now end
+
 -- rex.json keeps the decoded tables by the text it made: enough for a file the
 -- watcher wrote itself.
 local encoded, serial = {}, 0
@@ -211,6 +215,33 @@ w = start()
 table.insert(server.windows, 1, closed)
 w.fire("session_view_changed")
 eq(label("a1"), "Laptop · themes · deploy", "a tab reopened after it was closed")
+
+-- Recorded closed, and open again when a watcher starts two hours later, as after
+-- a long stop of Rex: the name is kept. A tab that stayed closed is forgotten.
+local function saved()
+  local f = io.open(DIR .. "/tabs.json")
+  local text = f:read("*a")
+  f:close()
+  return encoded[text] or {}
+end
+add("f6", { title = "Notes", cwd = "/src/notes" })
+w.fire("session_view_changed")
+find("f6").label = "notes"
+w.fire("session_view_changed")
+eq(label("f6"), "Laptop · notes · notes", "another named tab")
+closed = table.remove(server.windows, 1)
+w.fire("window_closed", { window_id = "a1" })
+table.remove(server.windows, #server.windows)
+w.fire("window_closed", { window_id = "f6" })
+now = now + 2 * 3600
+table.insert(server.windows, 1, closed)
+w = start()
+eq(label("a1"), "Laptop · themes · deploy", "a name outlives a watcher away for two hours")
+eq(saved().a1 ~= nil and saved().a1.closed, nil, "and the tab is open, not closed")
+eq(saved().f6, nil, "a tab closed two hours ago is forgotten")
+now = now + 2 * 3600
+w = start()
+eq(label("a1"), "Laptop · themes · deploy", "and still kept two hours after that")
 
 -- A config reload starts a second watcher: the first one stops, leaving the labels.
 local old = w
