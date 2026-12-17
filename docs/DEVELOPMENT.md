@@ -125,7 +125,7 @@ Oxlint checks JavaScript on commit, with its correctness rules (`.oxlintrc.json`
 ## Debugging
 
 - `rex config check` shows whether `init.lua` loads, and `rex keymap | grep <action>` whether the key is bound.
-- The running sidebar watcher's pid is in `~/.local/state/rex-sidebar/watcher.pid`, and what it knows of each tab in `tabs.json` beside it. When it can't start at load, `rex-sidebar.lua` says so with `rex.log` at the `warn` level.
+- The running sidebar watcher's pid is in `~/.local/state/rex-sidebar/watcher.pid`, and what it knows of each tab in `tabs.json` beside it. When it can't start at load, `rex-sidebar.lua` writes why to `error` beside them, since `rex.log` has no effect in `init.lua`; the next start that works removes it. With no `error` file and no labels, run `rex do sidebar_labels`: the action raises the error itself, even when the folder can't be written.
 
 ## Releasing
 

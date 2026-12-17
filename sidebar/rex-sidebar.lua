@@ -39,6 +39,8 @@ local STATE = env("REX_SIDEBAR_STATE") or HOME .. "/.local/state/rex-sidebar"
 local OWNER = STATE .. "/owner"
 local PIDFILE = STATE .. "/watcher.pid"
 local OFF = STATE .. "/off"
+-- Why the watcher didn't start at load: rex.log has no effect in init.lua.
+local ERROR = STATE .. "/error"
 
 local function read(path)
   local f = io.open(path, "r")
@@ -90,6 +92,7 @@ local function start()
   local h, err = rex.exec.start(argv, { detach = true, cwd = here, stdout = false, stderr = false })
   if not h then return nil, tostring(err) end
   write(PIDFILE, tostring(h.pid))
+  os.remove(ERROR)
   return true
 end
 
@@ -119,5 +122,6 @@ rex.action({
 -- it; `rex config check` hasn't, so install.js sets REX_SIDEBAR_NO_START for it.
 if rex.args == nil and not env("REX_SIDEBAR_NO_START") and not read(OFF) then
   local ok, err = start()
-  if not ok then rex.log("warn", "rex-sidebar: can't start the watcher: " .. err) end
+  -- When STATE can't be written this can't be either; the action still says why.
+  if not ok then write(ERROR, "rex-sidebar: can't start the watcher: " .. err .. "\n") end
 end

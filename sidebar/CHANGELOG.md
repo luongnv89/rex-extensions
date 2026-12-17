@@ -8,3 +8,7 @@
 - The `sidebar_labels` action (**Sidebar Labels**, `cmd+shift+l`) turns the labels off, which puts every tab's name back, or on again.
 - `install.js --host LABEL` labels the tabs of another Rex host too, from this machine, with nothing installed there. `--no-host LABEL` stops and puts its names back.
 - `install.js` adds the extension to `init.lua`; `--remove` stops it, puts the names back and takes it out.
+
+### Fixed
+
+- A watcher that can't start when `init.lua` loads leaves the reason in `~/.local/state/rex-sidebar/error`, instead of a `rex.log` warning that Rex never showed. (#107)
