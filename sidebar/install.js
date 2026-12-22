@@ -355,6 +355,12 @@ function remove(file, force) {
     fs.writeFileSync(`${file}.bak-rex-sidebar`, config);
     fs.writeFileSync(file, text);
   } catch (e) { return keep(`Not removed: can't write ${file}: ${reason(e)}`); }
+  // With --force, a watcher whose token couldn't be replaced still runs, and the action
+  // that turns it off is gone: the off file ends it. Not before init.lua is written, as
+  // keep() leaves that watcher running.
+  if (problems.length && !process.env.REX_SIDEBAR_NO_RELOAD) {
+    try { fs.writeFileSync(path.join(stateDir(), "off"), ""); } catch {}
+  }
   reload();
   console.log(`Took the sidebar extension out of ${file} (backup: ${path.basename(file)}.bak-rex-sidebar)`);
   if (problems.length) console.log(`Some tabs keep their labels: ${problems.join("; ")}`);

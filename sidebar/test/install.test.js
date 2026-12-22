@@ -643,14 +643,21 @@ fs.writeFileSync = (...args) => {
 };
 `;
 
-test("--remove leaves the watcher running when it can't replace its owner token", { skip: process.getuid?.() === 0 && "root writes a read-only file anyway" }, (t) => {
-  const s = sandbox(t);
-  s.write(WITH_HOST);
+// Has that watcher running in `s`: the environment that loads it, and whether it has ended.
+function withWatcher(s) {
   ownedByWatcher(s);
   const watcher = path.join(s.dir, "watcher.js");
   fs.writeFileSync(watcher, WATCHER);
-  const env = { NODE_OPTIONS: `--require ${JSON.stringify(watcher)}` };
-  const ended = () => fs.existsSync(path.join(s.dir, "rex.log.ended"));
+  return {
+    env: { NODE_OPTIONS: `--require ${JSON.stringify(watcher)}` },
+    ended: () => fs.existsSync(path.join(s.dir, "rex.log.ended")),
+  };
+}
+
+test("--remove leaves the watcher running when it can't replace its owner token", { skip: process.getuid?.() === 0 && "root writes a read-only file anyway" }, (t) => {
+  const s = sandbox(t);
+  s.write(WITH_HOST);
+  const { env, ended } = withWatcher(s);
   let r = s.run(["--remove"], env);
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /^Not removed: can't put the tabs' names back: EACCES/);
@@ -662,6 +669,29 @@ test("--remove leaves the watcher running when it can't replace its owner token"
   r = s.run(["--remove"], env);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(ended(), "the watcher was left running");
+});
+
+test("--remove --force ends a watcher whose owner token it can't replace, once the extension is out", { skip: process.getuid?.() === 0 && "root writes a read-only file anyway" }, (t) => {
+  const s = sandbox(t);
+  s.write(WITH_HOST);
+  const { env, ended } = withWatcher(s);
+  const backup = `${s.file}.bak-rex-sidebar`;
+  fs.mkdirSync(backup);
+  let r = s.run(["--remove", "--force"], env);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^Not removed: can't write .*init\.lua: EISDIR/);
+  assert.equal(s.read(), WITH_HOST);
+  assert.ok(!ended(), "the watcher ended, though the extension stays");
+  assert.ok(!s.isOff(), "the labels were left off");
+  // With the extension out, nothing else could turn the labels off.
+  fs.rmdirSync(backup);
+  r = s.run(["--remove", "--force"], env);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(s.read(), "-- mine\n");
+  assert.match(r.stdout, /\nSome tabs keep their labels: EACCES/);
+  assert.ok(s.isOff(), "the watcher was left running");
+  assert.ok(ended(), "the watcher didn't see the off file");
+  assert.equal(s.reloads().at(-1), "off", "the off file came after the reload");
 });
 
 test("a --remove that works stops the labels, with or without --force", (t) => {
