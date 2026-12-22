@@ -340,6 +340,25 @@ function fail(message) {
 // What a failed rex call said, in a line.
 const reason = (e) => `${e.stderr || e.message || ""}`.trim().split("\n")[0].replace(/^Error:\s*|:$/g, "") || "rex failed";
 
+// Put `file` back as it was before an edit Rex rejected: with `config` in it, or gone when
+// `isNew`. Returns what to say when that fails, as the edit is then still there, or null.
+function putBack(file, config, isNew, rejection, backup) {
+  try {
+    if (!isNew) save(file, config);
+    else {
+      // What a link points to goes, not the link.
+      const real = fs.realpathSync(file);
+      try { fs.unlinkSync(real); } catch (e) {
+        e.message = e.message.replace(`'${real}'`, () => `'${file}'`);
+        throw e;
+      }
+    }
+    return null;
+  } catch (e) {
+    return `Rex rejected the edit to ${file}: ${rejection}. The file still has the edit, as it can't be put back as it was: ${reason(e)}${backup ? ` (backup: ${path.basename(backup)})` : ""}`;
+  }
+}
+
 // Put the tab names back on this machine's server, or on a host's, from what its
 // watcher recorded. Returns what went wrong, or null.
 function restoreNames(host) {
@@ -423,16 +442,13 @@ function hostProblem(hosts, known) {
   return null;
 }
 
-// Write a hosts change Rex accepts and reload, or put `config` back. Returns why it
-// couldn't, or null.
-function writeHosts(file, config, next) {
+// Write a hosts change Rex accepts and reload, or put `config` back. Returns what to say when
+// it couldn't, or null.
+function writeHosts(file, config, next, backup) {
   if (next === config) return null;
-  try { save(file, next); } catch (e) { return `can't write ${file}: ${reason(e)}`; }
+  try { save(file, next); } catch (e) { return `Not changed: can't write ${file}: ${reason(e)}`; }
   const check = checkConfig(file);
-  if (!check.ok) {
-    save(file, config);
-    return `Rex rejected it: ${check.text}`;
-  }
+  if (!check.ok) return putBack(file, config, false, check.text, backup) ?? `Not changed: Rex rejected it: ${check.text}`;
   reload();
   return null;
 }
@@ -450,11 +466,12 @@ function changeHosts(file, config, opts) {
     next = withHosts(config, after);
     if (next === null) return fail(`Not changed: ${file} loads the extension without install.js's comment line. Add this before its dofile: ${hostsLine(after).trim()}`);
   } catch (e) { return fail(`Not changed: ${e.message}`); }
+  const backup = `${file}.bak-rex-sidebar`;
   if (next !== config) {
-    try { save(`${file}.bak-rex-sidebar`, config); } catch (e) { return fail(`Not changed: can't write ${file}: ${reason(e)}`); }
+    try { save(backup, config); } catch (e) { return fail(`Not changed: can't write ${file}: ${reason(e)}`); }
   }
-  const refused = writeHosts(file, config, next);
-  if (refused) return fail(`Not changed: ${refused}`);
+  const refused = writeHosts(file, config, next, backup);
+  if (refused) return fail(refused);
   const labelling = (hosts) => console.log(hosts.length ? `Labelling this machine's tabs and those of ${hosts.join(", ")}` : "Labelling this machine's tabs only");
   if (process.env.REX_SIDEBAR_NO_RELOAD) return labelling(after);
   // The reload has stopped the dropped hosts' watchers, so the names can go back now.
@@ -466,8 +483,12 @@ function changeHosts(file, config, opts) {
     // It throws when a label can't be written again beside a new one.
     try { again = withHosts(config, kept); } catch {}
     // If that or Rex won't take them now, the config it was running before still has them.
-    if (again === null || writeHosts(file, next, again)) {
-      save(file, config);
+    if (again === null || writeHosts(file, next, again, backup)) {
+      try { save(file, config); } catch (e) {
+        // It holds the new hosts, or the ones Rex refused when those couldn't be taken out.
+        const now = configHosts(fs.readFileSync(file, "utf8")).join(", ") || "no hosts";
+        return fail(`Not stopped for ${failed.map(([h]) => h).join(", ")}: can't put the tabs' names back: ${problems}\n${file} can't be put back as it was either: ${reason(e)}. It now names ${now} (backup: ${path.basename(backup)})`);
+      }
       reload();
     }
     labelling(configHosts(fs.readFileSync(file, "utf8")));
@@ -537,6 +558,7 @@ function main(argv = process.argv.slice(2)) {
   if (!key) return fail(asked ? `${asked} is already bound in ${file}: pick another key` : `No free key: run node install.js KEY`);
 
   const backup = `${file}.bak-rex-sidebar`;
+  const isNew = !fs.existsSync(file);
   let text;
   // block() refuses a path or a label that can't go into init.lua, which isn't a failed write.
   try { text = config ? config + block(key, MODULE, opts.hosts) : block(key, MODULE, opts.hosts).trimStart(); } catch (e) { return fail(`Not installed: ${e.message}`); }
@@ -549,8 +571,7 @@ function main(argv = process.argv.slice(2)) {
   // The config passed the check before the edit, so a failure now is ours: undo it.
   const after = checkConfig(file);
   if (!after.ok) {
-    if (config) save(file, config); else fs.rmSync(file, { force: true });
-    return fail(`Not installed: Rex rejected it: ${after.text}`);
+    return fail(putBack(file, config, isNew, after.text, config && backup) ?? `Not installed: Rex rejected it: ${after.text}`);
   }
   // A watcher turned off before (or by --remove) would stay off.
   startWatcher();

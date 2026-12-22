@@ -210,6 +210,25 @@ function fail(message) {
   process.exitCode = 1;
 }
 
+// Put `file` back as it was before an edit Rex rejected: with `config` in it, or gone when
+// `isNew`. Returns what to say when that fails, as the edit is then still there, or null.
+function putBack(file, config, isNew, rejection, backup) {
+  try {
+    if (!isNew) save(file, config);
+    else {
+      // What a link points to goes, not the link.
+      const real = fs.realpathSync(file);
+      try { fs.unlinkSync(real); } catch (e) {
+        e.message = e.message.replace(`'${real}'`, () => `'${file}'`);
+        throw e;
+      }
+    }
+    return null;
+  } catch (e) {
+    return `Rex rejected the edit to ${file}: ${rejection}. The file still has the edit, as it can't be put back as it was: ${e.message}${backup ? ` (backup: ${path.basename(backup)})` : ""}`;
+  }
+}
+
 function remove(file) {
   const config = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
   const { text, line } = takeOut(config);
@@ -246,6 +265,7 @@ function main(argv = process.argv.slice(2)) {
   if (!key) return fail(asked ? `${asked} is already bound in ${file}: pick another key` : `No free key: run node install.js KEY`);
 
   const backup = `${file}.bak-rex-mcc`;
+  const isNew = !fs.existsSync(file);
   let text;
   // block() refuses a path that can't go into init.lua, which isn't a failed write.
   try { text = config ? config + block(key) : block(key).trimStart(); } catch (e) { return fail(`Not installed: ${e.message}`); }
@@ -258,8 +278,7 @@ function main(argv = process.argv.slice(2)) {
   // The config passed the check before the edit, so a failure now is ours: undo it.
   const after = checkConfig(file);
   if (!after.ok) {
-    if (config) save(file, config); else fs.rmSync(file, { force: true });
-    return fail(`Not installed: Rex rejected it: ${after.text}`);
+    return fail(putBack(file, config, isNew, after.text, config && backup) ?? `Not installed: Rex rejected it: ${after.text}`);
   }
   reload();
   console.log(`mcc usage panel on ${key}: added to ${file}${config ? ` (backup: ${path.basename(backup)})` : ""}`);
