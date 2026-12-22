@@ -287,6 +287,7 @@ test("--host labels another Rex host's tabs, and --no-host puts them back", (t) 
   const before = s.read();
   r = s.run(["--host", "devbox"], { FAKE_REX_REJECT: "1" });
   assert.equal(r.status, 1);
+  assert.match(r.stdout, /^Not changed: Rex rejected it: error: .* syntax error\n$/);
   assert.equal(s.read(), before);
   assert.match(s.run(["--host"]).stdout, /--host needs a host's label/);
 });
@@ -875,6 +876,63 @@ test("a config that only mentions the extension in a comment gets it installed",
     assert.match(none.stdout, /^The sidebar extension isn't in /);
     assert.equal(s.read(), mine);
   }
+});
+
+// Each way a write can fail with init.lua there: what to break, and the reason given.
+const UNWRITABLE = [
+  ["init.lua can't be backed up", (s) => fs.mkdirSync(`${s.file}.bak-rex-sidebar`), (s) => `EISDIR: illegal operation on a directory, open '${s.file}.bak-rex-sidebar'`],
+  // Root writes a read-only file anyway; then there's nothing to check.
+  ...(process.getuid?.() === 0 ? [] : [
+    ["init.lua is read-only", (s) => fs.chmodSync(s.file, 0o444), (s) => `EACCES: permission denied, open '${s.file}'`],
+  ]),
+];
+
+test("installing says why when init.lua can't be written, and leaves it as it was", (t) => {
+  const mine = "-- mine\n";
+  for (const [name, breakIt, why] of UNWRITABLE) {
+    const s = sandbox(t);
+    s.write(mine);
+    breakIt(s);
+    const r = s.run();
+    assert.equal(r.stdout, `Not installed: can't write ${s.file}: ${why(s)}\n`, name);
+    assert.equal(r.stderr, "", name);
+    assert.equal(r.status, 1, name);
+    assert.equal(s.read(), mine, name);
+    assert.deepEqual(s.calls(), ["config check", "do -e"], name);
+  }
+});
+
+test("--host and --no-host say why when init.lua can't be written, and leave it as it was", (t) => {
+  for (const [args, calls] of [
+    [["--host", 'g"pu'], ["hosts --json"]],
+    [["--no-host", "devbox"], []],
+  ]) {
+    for (const [name, breakIt, why] of UNWRITABLE) {
+      const s = sandbox(t);
+      s.write(WITH_HOST);
+      breakIt(s);
+      const r = s.run(args);
+      const label = `${args[0]}: ${name}`;
+      assert.equal(r.stdout, `Not changed: can't write ${s.file}: ${why(s)}\n`, label);
+      assert.equal(r.stderr, "", label);
+      assert.equal(r.status, 1, label);
+      assert.equal(s.read(), WITH_HOST, label);
+      // Neither a reload nor, for --no-host, a run that puts the names back.
+      assert.deepEqual(s.calls(), calls, label);
+    }
+  }
+});
+
+test("a config folder that can't be created is a reason not to install, not a crash", (t) => {
+  const s = sandbox(t);
+  const folder = path.dirname(s.file);
+  fs.writeFileSync(folder, "a file");
+  const r = s.run();
+  assert.equal(r.stdout, `Not installed: can't write ${s.file}: EEXIST: file already exists, mkdir '${folder}'\n`);
+  assert.equal(r.stderr, "");
+  assert.equal(r.status, 1);
+  assert.equal(fs.readFileSync(folder, "utf8"), "a file");
+  assert.ok(!s.calls().includes("config reload"));
 });
 
 test("it isn't installed beside the retired tabs extension", (t) => {

@@ -40,7 +40,8 @@ const loadsModule = (config) => statements(config).some(({ code }) =>
 
 // Lua's tokens, as far as cutting a config into statements needs them. "open" is a string
 // that is never closed: it takes the rest of the file, as an unclosed long comment does.
-const TOKEN = /(?<comment>--\[(?<c>=*)\[[\s\S]*?\]\k<c>\]|--\[=*\[[\s\S]*|--[^\n]*)|(?<string>\[(?<s>=*)\[[\s\S]*?\]\k<s>\]|"(?:\\(?:\r\n|[\s\S])|[^"\\\n])*"|'(?:\\(?:\r\n|[\s\S])|[^'\\\n])*')|(?<open>(?:["']|\[=*\[)[\s\S]*)|\n|\w+|\S/g;
+// Lua also skips a first line that starts with #, and the white space after a \z in a string.
+const TOKEN = /(?<comment>--\[(?<c>=*)\[[\s\S]*?\]\k<c>\]|--\[=*\[[\s\S]*|--[^\n]*|^#[^\n]*)|(?<string>\[(?<s>=*)\[[\s\S]*?\]\k<s>\]|"(?:\\(?:\r\n|z\s*(?!\s)|[^z])|[^"\\\n])*"|'(?:\\(?:\r\n|z\s*(?!\s)|[^z])|[^'\\\n])*')|(?<open>(?:["']|\[=*\[)[\s\S]*)|\n|\w+|\S/g;
 // The tokens a statement can't end with, and those it can't start with: a line break there
 // is inside a statement.
 const UNFINISHED = /^(?:[-+*/%^.,:=<>~#]|and|or|not|in|local|function|return|if|elseif|while|until|for)$/;
@@ -171,8 +172,10 @@ function remove(file) {
   const { text, line } = takeOut(config);
   if (line) return fail(`Not removed: can't tell where the panel's lines in ${file} start and end: see line ${line}, then take it out by hand`);
   if (text === config) return console.log(`The panel isn't in ${file}`);
-  fs.writeFileSync(`${file}.bak-rex-github`, config);
-  fs.writeFileSync(file, text);
+  try {
+    fs.writeFileSync(`${file}.bak-rex-github`, config);
+    fs.writeFileSync(file, text);
+  } catch (e) { return fail(`Not removed: can't write ${file}: ${e.message}`); }
   reload();
   console.log(`Took the panel out of ${file} (backup: ${path.basename(file)}.bak-rex-github)`);
 }
@@ -199,10 +202,14 @@ function main(argv = process.argv.slice(2)) {
   const key = pickKey(taken, asked);
   if (!key) return fail(asked ? `${asked} is already bound in ${file}: pick another key` : `No free key: run node install.js KEY`);
 
-  fs.mkdirSync(path.dirname(file), { recursive: true });
   const backup = `${file}.bak-rex-github`;
-  if (config) fs.writeFileSync(backup, config);
-  fs.writeFileSync(file, config ? config + block(key) : block(key).trimStart());
+  // Outside the try: block() can refuse a path, which isn't a failed write.
+  const text = config ? config + block(key) : block(key).trimStart();
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (config) fs.writeFileSync(backup, config);
+    fs.writeFileSync(file, text);
+  } catch (e) { return fail(`Not installed: can't write ${file}: ${e.message}`); }
 
   // The config passed the check before the edit, so a failure now is ours: undo it.
   const after = checkConfig(file);

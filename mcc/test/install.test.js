@@ -108,6 +108,15 @@ test("loadsModule sees the panel however its path is written, and not in a comme
     "dofile [[/p/rex-mcc.lua]]\n",
     'pcall(dofile, "/p/rex-mcc.lua")\n',
     'if work then dofile(dir .. "/rex-mcc.lua") end\n',
+    // \z skips the line breaks and spaces after it.
+    'local s = "one \\z\n  two"\ndofile("/p/rex-mcc.lua")\n',
+    "local s = 'it\\'s \\z\r\n\r\n\t\"café\"'\r\ndofile('/p/rex-mcc.lua')\r\n",
+    'local s = "one\\z"\ndofile("/p/rex-mcc.lua")\n',
+    'dofile("/p/\\z\n  rex-mcc.lua")\n',
+    // Lua skips a first line that starts with #. Further down it's the length operator.
+    "#!/Users/o'brien/bin/lua\ndofile(\"/p/rex-mcc.lua\")\n",
+    '# say "hi\r\ndofile("/p/rex-mcc.lua")\r\n',
+    'local n =\n#dofile("/p/rex-mcc.lua")\n',
   ]) assert.ok(loadsModule(config), config);
   for (const config of [
     '-- dofile(dir .. "/rex-mcc.lua")\n',
@@ -116,6 +125,10 @@ test("loadsModule sees the panel however its path is written, and not in a comme
     'notes = [[\ndofile("/p/rex-mcc.lua")\n]]\n',
     'dofile("/p/other.lua")\nprint("rex-mcc.lua")\n',
     'dofile(dir .. "/rex-mcc.lua.bak")\n',
+    '#!/bin/lua dofile("/p/rex-mcc.lua")\n',
+    's = "one \\z\n  dofile(\'/p/rex-mcc.lua\')"\n',
+    // Here the backslash is escaped, so the string is never closed.
+    's = "one \\\\z\ndofile(\'/p/rex-mcc.lua\')\n',
   ]) assert.ok(!loadsModule(config), config);
 });
 
@@ -357,6 +370,79 @@ test("--remove takes out what an earlier one left behind, and says when there's 
     assert.equal(s.read(), config);
     assert.ok(!fs.existsSync(`${s.file}.bak-rex-mcc`));
   }
+});
+
+test("a \\z string or a first line starting with # doesn't hide the panel below it", (t) => {
+  for (const above of ['local s = "one \\z\n  two"\n', "#!/Users/o'brien/bin/lua\n"]) {
+    const s = sandbox(t);
+    const mine = `${above}${LOAD}rex.bind("cmd+j", "mcc_usage")\n`;
+    s.write(mine);
+    for (const args of [[], ["ctrl+alt+p"]]) {
+      const r = s.run(args);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.equal(r.stdout, `The panel is already in ${s.file}\n`);
+      assert.equal(s.read(), mine, args.join(" "));
+      assert.ok(!fs.existsSync(`${s.file}.bak-rex-mcc`), "nothing changed, so nothing to back up");
+      assert.deepEqual(s.calls(), []);
+    }
+    // --remove leaves only your lines.
+    s.write(`${above}\n${MARK}${LOAD}${BIND}`);
+    const r = s.run(["--remove"]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /^Took the panel out of /);
+    assert.equal(s.read(), above);
+  }
+});
+
+// Each way a write can fail with init.lua there: what to break, and the reason given.
+const UNWRITABLE = [
+  ["init.lua can't be backed up", (s) => fs.mkdirSync(`${s.file}.bak-rex-mcc`), (s) => `EISDIR: illegal operation on a directory, open '${s.file}.bak-rex-mcc'`],
+  // Root writes a read-only file anyway; then there's nothing to check.
+  ...(process.getuid?.() === 0 ? [] : [
+    ["init.lua is read-only", (s) => fs.chmodSync(s.file, 0o444), (s) => `EACCES: permission denied, open '${s.file}'`],
+  ]),
+];
+
+test("installing says why when init.lua can't be written, and leaves it as it was", (t) => {
+  const mine = "-- mine\n";
+  for (const [name, breakIt, why] of UNWRITABLE) {
+    const s = sandbox(t);
+    s.write(mine);
+    breakIt(s);
+    const r = s.run();
+    assert.equal(r.stdout, `Not installed: can't write ${s.file}: ${why(s)}\n`, name);
+    assert.equal(r.stderr, "", name);
+    assert.equal(r.status, 1, name);
+    assert.equal(s.read(), mine, name);
+    assert.deepEqual(s.calls(), ["config check", "do -e"], name);
+  }
+});
+
+test("--remove says why when init.lua can't be written, and leaves it as it was", (t) => {
+  const mine = `-- mine\n\n${MARK}${LOAD}${BIND}`;
+  for (const [name, breakIt, why] of UNWRITABLE) {
+    const s = sandbox(t);
+    s.write(mine);
+    breakIt(s);
+    const r = s.run(["--remove"]);
+    assert.equal(r.stdout, `Not removed: can't write ${s.file}: ${why(s)}\n`, name);
+    assert.equal(r.stderr, "", name);
+    assert.equal(r.status, 1, name);
+    assert.equal(s.read(), mine, name);
+    assert.deepEqual(s.calls(), [], name);
+  }
+});
+
+test("a config folder that can't be created is a reason not to install, not a crash", (t) => {
+  const s = sandbox(t);
+  const folder = path.dirname(s.file);
+  fs.writeFileSync(folder, "a file");
+  const r = s.run();
+  assert.equal(r.stdout, `Not installed: can't write ${s.file}: EEXIST: file already exists, mkdir '${folder}'\n`);
+  assert.equal(r.stderr, "");
+  assert.equal(r.status, 1);
+  assert.equal(fs.readFileSync(folder, "utf8"), "a file");
+  assert.ok(!s.calls().includes("config reload"));
 });
 
 test("without rex, nothing is written", (t) => {
