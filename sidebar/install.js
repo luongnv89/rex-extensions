@@ -11,7 +11,7 @@
 //   node install.js --no-host devbox   stop, and put that host's names back
 //   node install.js --no-host devbox --force   the same, even when its names can't be put back
 //   node install.js --remove   stop the watcher, put the names back, take it out of init.lua
-//   node install.js --remove --force   the same, even when a host's names can't be put back
+//   node install.js --remove --force   the same, even when a host's names can't be put back, or its hosts can't be read
 "use strict";
 // oxlint-disable no-control-regex -- matching terminal escapes and control characters is on purpose here
 const { execFileSync } = require("node:child_process");
@@ -52,20 +52,120 @@ const loadsTabs = (config) => /^\s*dofile\s*\(?\s*["'][^"'\n]*rex-tabs\.lua["']/
 // Whether a config already loads rex-sidebar.lua.
 const loadsModule = (config) => /^\s*dofile\s*\(?\s*["'][^"'\n]*rex-sidebar\.lua["']/m.test(config);
 
-// The config without the lines block() added: the marker, the dofile and the bind.
-function removeBlock(config) {
-  const lines = config.split(/(?<=\n)/);
+// Lua's tokens, as far as cutting a config into statements needs them. "open" is a string
+// that is never closed: it takes the rest of the file, as an unclosed long comment does.
+const TOKEN = /(?<comment>--\[(?<c>=*)\[[\s\S]*?\]\k<c>\]|--\[=*\[[\s\S]*|--[^\n]*)|(?<string>\[(?<s>=*)\[[\s\S]*?\]\k<s>\]|"(?:\\(?:\r\n|[\s\S])|[^"\\\n])*"|'(?:\\(?:\r\n|[\s\S])|[^'\\\n])*')|(?<open>(?:["']|\[=*\[)[\s\S]*)|\n|\w+|\S/g;
+// The tokens a statement can't end with, and those it can't start with: a line break there
+// is inside a statement.
+const UNFINISHED = /^(?:[-+*/%^.,:=<>~#]|and|or|not|in|local|function|return|if|elseif|while|until|for)$/;
+const CONTINUES = /^(?:[-+*/%^.,:;=<>~([{"'].*|and|or)$/s;
+
+// The config cut at the line breaks between statements; joined, the texts give it back.
+// "code" is a text's tokens without its comments. "shape" is the same on one line, with every
+// string as "" and every bracket emptied, or "" when a bracket or a string is never closed.
+function statements(config) {
+  const tokens = [...config.matchAll(TOKEN)];
   const out = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].startsWith(MARKER)) {
-      if (out.length && out[out.length - 1].trim() === "") out.pop();
-      while (i + 1 < lines.length && /^\s*(rex_sidebar\s*=|dofile\s*\(.*rex-sidebar\.lua|rex\.bind\s*\(.*"sidebar_labels")/.test(lines[i + 1])) i++;
-      continue;
+  let start = 0, depth = 0, code = [], shape = "";
+  const cut = (end) => {
+    out.push({ text: config.slice(start, end), code, shape: depth === 0 ? shape.trim() : "" });
+    start = end; code = []; shape = "";
+  };
+  tokens.forEach(({ 0: token, index, groups }, i) => {
+    if (groups.comment) return;
+    if (token === "\n") {
+      if (depth !== 0) return;
+      let next = i + 1;
+      while (tokens[next] && (tokens[next].groups.comment || tokens[next][0] === "\n")) next++;
+      if (code.length && (UNFINISHED.test(code.at(-1)) || CONTINUES.test(tokens[next]?.[0] ?? ""))) return;
+      return cut(index + 1);
     }
-    out.push(lines[i]);
-  }
-  return out.join("");
+    code.push(token);
+    const closes = /^[)\]}]$/.test(token);
+    if (closes) depth--;
+    if (depth === 0) shape += closes ? token : ` ${groups.string ? '""' : token}`;
+    if (groups.open || /^[([{]$/.test(token)) depth++;
+  });
+  if (start < config.length) cut(config.length);
+  return out;
 }
+
+// Whether a statement is the extension's and nothing else: the marker, the dofile, a bind of its
+// action, or an option (rex_sidebar = …, rex_sidebar.hosts = …). Lua needs no ";" between two
+// statements on a line, so an option's value also ends where a word follows a finished one,
+// or a "(" follows something that can't be called. A function outside brackets runs on past
+// its first line, which is all the statement holds, so that option isn't taken either.
+function isSidebar({ text, code, shape }) {
+  if (!code.length) return text.trimStart().startsWith(MARKER);
+  if (/^dofile (?:\(\)|"")(?: ;)?$/.test(shape)) return /^["'[].*rex-sidebar\.lua["'\]]/s.test(code.filter((t) => !/^[);]$/.test(t)).at(-1) ?? "");
+  if (/^rex \. bind \(\)(?: ;)?$/.test(shape)) return code.some((t) => t.slice(1, -1) === ACTION) && !code.includes("function");
+  return /^rex_sidebar(?: \. \w+| \[\])* = /.test(shape)
+    && !/\bfunction\b|; .|(?<=[\w)\]}"])(?<!\b(?:and|or|not)) (?!(?:and|or)\b)\w|(?:[}"\d]|\b(?:true|false|nil)) \(/.test(shape);
+}
+
+const namesSidebar = ({ code }) => code.some((t) => t === "rex_sidebar" || (/^["'[]/.test(t) && /rex-sidebar\.lua|sidebar_labels/.test(t)));
+
+// The fields of a table literal, each as its tokens, or null when the tokens are anything else.
+function tableFields(tokens) {
+  if (tokens[0] !== "{") return null;
+  const fields = [[]];
+  let depth = 0;
+  for (const [i, token] of tokens.entries()) {
+    if (/^[)\]}]$/.test(token) && --depth === 0) return i === tokens.length - 1 ? fields.filter((f) => f.length) : null;
+    if (depth === 1 && /^[,;]$/.test(token)) fields.push([]);
+    else if (depth > 0) fields.at(-1).push(token);
+    if (/^[([{]$/.test(token)) depth++;
+  }
+  return null;
+}
+
+// The hosts that setting a field of rex_sidebar names, or null when that can't be read: the
+// field may be hosts and its value isn't a plain list of strings. An escape other than a
+// quote's or a backslash's isn't read either.
+function fieldHosts(key, value) {
+  const name = key.join(" ").replace(/^\. /, "");
+  if (!/^(?:hosts|\[ (["'])hosts\1 \])$/.test(name)) return /^(?!hosts\b)[A-Za-z_]|^\[ (?:\d+|(["'])(?!hosts\1)(?:(?!\1)[^\\])*\1) \]/.test(name) ? [] : null;
+  if (value.join(" ") === "nil") return [];
+  const items = tableFields(value);
+  if (!items?.every((item) => item.length === 1 && /^(["'])(?:[^\\]|\\[\\"'])*\1$/.test(item[0]))) return null;
+  return items.map(([item]) => item.slice(1, -1).replace(/\\(.)/g, "$1"));
+}
+
+// The hosts one of the extension's statements names, or null when they can't be read.
+function statementHosts({ code }) {
+  if (code[0] !== "rex_sidebar") return [];
+  const tokens = code.at(-1) === ";" ? code.slice(0, -1) : code;
+  const at = tokens.indexOf("=");
+  const value = tokens.slice(at + 1);
+  if (at > 1) return fieldHosts(tokens.slice(1, at), value);
+  // rex_sidebar = rex_sidebar or { … } sets what the table says, or nothing.
+  const fields = tableFields(value[0] === "rex_sidebar" && value[1] === "or" ? value.slice(2) : value);
+  const hosts = fields?.filter((f) => f.includes("=")).map((f) => fieldHosts(f.slice(0, f.indexOf("=")), f.slice(f.indexOf("=") + 1)));
+  return !hosts || hosts.includes(null) ? null : hosts.flat();
+}
+
+// The config without the extension's statements, wherever they are, and without the blank line
+// block() puts above the marker, and the hosts those statements name. "unread" is the line of
+// the first one whose hosts can't be read. When what is left still names the extension, taking
+// out the rest could keep it loaded or break the config: "text" is then the config as it was,
+// and "line" where the first such statement starts.
+function takeOut(config) {
+  const out = [], hosts = new Set();
+  let line = 1, unread;
+  for (const statement of statements(config)) {
+    if (isSidebar(statement)) {
+      if (!statement.code.length && out.at(-1)?.trim() === "") out.pop();
+      const named = statementHosts(statement);
+      if (named) named.forEach((h) => hosts.add(h));
+      else unread ??= line;
+    } else if (namesSidebar(statement)) return { text: config, line };
+    else out.push(statement.text);
+    line += statement.text.split("\n").length - 1;
+  }
+  return { text: out.join(""), hosts: [...hosts], unread };
+}
+
+const removeBlock = (config) => takeOut(config).text;
 
 // The hosts named in the lines block() added.
 function configHosts(config) {
@@ -178,14 +278,20 @@ function stopWatcher(hosts) {
 
 function remove(file, force) {
   const config = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-  if (!config.includes(MARKER)) return console.log(`The sidebar extension isn't in ${file}`);
+  const { text, line, hosts, unread } = takeOut(config);
+  if (line) return fail(`Not removed: can't tell where the extension's lines in ${file} start and end: see line ${line}, then take it out by hand`);
+  if (text === config) return console.log(`The sidebar extension isn't in ${file}`);
+  if (unread && !force) {
+    return fail(`Not removed: can't read the hosts that line ${unread} of ${file} names, so their tabs' names can't be put back\nWrite them there as a list, such as { "devbox" }, then run this again, or add --force to leave those names as they are.`);
+  }
   // Without the extension nothing could put the names back later, so keep it until they are.
-  const problems = stopWatcher(configHosts(config));
+  const problems = stopWatcher(hosts);
+  if (unread) problems.push(`can't read the hosts that line ${unread} names`);
   if (problems.length && !force) {
     return fail(`Not removed: can't put the tabs' names back: ${problems.join("; ")}\nCheck that Rex is running there, then run this again, or add --force to leave those names as they are.`);
   }
   fs.writeFileSync(`${file}.bak-rex-sidebar`, config);
-  fs.writeFileSync(file, removeBlock(config));
+  fs.writeFileSync(file, text);
   reload();
   console.log(`Took the sidebar extension out of ${file} (backup: ${path.basename(file)}.bak-rex-sidebar)`);
   if (problems.length) console.log(`Some tabs keep their labels: ${problems.join("; ")}`);
