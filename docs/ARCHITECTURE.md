@@ -115,7 +115,7 @@ The server must speak API revision 8 or later.
 - Each folder runs its own tests with `node --test`.
 - `install.test.js` points `REX_<NAME>_REX` at a stand-in `rex` script, steered by `FAKE_REX_LOG` and `FAKE_REX_REJECT`, and `REX_CONFIG` at a temporary file.
 - `github/test/panel.test.js` replaces `child_process.spawn` and `execFile` to fake `git`, `gh`, `glab` and `rex`.
-- `mcc/test/block.test.js` runs `block-helper.js` with a stand-in panel, and `rex_mcc_block_spec.lua` against a stand-in for Rex's block API.
+- `mcc/test/block.test.js` runs `block-helper.js` with a stand-in panel, then with the real `panel.js` and a stand-in `mcc`, and `rex_mcc_block_spec.lua` against a stand-in for Rex's block API.
 - `github` and `mcc` run `test/rex_<name>_spec.lua` under Lua 5.1 or LuaJIT through `test/rex_<name>.test.js`. `sidebar` runs its three specs, with a stand-in `rex` for the watcher and the loader, through `test/lua.test.js`.
 
 How to run them is in [DEVELOPMENT.md](DEVELOPMENT.md#run-the-checks).
