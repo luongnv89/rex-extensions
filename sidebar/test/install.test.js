@@ -559,18 +559,24 @@ test("--remove keeps lines added to its block too when a host's names can't be p
 });
 
 // Each way --remove can keep the extension once it has told the watcher to stop: what to
-// break, the environment that breaks it, and what it says.
+// break, the environment that breaks it, the arguments, what it says, and for some a check of
+// what else it left.
 const KEPT = [
   ["a host is unreachable", () => {}, { FAKE_REX_DOWN: "devbox" }, ["--remove"], /^Not removed: can't put the tabs' names back: devbox: no server\n/],
   ["this machine's server is down", () => {}, { FAKE_REX_DOWN: "here" }, ["--remove"], /^Not removed: can't put the tabs' names back: no server\n/],
   ["the owner token can't be written", (s) => fs.mkdirSync(path.join(s.state, "owner"), { recursive: true }), {}, ["--remove"], /^Not removed: can't put the tabs' names back: EISDIR/],
   ["init.lua can't be backed up", (s) => fs.mkdirSync(`${s.file}.bak-rex-sidebar`), {}, ["--remove"], /^Not removed: can't write .*init\.lua: EISDIR/],
   ["init.lua can't be backed up, with --force", (s) => fs.mkdirSync(`${s.file}.bak-rex-sidebar`), { FAKE_REX_DOWN: "devbox" }, ["--remove", "--force"], /^Not removed: can't write .*init\.lua: EISDIR/],
+  // Root writes a read-only file anyway; then there's nothing to check.
+  ...(process.getuid?.() === 0 ? [] : [
+    ["init.lua can't be written", (s) => fs.chmodSync(s.file, 0o444), {}, ["--remove"], /^Not removed: can't write .*init\.lua: EACCES/,
+      (s) => assert.equal(fs.existsSync(`${s.file}.bak-rex-sidebar`) && fs.readFileSync(`${s.file}.bak-rex-sidebar`, "utf8"), WITH_HOST, "it failed before the backup")],
+  ]),
 ];
 const WITH_HOST = `-- mine\n\n${MARK}rex_sidebar = { hosts = { "devbox" } }\n${LOAD}${BIND}`;
 
 test("--remove turns the labels on again when it keeps the extension", (t) => {
-  for (const [name, breakIt, env, args, says] of KEPT) {
+  for (const [name, breakIt, env, args, says, check = () => {}] of KEPT) {
     const s = sandbox(t);
     s.write(WITH_HOST);
     breakIt(s);
@@ -579,6 +585,7 @@ test("--remove turns the labels on again when it keeps the extension", (t) => {
     assert.match(r.stdout, says, name);
     assert.equal(r.stderr, "", name);
     assert.equal(s.read(), WITH_HOST, name);
+    check(s);
     assert.ok(!s.isOff(), `${name}: the labels were left off`);
     // The watcher has gone, so only a reload that finds no off file starts one again.
     assert.equal(s.calls().at(-1), "config reload", name);
@@ -587,7 +594,7 @@ test("--remove turns the labels on again when it keeps the extension", (t) => {
 });
 
 test("--remove leaves labels you had turned off that way when it keeps the extension", (t) => {
-  for (const [name, breakIt, env, args, says] of KEPT) {
+  for (const [name, breakIt, env, args, says, check = () => {}] of KEPT) {
     const s = sandbox(t);
     s.write(WITH_HOST);
     fs.mkdirSync(s.state);
@@ -597,6 +604,7 @@ test("--remove leaves labels you had turned off that way when it keeps the exten
     assert.equal(r.status, 1, name);
     assert.match(r.stdout, says, name);
     assert.equal(s.read(), WITH_HOST, name);
+    check(s);
     assert.ok(s.isOff(), `${name}: the labels were turned on`);
     assert.deepEqual(s.reloads(), [], name);
   }
