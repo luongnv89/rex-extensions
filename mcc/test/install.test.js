@@ -100,6 +100,25 @@ test("block loads the module and binds the key; removeBlock takes exactly it out
   assert.ok(!loadsModule('-- dofile("/p/rex-mcc.lua")'));
 });
 
+test("loadsModule sees the panel however its path is written, and not in a comment or a string", () => {
+  for (const config of [
+    'local dir = "/p"\ndofile(dir .. "/rex-mcc.lua")\n',
+    'dofile(os.getenv("HOME") .. "/p/rex-mcc.lua") -- mine\n',
+    "dofile(\n  dir ..\n  '/rex-mcc.lua'\n)\n",
+    "dofile [[/p/rex-mcc.lua]]\n",
+    'pcall(dofile, "/p/rex-mcc.lua")\n',
+    'if work then dofile(dir .. "/rex-mcc.lua") end\n',
+  ]) assert.ok(loadsModule(config), config);
+  for (const config of [
+    '-- dofile(dir .. "/rex-mcc.lua")\n',
+    'dofile("/p/other.lua") -- not "/p/rex-mcc.lua"\n',
+    '--[[\ndofile("/p/rex-mcc.lua")\n]]\n',
+    'notes = [[\ndofile("/p/rex-mcc.lua")\n]]\n',
+    'dofile("/p/other.lua")\nprint("rex-mcc.lua")\n',
+    'dofile(dir .. "/rex-mcc.lua.bak")\n',
+  ]) assert.ok(!loadsModule(config), config);
+});
+
 test("pickKey: the asked key when free, else the first free candidate", () => {
   assert.equal(pickKey(new Set(), undefined), CANDIDATES[0]);
   assert.equal(pickKey(new Set([CANDIDATES[0]]), undefined), CANDIDATES[1]);
@@ -121,6 +140,32 @@ test("a fresh install writes init.lua, checks it and reloads the config", (t) =>
   assert.equal(again.status, 0);
   assert.match(again.stdout, /already in/);
   assert.equal(s.read(), block("cmd+shift+u", MODULE).trimStart());
+});
+
+test("a config that loads the panel through a path built in Lua is left alone", (t) => {
+  const s = sandbox(t);
+  const mine = 'local dir = "/p"\ndofile(dir .. "/rex-mcc.lua")\nrex.bind("cmd+j", "mcc_usage")\n';
+  s.write(mine);
+  const r = s.run();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(s.read(), mine);
+  assert.equal(r.stdout, `The panel is already in ${s.file}\n`);
+  assert.ok(!fs.existsSync(`${s.file}.bak-rex-mcc`), "nothing changed, so nothing to back up");
+  assert.deepEqual(s.calls(), []);
+});
+
+test("a config that only mentions the panel in a comment gets it installed", (t) => {
+  const s = sandbox(t);
+  for (const mine of [
+    '-- dofile(dir .. "/rex-mcc.lua")\n',
+    '--[[\ndofile("/p/rex-mcc.lua")\n]]\n',
+  ]) {
+    s.write(mine);
+    const r = s.run();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /mcc usage panel on cmd\+shift\+u: added to /);
+    assert.equal(s.read(), mine + block("cmd+shift+u", MODULE));
+  }
 });
 
 test("a key the config already binds, in any modifier order, is skipped for the next one", (t) => {

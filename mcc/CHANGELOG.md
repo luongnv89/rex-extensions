@@ -9,6 +9,7 @@
 ### Fixed
 
 - **`install.js --remove` takes the panel out whole ([#119](https://github.com/luongnv89/rex-extensions/issues/119)).** With a blank line, a comment or a line such as `rex_mcc.block = true` among the lines the installer added, it said it took the panel out but left the `dofile` and `rex.bind` lines, so the panel still loaded and its key still worked. It now takes out those lines and every `rex_mcc` option wherever they are in `init.lua`, keeps your other lines, and also clears what an earlier `--remove` left behind. When one of them shares a line or a statement with code of yours, it changes nothing, names the line and exits 1.
+- **`install.js` no longer adds the panel twice when its path is built in Lua ([#125](https://github.com/luongnv89/rex-extensions/issues/125)).** With a line such as `dofile(dir .. "/rex-mcc.lua")` in `init.lua`, it didn't see the panel, so it added a second `dofile` and bound a second key. It now says the panel is already there and changes nothing. It also no longer takes a `dofile` line inside a `--[[ … ]]` comment for the panel.
 
 ## 0.3.0 (2026-12-16)
 
