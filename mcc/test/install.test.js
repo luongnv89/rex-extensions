@@ -207,6 +207,113 @@ test("--remove takes a rex_mcc table on several lines out, and says so when it c
   assert.deepEqual(s.calls(), []);
 });
 
+// The lines install.js writes, in one place so each case below only says what was added to them.
+const MARK = `${MARKER} (https://example.test)\n`;
+const LOAD = 'dofile("/p/rex-mcc.lua")\n';
+const BIND = 'rex.bind("cmd+shift+u", "mcc_usage")\n';
+
+test("removeBlock takes the panel out whole, whatever was added around its lines", () => {
+  for (const [name, config, expected] of [
+    ["a blank line", `a()\n\n${MARK}\n${LOAD}\n${BIND}b()\n`, "a()\n\n\nb()\n"],
+    ["a comment", `a()\n\n${MARK}-- café: "my" options\n${LOAD}${BIND}b()\n`, "a()\n-- café: \"my\" options\nb()\n"],
+    ["a field", `a()\n\n${MARK}rex_mcc.block = true\n${LOAD}${BIND}b()\n`, "a()\nb()\n"],
+    ["a table, then its fields", `${MARK}rex_mcc = {}\nrex_mcc.block = true\nrex_mcc["a b"] = 1; -- why\n${LOAD}${BIND}b()\n`, "b()\n"],
+    ["a field below the bind", `${MARK}${LOAD}${BIND}rex_mcc.block = true\nb()\n`, "b()\n"],
+    ["a field's value on several lines", `${MARK}rex_mcc.sizes = {\n  1, -- }\n  "}",\n}\nrex_mcc.wide = one\n  -- or else\n  or two and\n  three\n${LOAD}${BIND}b()\n`, "b()\n"],
+    ["options above the marker", `rex_mcc = { block = true }\n\n${MARK}${LOAD}${BIND}b()\n`, "b()\n"],
+    ["your lines between them", `a()\n\n${MARK}local x = 1\n${LOAD}order = 2\n${BIND}rex.bind("cmd+k", "pane.split.right")\n`, 'a()\nlocal x = 1\norder = 2\nrex.bind("cmd+k", "pane.split.right")\n'],
+    ["comments and strings of yours that name it", `--[[\n${MARK}${LOAD}${BIND}]]\nnotes = [==[\nrex_mcc = {}\n]==]\n${MARK}${LOAD}${BIND}`, `--[[\n${MARK}${LOAD}${BIND}]]\nnotes = [==[\nrex_mcc = {}\n]==]\n`],
+    ["CRLF", `a()\n\n${MARK}-- mine\nrex_mcc = {\n  block = true,\n}\n\n${LOAD}${BIND}s = "x\\\ny"\n`.replace(/\n/g, "\r\n"), 'a()\r\n-- mine\r\n\r\ns = "x\\\r\ny"\r\n'],
+    ["no newline at the end", `a()\n${MARK}${LOAD}\n${BIND.trimEnd()}`, "a()\n\n"],
+    ["a path put together", `${MARK}\ndofile(os.getenv("HOME") .. "/x/rex-mcc.lua")\n${BIND}b()\n`, "\nb()\n"],
+    ["a call without parentheses", `${MARK}\ndofile '/x/rex-mcc.lua'\n${BIND}b()\n`, "\nb()\n"],
+    ["a path with Lua's own characters", `${MARK}\ndofile(${luaString("/a--b;'c\"d)/rex-mcc.lua")})\n${BIND}b()\n`, "\nb()\n"],
+    ["no marker", `a()\n${LOAD}${BIND}b()\n`, "a()\nb()\n"],
+  ]) assert.equal(removeBlock(config), expected, name);
+});
+
+test("removeBlock changes nothing when the panel shares a statement with something else", () => {
+  for (const lines of [
+    'if work then dofile("/p/rex-mcc.lua") end\n',
+    'pcall(dofile, "/p/rex-mcc.lua")\n',
+    'pcall(function()\n  dofile("/p/rex-mcc.lua")\nend)\n',
+    'local ok =\n  dofile("/p/rex-mcc.lua")\n',
+    'dofile("/p/rex-mcc.lua"); other()\n',
+    'dofile("/p/rex-mcc.lua") other()\n',
+    `${LOAD}rex_mcc = {}; other()\n`,
+    `${LOAD}rex_mcc = {} other()\n`,
+    `${LOAD}rex_mcc = {} (other or print)()\n`,
+    `${LOAD}rex_mcc, x = {}, 1\n`,
+    `${LOAD}rex_mcc.name = function(n)\n  return n\nend\n`,
+    `${LOAD}local rex_mcc = {}\n`,
+    `${LOAD}print(rex_mcc.block)\n`,
+    `${LOAD}mine = {\n  rex_mcc = 1,\n}\n`,
+    `${LOAD}rex.bind("cmd+j", function() other() rex.run("mcc_usage") end)\n`,
+    `${LOAD}s = "never closed\n`,
+    `${LOAD}s = [[never closed\n`,
+  ]) {
+    const config = `a()\n\n${MARK}${lines}${BIND}b()\n`;
+    assert.equal(removeBlock(config), config, lines);
+  }
+});
+
+test("--remove leaves nothing of the panel when lines were added to its block", (t) => {
+  const s = sandbox(t);
+  const [, marker, load, bind] = block("cmd+shift+u", MODULE).split("\n");
+  for (const [added, kept] of [
+    ["", "\n"],
+    ["-- my options", "-- my options\n"],
+    ["rex_mcc.block = true", ""],
+    ["rex_mcc = {}\nrex_mcc.block = true", ""],
+    ["local y = 2", "local y = 2\n"],
+  ]) {
+    const config = `-- mine\n\n${marker}\n${added}\n${load}\n${bind}\nlocal x = 1\n`;
+    s.write(config);
+    const r = s.run(["--remove"]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /Took the panel out of/);
+    assert.equal(s.read(), `-- mine\n${kept}local x = 1\n`, added);
+    assert.equal(fs.readFileSync(`${s.file}.bak-rex-mcc`, "utf8"), config);
+    assert.match(s.run(["--remove"]).stdout, /isn't in/);
+  }
+});
+
+test("--remove changes nothing and names the line when it can't take the panel out", (t) => {
+  const s = sandbox(t);
+  for (const [config, line] of [
+    [`-- mine\n\n${MARK}if work then dofile("/p/rex-mcc.lua") end\n${BIND}`, 4],
+    [`-- mine\n\n${MARK}${LOAD}\n${BIND.trimEnd()}; other()\n`, 6],
+    [`${MARK}rex_mcc = {\n  block = true,\n}\npcall(function()\n  dofile("/p/rex-mcc.lua")\nend)\n${BIND}`, 5],
+    [`${MARK}${LOAD}${BIND}print(rex_mcc.block)\n`.replace(/\n/g, "\r\n"), 4],
+  ]) {
+    s.write(config);
+    const r = s.run(["--remove"]);
+    assert.equal(r.status, 1, config);
+    assert.equal(r.stdout, `Not removed: can't tell where the panel's lines in ${s.file} start and end: see line ${line}, then take it out by hand\n`);
+    assert.equal(s.read(), config);
+    assert.ok(!fs.existsSync(`${s.file}.bak-rex-mcc`), "nothing changed, so nothing to back up");
+    assert.deepEqual(s.calls(), []);
+  }
+});
+
+test("--remove takes out what an earlier one left behind, and says when there's nothing", (t) => {
+  const s = sandbox(t);
+  s.write(`-- mine\n\n${LOAD}${BIND}`);
+  const r = s.run(["--remove"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Took the panel out of/);
+  assert.equal(s.read(), "-- mine\n\n");
+  fs.rmSync(`${s.file}.bak-rex-mcc`);
+  for (const config of ["-- mine\n", '-- dofile("/p/rex-mcc.lua") was here\nlocal x = 1\n']) {
+    s.write(config);
+    const none = s.run(["--remove"]);
+    assert.equal(none.status, 0);
+    assert.match(none.stdout, /The panel isn't in /);
+    assert.equal(s.read(), config);
+    assert.ok(!fs.existsSync(`${s.file}.bak-rex-mcc`));
+  }
+});
+
 test("without rex, nothing is written", (t) => {
   const s = sandbox(t);
   const r = s.run([], { REX_MCC_REX: path.join(s.dir, "no-such-rex") });
