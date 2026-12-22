@@ -48,8 +48,12 @@ const block = (key, module = MODULE, hosts = []) =>
 // Whether a config still loads the retired tabs extension, which names the same tabs.
 const loadsTabs = (config) => /^\s*dofile\s*\(?\s*["'][^"'\n]*rex-tabs\.lua["']/m.test(config);
 
+// Whether a statement loads rex-sidebar.lua: it has both a dofile and a string ending in the
+// file's name, so a path put together in Lua counts and a comment doesn't.
+const isLoad = ({ code }) => code.includes("dofile") && code.some((t) => /^["'[].*rex-sidebar\.lua["'\]]/s.test(t));
+
 // Whether a config already loads rex-sidebar.lua.
-const loadsModule = (config) => /^\s*dofile\s*\(?\s*["'][^"'\n]*rex-sidebar\.lua["']/m.test(config);
+const loadsModule = (config) => statements(config).some(isLoad);
 
 // Lua's tokens, as far as cutting a config into statements needs them. "open" is a string
 // that is never closed: it takes the rest of the file, as an unclosed long comment does.
@@ -181,7 +185,7 @@ function isHostsLine(statement) {
 // that has no effect: below the dofile, or in a block the dofile isn't in.
 function findHosts(config) {
   const all = statements(config);
-  const load = all.findLastIndex(({ code }) => code.includes("dofile") && code.some((t) => /^["'[].*rex-sidebar\.lua["'\]]/s.test(t)));
+  const load = all.findLastIndex(isLoad);
   if (load < 0) return { all, hosts: [] };
   // The blocks each statement is in, outermost first.
   const open = [];
@@ -285,6 +289,12 @@ function reload() {
   try { rex(["config", "reload"]); } catch {}
 }
 
+// Let the watcher start: without the off file, the reload starts one.
+function startWatcher() {
+  try { fs.rmSync(path.join(stateDir(), "off"), { force: true }); } catch {}
+  reload();
+}
+
 function fail(message) {
   process.stdout.write(`${message}\n`);
   process.exitCode = 1;
@@ -305,7 +315,8 @@ function restoreNames(host) {
 
 // Stop the watchers and put every tab's name back. A new owner token makes the
 // running ones exit, and the restore runs then work from what they recorded; the
-// off file keeps a reload from starting another. The next install clears it.
+// off file keeps a reload from starting another, until startWatcher() or the action
+// takes it away.
 // Returns what went wrong, if anything.
 function stopWatcher(hosts) {
   if (process.env.REX_SIDEBAR_NO_RELOAD) return [];
@@ -326,14 +337,22 @@ function remove(file, force) {
   if (unread && !force) {
     return fail(`Not removed: can't read the hosts that line ${unread} of ${file} names, so their tabs' names can't be put back\nWrite them there as a list, such as { "devbox" }, then run this again, or add --force to leave those names as they are.`);
   }
+  // When the extension stays after all, so do its labels, unless they were off before.
+  const wasOff = fs.existsSync(path.join(stateDir(), "off"));
+  const keep = (message) => {
+    if (!wasOff) startWatcher();
+    return fail(message);
+  };
   // Without the extension nothing could put the names back later, so keep it until they are.
   const problems = stopWatcher(hosts);
   if (unread) problems.push(`can't read the hosts that line ${unread} names`);
   if (problems.length && !force) {
-    return fail(`Not removed: can't put the tabs' names back: ${problems.join("; ")}\nCheck that Rex is running there, then run this again, or add --force to leave those names as they are.`);
+    return keep(`Not removed: can't put the tabs' names back: ${problems.join("; ")}\nCheck that Rex is running there, then run this again, or add --force to leave those names as they are.`);
   }
-  fs.writeFileSync(`${file}.bak-rex-sidebar`, config);
-  fs.writeFileSync(file, text);
+  try {
+    fs.writeFileSync(`${file}.bak-rex-sidebar`, config);
+    fs.writeFileSync(file, text);
+  } catch (e) { return keep(`Not removed: can't write ${file}: ${reason(e)}`); }
   reload();
   console.log(`Took the sidebar extension out of ${file} (backup: ${path.basename(file)}.bak-rex-sidebar)`);
   if (problems.length) console.log(`Some tabs keep their labels: ${problems.join("; ")}`);
@@ -475,9 +494,8 @@ function main(argv = process.argv.slice(2)) {
     if (config) fs.writeFileSync(file, config); else fs.rmSync(file, { force: true });
     return fail(`Not installed: Rex rejected it: ${after.text}`);
   }
-  // A watcher turned off before (or by --remove) would stay off: clear that.
-  try { fs.rmSync(path.join(stateDir(), "off"), { force: true }); } catch {}
-  reload();
+  // A watcher turned off before (or by --remove) would stay off.
+  startWatcher();
   console.log(`Sidebar labels on, turned off and on with ${key}: added to ${file}${config ? ` (backup: ${path.basename(backup)})` : ""}`);
 }
 

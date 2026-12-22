@@ -100,6 +100,20 @@ alive = {}
 eq(action.run().on, true, "the action restarts a watcher that died")
 eq(#started, 4, "with a new process")
 
+-- install.js --remove stops the watcher with the off file and an owner token of its own. When
+-- it keeps the extension, it takes the off file away and reloads the config.
+fresh()
+load(nil)
+touch("off")
+touch("owner", "r1")
+load(nil)
+eq(#started, 1, "a reload while --remove works starts nothing")
+os.remove(DIR .. "/off")
+load(nil)
+eq(#started, 2, "the reload after a --remove that kept the extension starts the watcher again")
+eq(cat("owner"):match("^w") ~= nil, true, "with a new token in place of --remove's")
+eq(started[2][6], "state=" .. DIR .. " owner=" .. cat("owner"), "which is the watcher's own")
+
 -- rex.log has no effect in init.lua, so a failed start at load is kept in the
 -- error file instead.
 fresh()
