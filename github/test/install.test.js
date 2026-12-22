@@ -87,6 +87,25 @@ test("block loads the module and binds the key; removeBlock takes exactly it out
   assert.ok(!loadsModule('-- dofile("/p/rex-github.lua")'));
 });
 
+test("loadsModule sees the panel however its path is written, and not in a comment or a string", () => {
+  for (const config of [
+    'local dir = "/p"\ndofile(dir .. "/rex-github.lua")\n',
+    'dofile(os.getenv("HOME") .. "/p/rex-github.lua") -- mine\n',
+    "dofile(\n  dir ..\n  '/rex-github.lua'\n)\n",
+    "dofile [[/p/rex-github.lua]]\n",
+    'pcall(dofile, "/p/rex-github.lua")\n',
+    'if work then dofile(dir .. "/rex-github.lua") end\n',
+  ]) assert.ok(loadsModule(config), config);
+  for (const config of [
+    '-- dofile(dir .. "/rex-github.lua")\n',
+    'dofile("/p/other.lua") -- not "/p/rex-github.lua"\n',
+    '--[[\ndofile("/p/rex-github.lua")\n]]\n',
+    'notes = [[\ndofile("/p/rex-github.lua")\n]]\n',
+    'dofile("/p/other.lua")\nprint("rex-github.lua")\n',
+    'dofile(dir .. "/rex-github.lua.bak")\n',
+  ]) assert.ok(!loadsModule(config), config);
+});
+
 test("pickKey: the asked key when free, else the first free candidate", () => {
   assert.equal(pickKey(new Set(), undefined), CANDIDATES[0]);
   assert.equal(pickKey(new Set([CANDIDATES[0]]), undefined), CANDIDATES[1]);
@@ -108,6 +127,32 @@ test("a fresh install writes init.lua, checks it and reloads the config", (t) =>
   assert.equal(again.status, 0);
   assert.match(again.stdout, /already in/);
   assert.equal(s.read(), block("cmd+shift+g", MODULE).trimStart());
+});
+
+test("a config that loads the panel through a path built in Lua is left alone", (t) => {
+  const s = sandbox(t);
+  const mine = 'local dir = "/p"\ndofile(dir .. "/rex-github.lua")\nrex.bind("cmd+j", "github_panel")\n';
+  s.write(mine);
+  const r = s.run();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(s.read(), mine);
+  assert.equal(r.stdout, `The panel is already in ${s.file}\n`);
+  assert.ok(!fs.existsSync(`${s.file}.bak-rex-github`), "nothing changed, so nothing to back up");
+  assert.deepEqual(s.calls(), []);
+});
+
+test("a config that only mentions the panel in a comment gets it installed", (t) => {
+  const s = sandbox(t);
+  for (const mine of [
+    '-- dofile(dir .. "/rex-github.lua")\n',
+    '--[[\ndofile("/p/rex-github.lua")\n]]\n',
+  ]) {
+    s.write(mine);
+    const r = s.run();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /PR and issue panel on cmd\+shift\+g: added to /);
+    assert.equal(s.read(), mine + block("cmd+shift+g", MODULE));
+  }
 });
 
 test("a key the config already binds, in any modifier order, is skipped for the next one", (t) => {
@@ -173,6 +218,97 @@ test("--remove takes the panel out again and keeps the rest", (t) => {
   assert.match(r.stdout, /Took the panel out of/);
   assert.equal(s.read(), "-- mine\n");
   assert.match(s.run(["--remove"]).stdout, /isn't in/);
+});
+
+// The lines install.js writes, in one place so each case below only says what was added to them.
+const MARK = `${MARKER} (https://example.test)\n`;
+const LOAD = 'dofile("/p/rex-github.lua")\n';
+const BIND = 'rex.bind("cmd+shift+g", "github_panel")\n';
+
+test("removeBlock takes the panel out whole, whatever was added around its lines", () => {
+  for (const [name, config, expected] of [
+    ["a blank line", `a()\n\n${MARK}\n${LOAD}\n${BIND}b()\n`, "a()\n\n\nb()\n"],
+    ["a comment", `a()\n\n${MARK}-- café: "my" panel\n${LOAD}${BIND}b()\n`, "a()\n-- café: \"my\" panel\nb()\n"],
+    ["a comment on several lines", `a()\n\n${MARK}--[[ mine:\n${LOAD}]]\n${LOAD}${BIND}b()\n`, `a()\n--[[ mine:\n${LOAD}]]\nb()\n`],
+    ["your lines between them", `a()\n\n${MARK}local x = 1\n${LOAD}order = {\n  2, -- }\n}\n${BIND}rex.bind("cmd+k", "pane.split.right")\n`, 'a()\nlocal x = 1\norder = {\n  2, -- }\n}\nrex.bind("cmd+k", "pane.split.right")\n'],
+    ["a variable of yours with a similar name", `${MARK}rex_github = { 1 }\n${LOAD}${BIND}b()\n`, "rex_github = { 1 }\nb()\n"],
+    ["comments and strings of yours that hold its lines", `--[[\n${MARK}${LOAD}${BIND}]]\n-- ${LOAD}notes = [==[\n${MARK}]==]\n${MARK}${LOAD}${BIND}b()\n`, `--[[\n${MARK}${LOAD}${BIND}]]\n-- ${LOAD}notes = [==[\n${MARK}]==]\nb()\n`],
+    ["a call on several lines", `${MARK}dofile(\n  "/p/rex-github.lua" -- )\n)\nrex.bind(\n  "cmd+shift+g",\n  "github_panel"\n)\nb()\n`, "b()\n"],
+    ["CRLF", `a()\n\n${MARK}-- mine\n\n${LOAD}${BIND}s = "x\\\ny"\n`.replace(/\n/g, "\r\n"), 'a()\r\n-- mine\r\n\r\ns = "x\\\r\ny"\r\n'],
+    ["no newline at the end", `a()\n${MARK}${LOAD}\n${BIND.trimEnd()}`, "a()\n\n"],
+    ["a path put together", `${MARK}\ndofile(os.getenv("HOME") .. "/x/rex-github.lua")\n${BIND}b()\n`, "\nb()\n"],
+    ["a call without parentheses", `${MARK}\ndofile '/x/rex-github.lua'\n${BIND}b()\n`, "\nb()\n"],
+    ["a path with Lua's own characters", `${MARK}\ndofile(${luaString("/a--b;'c\"d)/rex-github.lua")})\n${BIND}b()\n`, "\nb()\n"],
+    ["no marker", `a()\n${LOAD}${BIND}b()\n`, "a()\nb()\n"],
+  ]) assert.equal(removeBlock(config), expected, name);
+});
+
+test("removeBlock changes nothing when the panel shares a statement with something else", () => {
+  for (const lines of [
+    'if work then dofile("/p/rex-github.lua") end\n',
+    'pcall(dofile, "/p/rex-github.lua")\n',
+    'pcall(function()\n  dofile("/p/rex-github.lua")\nend)\n',
+    'local ok =\n  dofile("/p/rex-github.lua")\n',
+    'dofile("/p/rex-github.lua"); other()\n',
+    'dofile("/p/rex-github.lua") other()\n',
+    `${LOAD}rex.bind("cmd+j", function() other() rex.run("github_panel") end)\n`,
+    `${LOAD}s = "never closed\n`,
+    `${LOAD}s = [[never closed\n`,
+  ]) {
+    const config = `a()\n\n${MARK}${lines}${BIND}b()\n`;
+    assert.equal(removeBlock(config), config, lines);
+  }
+});
+
+test("--remove leaves nothing of the panel when lines were added to its block", (t) => {
+  const s = sandbox(t);
+  const [, marker, load, bind] = block("cmd+shift+g", MODULE).split("\n");
+  for (const added of ["", "-- my panel", "local y = 2"]) {
+    const config = `-- mine\n\n${marker}\n${added}\n${load}\n${added}\n${bind}\nlocal x = 1\n`;
+    s.write(config);
+    const r = s.run(["--remove"]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /Took the panel out of/);
+    assert.equal(s.read(), `-- mine\n${added}\n${added}\nlocal x = 1\n`, added);
+    assert.equal(fs.readFileSync(`${s.file}.bak-rex-github`, "utf8"), config);
+    assert.match(s.run(["--remove"]).stdout, /isn't in/);
+  }
+});
+
+test("--remove changes nothing and names the line when it can't take the panel out", (t) => {
+  const s = sandbox(t);
+  for (const [config, line] of [
+    [`-- mine\n\n${MARK}if work then dofile("/p/rex-github.lua") end\n${BIND}`, 4],
+    [`-- mine\n\n${MARK}${LOAD}\n${BIND.trimEnd()}; other()\n`, 6],
+    [`${MARK}order = {\n  1,\n}\npcall(function()\n  dofile("/p/rex-github.lua")\nend)\n${BIND}`, 5],
+    [`${MARK}${LOAD}${BIND}rex.run("github_panel")\n`.replace(/\n/g, "\r\n"), 4],
+  ]) {
+    s.write(config);
+    const r = s.run(["--remove"]);
+    assert.equal(r.status, 1, config);
+    assert.equal(r.stdout, `Not removed: can't tell where the panel's lines in ${s.file} start and end: see line ${line}, then take it out by hand\n`);
+    assert.equal(s.read(), config);
+    assert.ok(!fs.existsSync(`${s.file}.bak-rex-github`), "nothing changed, so nothing to back up");
+    assert.deepEqual(s.calls(), []);
+  }
+});
+
+test("--remove takes out what an earlier one left behind, and says when there's nothing", (t) => {
+  const s = sandbox(t);
+  s.write(`-- mine\n\n${LOAD}${BIND}`);
+  const r = s.run(["--remove"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Took the panel out of/);
+  assert.equal(s.read(), "-- mine\n\n");
+  fs.rmSync(`${s.file}.bak-rex-github`);
+  for (const config of ["-- mine\n", '-- dofile("/p/rex-github.lua") was here\nlocal x = 1\n']) {
+    s.write(config);
+    const none = s.run(["--remove"]);
+    assert.equal(none.status, 0);
+    assert.match(none.stdout, /The panel isn't in /);
+    assert.equal(s.read(), config);
+    assert.ok(!fs.existsSync(`${s.file}.bak-rex-github`));
+  }
 });
 
 test("without rex, nothing is written", (t) => {
