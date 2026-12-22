@@ -87,6 +87,25 @@ test("block loads the module and binds the key; removeBlock takes exactly it out
   assert.ok(!loadsModule('-- dofile("/p/rex-github.lua")'));
 });
 
+test("loadsModule sees the panel however its path is written, and not in a comment or a string", () => {
+  for (const config of [
+    'local dir = "/p"\ndofile(dir .. "/rex-github.lua")\n',
+    'dofile(os.getenv("HOME") .. "/p/rex-github.lua") -- mine\n',
+    "dofile(\n  dir ..\n  '/rex-github.lua'\n)\n",
+    "dofile [[/p/rex-github.lua]]\n",
+    'pcall(dofile, "/p/rex-github.lua")\n',
+    'if work then dofile(dir .. "/rex-github.lua") end\n',
+  ]) assert.ok(loadsModule(config), config);
+  for (const config of [
+    '-- dofile(dir .. "/rex-github.lua")\n',
+    'dofile("/p/other.lua") -- not "/p/rex-github.lua"\n',
+    '--[[\ndofile("/p/rex-github.lua")\n]]\n',
+    'notes = [[\ndofile("/p/rex-github.lua")\n]]\n',
+    'dofile("/p/other.lua")\nprint("rex-github.lua")\n',
+    'dofile(dir .. "/rex-github.lua.bak")\n',
+  ]) assert.ok(!loadsModule(config), config);
+});
+
 test("pickKey: the asked key when free, else the first free candidate", () => {
   assert.equal(pickKey(new Set(), undefined), CANDIDATES[0]);
   assert.equal(pickKey(new Set([CANDIDATES[0]]), undefined), CANDIDATES[1]);
@@ -108,6 +127,32 @@ test("a fresh install writes init.lua, checks it and reloads the config", (t) =>
   assert.equal(again.status, 0);
   assert.match(again.stdout, /already in/);
   assert.equal(s.read(), block("cmd+shift+g", MODULE).trimStart());
+});
+
+test("a config that loads the panel through a path built in Lua is left alone", (t) => {
+  const s = sandbox(t);
+  const mine = 'local dir = "/p"\ndofile(dir .. "/rex-github.lua")\nrex.bind("cmd+j", "github_panel")\n';
+  s.write(mine);
+  const r = s.run();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(s.read(), mine);
+  assert.equal(r.stdout, `The panel is already in ${s.file}\n`);
+  assert.ok(!fs.existsSync(`${s.file}.bak-rex-github`), "nothing changed, so nothing to back up");
+  assert.deepEqual(s.calls(), []);
+});
+
+test("a config that only mentions the panel in a comment gets it installed", (t) => {
+  const s = sandbox(t);
+  for (const mine of [
+    '-- dofile(dir .. "/rex-github.lua")\n',
+    '--[[\ndofile("/p/rex-github.lua")\n]]\n',
+  ]) {
+    s.write(mine);
+    const r = s.run();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /PR and issue panel on cmd\+shift\+g: added to /);
+    assert.equal(s.read(), mine + block("cmd+shift+g", MODULE));
+  }
 });
 
 test("a key the config already binds, in any modifier order, is skipped for the next one", (t) => {

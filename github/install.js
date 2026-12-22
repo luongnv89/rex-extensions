@@ -33,8 +33,10 @@ function luaString(text) {
 const block = (key, module = MODULE) =>
   `\n${MARKER} (https://github.com/luongnv89/rex-extensions/tree/main/github)\ndofile(${luaString(module)})\nrex.bind(${luaString(key)}, "${ACTION}")\n`;
 
-// Whether a config already loads rex-github.lua.
-const loadsModule = (config) => /^\s*dofile\s*\(?\s*["'][^"'\n]*rex-github\.lua["']/m.test(config);
+// Whether a config already loads rex-github.lua: a statement has both a dofile and a string ending
+// in the file's name, so a path put together in Lua counts and a comment doesn't.
+const loadsModule = (config) => statements(config).some(({ code }) =>
+  code.includes("dofile") && code.some((t) => /^["'[].*rex-github\.lua["'\]]/s.test(t)));
 
 // Lua's tokens, as far as cutting a config into statements needs them. "open" is a string
 // that is never closed: it takes the rest of the file, as an unclosed long comment does.
