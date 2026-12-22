@@ -57,7 +57,8 @@ const loadsModule = (config) => statements(config).some(isLoad);
 
 // Lua's tokens, as far as cutting a config into statements needs them. "open" is a string
 // that is never closed: it takes the rest of the file, as an unclosed long comment does.
-const TOKEN = /(?<comment>--\[(?<c>=*)\[[\s\S]*?\]\k<c>\]|--\[=*\[[\s\S]*|--[^\n]*)|(?<string>\[(?<s>=*)\[[\s\S]*?\]\k<s>\]|"(?:\\(?:\r\n|[\s\S])|[^"\\\n])*"|'(?:\\(?:\r\n|[\s\S])|[^'\\\n])*')|(?<open>(?:["']|\[=*\[)[\s\S]*)|\n|\w+|\S/g;
+// Lua also skips a first line that starts with #, and the white space after a \z in a string.
+const TOKEN = /(?<comment>--\[(?<c>=*)\[[\s\S]*?\]\k<c>\]|--\[=*\[[\s\S]*|--[^\n]*|^#[^\n]*)|(?<string>\[(?<s>=*)\[[\s\S]*?\]\k<s>\]|"(?:\\(?:\r\n|z\s*(?!\s)|[^z])|[^"\\\n])*"|'(?:\\(?:\r\n|z\s*(?!\s)|[^z])|[^'\\\n])*')|(?<open>(?:["']|\[=*\[)[\s\S]*)|\n|\w+|\S/g;
 // The tokens a statement can't end with, and those it can't start with: a line break there
 // is inside a statement.
 const UNFINISHED = /^(?:[-+*/%^.,:=<>~#]|and|or|not|in|local|function|return|if|elseif|while|until|for)$/;
@@ -316,15 +317,16 @@ function restoreNames(host) {
 // Stop the watchers and put every tab's name back. A new owner token makes the
 // running ones exit, and the restore runs then work from what they recorded; the
 // off file keeps a reload from starting another, until startWatcher() or the action
-// takes it away.
+// takes it away. The token goes first: when it can't be written, the old watcher still
+// runs, and an off file would end it.
 // Returns what went wrong, if anything.
 function stopWatcher(hosts) {
   if (process.env.REX_SIDEBAR_NO_RELOAD) return [];
   const dir = stateDir();
   try {
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "off"), "");
     fs.writeFileSync(path.join(dir, "owner"), `r${Date.now()}${process.pid}`);
+    fs.writeFileSync(path.join(dir, "off"), "");
   } catch (e) { return [reason(e)]; }
   return [null, ...hosts].map(restoreNames).filter(Boolean);
 }
@@ -353,6 +355,12 @@ function remove(file, force) {
     fs.writeFileSync(`${file}.bak-rex-sidebar`, config);
     fs.writeFileSync(file, text);
   } catch (e) { return keep(`Not removed: can't write ${file}: ${reason(e)}`); }
+  // With --force, a watcher whose token couldn't be replaced still runs, and the action
+  // that turns it off is gone: the off file ends it. Not before init.lua is written, as
+  // keep() leaves that watcher running.
+  if (problems.length && !process.env.REX_SIDEBAR_NO_RELOAD) {
+    try { fs.writeFileSync(path.join(stateDir(), "off"), ""); } catch {}
+  }
   reload();
   console.log(`Took the sidebar extension out of ${file} (backup: ${path.basename(file)}.bak-rex-sidebar)`);
   if (problems.length) console.log(`Some tabs keep their labels: ${problems.join("; ")}`);
