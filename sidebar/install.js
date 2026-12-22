@@ -316,15 +316,16 @@ function restoreNames(host) {
 // Stop the watchers and put every tab's name back. A new owner token makes the
 // running ones exit, and the restore runs then work from what they recorded; the
 // off file keeps a reload from starting another, until startWatcher() or the action
-// takes it away.
+// takes it away. The token goes first: when it can't be written, the old watcher still
+// runs, and an off file would end it.
 // Returns what went wrong, if anything.
 function stopWatcher(hosts) {
   if (process.env.REX_SIDEBAR_NO_RELOAD) return [];
   const dir = stateDir();
   try {
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "off"), "");
     fs.writeFileSync(path.join(dir, "owner"), `r${Date.now()}${process.pid}`);
+    fs.writeFileSync(path.join(dir, "off"), "");
   } catch (e) { return [reason(e)]; }
   return [null, ...hosts].map(restoreNames).filter(Boolean);
 }

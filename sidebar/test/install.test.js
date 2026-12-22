@@ -558,6 +558,12 @@ test("--remove keeps lines added to its block too when a host's names can't be p
   assert.equal(s.read(), "-- mine\n\n-- my hosts\n\n");
 });
 
+// The owner file of a watcher that runs with the token w1, which install.js can't replace.
+function ownedByWatcher(s) {
+  fs.mkdirSync(s.state, { recursive: true });
+  fs.writeFileSync(path.join(s.state, "owner"), "w1", { mode: 0o444 });
+}
+
 // Each way --remove can keep the extension once it has told the watcher to stop: what to
 // break, the environment that breaks it, the arguments, what it says, and for some a check of
 // what else it left.
@@ -569,6 +575,7 @@ const KEPT = [
   ["init.lua can't be backed up, with --force", (s) => fs.mkdirSync(`${s.file}.bak-rex-sidebar`), { FAKE_REX_DOWN: "devbox" }, ["--remove", "--force"], /^Not removed: can't write .*init\.lua: EISDIR/],
   // Root writes a read-only file anyway; then there's nothing to check.
   ...(process.getuid?.() === 0 ? [] : [
+    ["the owner token is read-only", ownedByWatcher, {}, ["--remove"], /^Not removed: can't put the tabs' names back: EACCES/],
     ["init.lua can't be written", (s) => fs.chmodSync(s.file, 0o444), {}, ["--remove"], /^Not removed: can't write .*init\.lua: EACCES/,
       (s) => assert.equal(fs.existsSync(`${s.file}.bak-rex-sidebar`) && fs.readFileSync(`${s.file}.bak-rex-sidebar`, "utf8"), WITH_HOST, "it failed before the backup")],
   ]),
@@ -608,6 +615,40 @@ test("--remove leaves labels you had turned off that way when it keeps the exten
     assert.ok(s.isOff(), `${name}: the labels were turned on`);
     assert.deepEqual(s.reloads(), [], name);
   }
+});
+
+// The watcher with the token w1, loaded into install.js. The real one looks at its files every
+// second, which can fall between any two writes, so this looks after each one. It ends as the
+// real one does, on another token or an off file, and leaves an .ended file next to the log.
+const WATCHER = `const fs = require("node:fs");
+const { REX_SIDEBAR_STATE: state, FAKE_REX_LOG: log } = process.env;
+const write = fs.writeFileSync;
+fs.writeFileSync = (...args) => {
+  try { return write(...args); } finally {
+    if (fs.readFileSync(state + "/owner", "utf8") !== "w1" || fs.existsSync(state + "/off")) write(log + ".ended", "");
+  }
+};
+`;
+
+test("--remove leaves the watcher running when it can't replace its owner token", { skip: process.getuid?.() === 0 && "root writes a read-only file anyway" }, (t) => {
+  const s = sandbox(t);
+  s.write(WITH_HOST);
+  ownedByWatcher(s);
+  const watcher = path.join(s.dir, "watcher.js");
+  fs.writeFileSync(watcher, WATCHER);
+  const env = { NODE_OPTIONS: `--require ${JSON.stringify(watcher)}` };
+  const ended = () => fs.existsSync(path.join(s.dir, "rex.log.ended"));
+  let r = s.run(["--remove"], env);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^Not removed: can't put the tabs' names back: EACCES/);
+  // The reload can't start another one: that takes a new token too.
+  assert.ok(!ended(), "the watcher saw the off file and took the labels away");
+  assert.ok(!s.isOff(), "the labels were left off");
+  // Once the token can be replaced, the same command ends it.
+  fs.chmodSync(path.join(s.state, "owner"), 0o644);
+  r = s.run(["--remove"], env);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(ended(), "the watcher was left running");
 });
 
 test("a --remove that works stops the labels, with or without --force", (t) => {
