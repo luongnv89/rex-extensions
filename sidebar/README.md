@@ -86,6 +86,8 @@ Rex on macOS or Linux, and Node 20 or later for `install.js`.
 - **No labels.** Check that `rex config check` is clean, and read `~/.local/state/rex-sidebar/error`, which says why the watcher didn't start when `init.lua` loaded. Then press the key twice, or run `rex do sidebar_labels` until it answers `on: true`: it shows the error when the watcher still can't start.
 - **Labels stopped changing.** The watcher may have been killed: `rex config reload` starts it again. On one host only, check `rex hosts check`.
 - **`Not removed: can't put the tabs' names back`.** `install.js --remove` needs Rex to undo the labels, on this machine and on each host you named. Make sure they're reachable and run it again, or add `--force` to leave an unreachable host's labels as they are.
+- **`Not removed: can't tell where the extension's lines in FILE start and end`.** One of the extension's lines shares a line or a statement with code of yours, or a bracket or string near them is never closed. Nothing was changed. Turn the labels off with the key first, which puts the tabs' names back, then take the lines out by hand, starting at the line it names.
+- **`Not removed: can't read the hosts that line N of FILE names`.** `install.js --remove` reads hosts only from a plain list of strings, such as `{ "devbox" }`, not from a variable. Nothing was changed: write the list there and run it again, or add `--force` to remove the extension anyway and leave those hosts' labels as they are.
 - **`Not stopped for HOST: can't put the tabs' names back`.** `install.js --no-host` keeps labelling a host until it can put that host's names back. Make sure it's reachable and run the same command again, or add `--force` to stop anyway and leave its labels as they are.
 - **`still loads the retired tabs extension`.** [Remove tabs](../README.md#retired-extensions), then install sidebar.
 
@@ -95,4 +97,4 @@ Rex on macOS or Linux, and Node 20 or later for `install.js`.
 node ~/.config/rex/rex-extensions/sidebar/install.js --remove
 ```
 
-This stops the watchers, puts every tab's name back, on this machine and the hosts you named, and takes its lines out of `init.lua`.
+This stops the watchers, puts every tab's name back, on this machine and the hosts you named, and takes its lines and any `rex_sidebar` options out of `init.lua`. It keeps your other lines. When one of its lines shares a line or a statement with code of yours, it changes nothing, names the line and exits 1.
