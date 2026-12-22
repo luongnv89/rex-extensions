@@ -297,6 +297,41 @@ function startWatcher() {
   reload();
 }
 
+// Write `file` whole or not at all: the text goes to a new file beside it, which then takes
+// its place, so a write that fails partway, as on a full disk, leaves `file` as it was.
+function save(file, text) {
+  const isNew = !fs.existsSync(file);
+  // The rename below would replace even a read-only file, so opening it says whether it can be
+  // written. It also makes a file that isn't there, where a link to one points.
+  const old = fs.openSync(file, "a");
+  let was;
+  try { was = fs.fstatSync(old); } finally { fs.closeSync(old); }
+  // init.lua may be a link, as in a dotfiles repo: what it points to is replaced, not the link.
+  const real = fs.realpathSync(file);
+  const temp = `${real}.tmp-${process.pid}`;
+  try {
+    const fd = fs.openSync(temp, "wx", 0o600);
+    try {
+      fs.writeFileSync(fd, text);
+      // Run as root, the new file would be root's. Others may not be allowed to give it away,
+      // and then it's theirs, which still beats not writing it.
+      const { uid, gid } = fs.fstatSync(fd);
+      if (uid !== was.uid || gid !== was.gid) try { fs.fchownSync(fd, was.uid, was.gid); } catch {}
+      // After the owner, as changing that can clear bits of the mode.
+      fs.fchmodSync(fd, was.mode & 0o7777);
+      // On the disk before the rename, or a power cut could leave an empty file.
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    fs.renameSync(temp, real);
+  } catch (e) {
+    // The first error is the one to report, whatever this can't delete.
+    for (const left of isNew ? [temp, real] : [temp]) try { fs.unlinkSync(left); } catch {}
+    // The user knows neither name.
+    e.message = e.message.replace(`'${temp}'`, () => `a new file beside '${file}'`).replace(`'${real}'`, () => `'${file}'`);
+    throw e;
+  }
+}
+
 function fail(message) {
   process.stdout.write(`${message}\n`);
   process.exitCode = 1;
@@ -353,8 +388,8 @@ function remove(file, force) {
     return keep(`Not removed: can't put the tabs' names back: ${problems.join("; ")}\nCheck that Rex is running there, then run this again, or add --force to leave those names as they are.`);
   }
   try {
-    fs.writeFileSync(`${file}.bak-rex-sidebar`, config);
-    fs.writeFileSync(file, text);
+    save(`${file}.bak-rex-sidebar`, config);
+    save(file, text);
   } catch (e) { return keep(`Not removed: can't write ${file}: ${reason(e)}`); }
   // With --force, a watcher whose token couldn't be replaced still runs, and the action
   // that turns it off is gone: the off file ends it. Not before init.lua is written, as
@@ -392,10 +427,10 @@ function hostProblem(hosts, known) {
 // couldn't, or null.
 function writeHosts(file, config, next) {
   if (next === config) return null;
-  try { fs.writeFileSync(file, next); } catch (e) { return `can't write ${file}: ${reason(e)}`; }
+  try { save(file, next); } catch (e) { return `can't write ${file}: ${reason(e)}`; }
   const check = checkConfig(file);
   if (!check.ok) {
-    fs.writeFileSync(file, config);
+    save(file, config);
     return `Rex rejected it: ${check.text}`;
   }
   reload();
@@ -416,7 +451,7 @@ function changeHosts(file, config, opts) {
     if (next === null) return fail(`Not changed: ${file} loads the extension without install.js's comment line. Add this before its dofile: ${hostsLine(after).trim()}`);
   } catch (e) { return fail(`Not changed: ${e.message}`); }
   if (next !== config) {
-    try { fs.writeFileSync(`${file}.bak-rex-sidebar`, config); } catch (e) { return fail(`Not changed: can't write ${file}: ${reason(e)}`); }
+    try { save(`${file}.bak-rex-sidebar`, config); } catch (e) { return fail(`Not changed: can't write ${file}: ${reason(e)}`); }
   }
   const refused = writeHosts(file, config, next);
   if (refused) return fail(`Not changed: ${refused}`);
@@ -432,7 +467,7 @@ function changeHosts(file, config, opts) {
     try { again = withHosts(config, kept); } catch {}
     // If that or Rex won't take them now, the config it was running before still has them.
     if (again === null || writeHosts(file, next, again)) {
-      fs.writeFileSync(file, config);
+      save(file, config);
       reload();
     }
     labelling(configHosts(fs.readFileSync(file, "utf8")));
@@ -507,14 +542,14 @@ function main(argv = process.argv.slice(2)) {
   try { text = config ? config + block(key, MODULE, opts.hosts) : block(key, MODULE, opts.hosts).trimStart(); } catch (e) { return fail(`Not installed: ${e.message}`); }
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    if (config) fs.writeFileSync(backup, config);
-    fs.writeFileSync(file, text);
+    if (config) save(backup, config);
+    save(file, text);
   } catch (e) { return fail(`Not installed: can't write ${file}: ${reason(e)}`); }
 
   // The config passed the check before the edit, so a failure now is ours: undo it.
   const after = checkConfig(file);
   if (!after.ok) {
-    if (config) fs.writeFileSync(file, config); else fs.rmSync(file, { force: true });
+    if (config) save(file, config); else fs.rmSync(file, { force: true });
     return fail(`Not installed: Rex rejected it: ${after.text}`);
   }
   // A watcher turned off before (or by --remove) would stay off.
