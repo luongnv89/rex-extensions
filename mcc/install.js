@@ -36,45 +36,77 @@ const block = (key, module = MODULE) =>
 // Whether a config already loads rex-mcc.lua.
 const loadsModule = (config) => /^\s*dofile\s*\(?\s*["'][^"'\n]*rex-mcc\.lua["']/m.test(config);
 
-// How many lines the assignment at the top of `text` takes: through the brace that closes
-// its table, when it has one. Braces in strings and comments don't count. 0 when a brace
-// is never closed.
-function assignmentLines(text) {
-  const tokens = /--\[(=*)\[[\s\S]*?\]\1\]|--.*|\[(=*)\[[\s\S]*?\]\2\]|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\n|\S/g;
-  let lines = 1, depth = 0, value = false;
-  for (const [token] of text.slice(text.indexOf("=") + 1).matchAll(tokens)) {
-    if (token === "\n" && value && depth === 0) return lines;
-    lines += token.split("\n").length - 1;
-    if (token === "{") depth++;
-    if (token === "}") depth--;
-    if (token !== "\n" && !token.startsWith("--")) value = true;
-  }
-  return depth === 0 ? lines : 0;
+// Lua's tokens, as far as cutting a config into statements needs them. "open" is a string
+// that is never closed: it takes the rest of the file, as an unclosed long comment does.
+const TOKEN = /(?<comment>--\[(?<c>=*)\[[\s\S]*?\]\k<c>\]|--\[=*\[[\s\S]*|--[^\n]*)|(?<string>\[(?<s>=*)\[[\s\S]*?\]\k<s>\]|"(?:\\(?:\r\n|[\s\S])|[^"\\\n])*"|'(?:\\(?:\r\n|[\s\S])|[^'\\\n])*')|(?<open>(?:["']|\[=*\[)[\s\S]*)|\n|\w+|\S/g;
+// The tokens a statement can't end with, and those it can't start with: a line break there
+// is inside a statement.
+const UNFINISHED = /^(?:[-+*/%^.,:=<>~#]|and|or|not|in|local|function|return|if|elseif|while|until|for)$/;
+const CONTINUES = /^(?:[-+*/%^.,:;=<>~([{"'].*|and|or)$/s;
+
+// The config cut at the line breaks between statements; joined, the texts give it back.
+// "code" is a text's tokens without its comments. "shape" is the same on one line, with every
+// string as "" and every bracket emptied, or "" when a bracket or a string is never closed.
+function statements(config) {
+  const tokens = [...config.matchAll(TOKEN)];
+  const out = [];
+  let start = 0, depth = 0, code = [], shape = "";
+  const cut = (end) => {
+    out.push({ text: config.slice(start, end), code, shape: depth === 0 ? shape.trim() : "" });
+    start = end; code = []; shape = "";
+  };
+  tokens.forEach(({ 0: token, index, groups }, i) => {
+    if (groups.comment) return;
+    if (token === "\n") {
+      if (depth !== 0) return;
+      let next = i + 1;
+      while (tokens[next] && (tokens[next].groups.comment || tokens[next][0] === "\n")) next++;
+      if (code.length && (UNFINISHED.test(code.at(-1)) || CONTINUES.test(tokens[next]?.[0] ?? ""))) return;
+      return cut(index + 1);
+    }
+    code.push(token);
+    const closes = /^[)\]}]$/.test(token);
+    if (closes) depth--;
+    if (depth === 0) shape += closes ? token : ` ${groups.string ? '""' : token}`;
+    if (groups.open || /^[([{]$/.test(token)) depth++;
+  });
+  if (start < config.length) cut(config.length);
+  return out;
 }
 
-// The config without the lines block() added: the marker, the dofile and the bind, and
-// the panel's options (`rex_mcc = …`, on one line or more) when they were put between them.
-// A table that is never closed has no end to cut at, so the config comes back as it was.
-function removeBlock(config) {
-  const lines = config.split(/(?<=\n)/);
-  const out = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].startsWith(MARKER)) {
-      if (out.length && out[out.length - 1].trim() === "") out.pop();
-      while (i + 1 < lines.length) {
-        if (/^\s*rex_mcc\s*=/.test(lines[i + 1])) {
-          const taken = assignmentLines(lines.slice(i + 1).join(""));
-          if (!taken) return config;
-          i += taken;
-        } else if (/^\s*(dofile\s*\(.*rex-mcc\.lua|rex\.bind\s*\(.*"mcc_usage")/.test(lines[i + 1])) i++;
-        else break;
-      }
-      continue;
-    }
-    out.push(lines[i]);
-  }
-  return out.join("");
+// Whether a statement is the panel's and nothing else: the marker, the dofile, a bind of its
+// action, or an option (rex_mcc = …, rex_mcc.block = …). Lua needs no ";" between two
+// statements on a line, so an option's value also ends where a word follows a finished one,
+// or a "(" follows something that can't be called. A function outside brackets runs on past
+// its first line, which is all the statement holds, so that option isn't taken either.
+function isPanel({ text, code, shape }) {
+  if (!code.length) return text.trimStart().startsWith(MARKER);
+  if (/^dofile (?:\(\)|"")(?: ;)?$/.test(shape)) return /^["'[].*rex-mcc\.lua["'\]]/s.test(code.filter((t) => !/^[);]$/.test(t)).at(-1) ?? "");
+  if (/^rex \. bind \(\)(?: ;)?$/.test(shape)) return code.some((t) => t.slice(1, -1) === ACTION) && !code.includes("function");
+  return /^rex_mcc(?: \. \w+| \[\])* = /.test(shape)
+    && !/\bfunction\b|; .|(?<=[\w)\]}"])(?<!\b(?:and|or|not)) (?!(?:and|or)\b)\w|(?:[}"\d]|\b(?:true|false|nil)) \(/.test(shape);
 }
+
+const namesPanel = ({ code }) => code.some((t) => t === "rex_mcc" || (/^["'[]/.test(t) && /rex-mcc\.lua|mcc_usage/.test(t)));
+
+// The config without the panel's statements, wherever they are, and without the blank line
+// block() puts above the marker. When what is left still names the panel, taking out the rest
+// could keep it loaded or break the config: "text" is then the config as it was, and "line"
+// where the first such statement starts.
+function takeOut(config) {
+  const out = [];
+  let line = 1;
+  for (const statement of statements(config)) {
+    if (isPanel(statement)) {
+      if (!statement.code.length && out.at(-1)?.trim() === "") out.pop();
+    } else if (namesPanel(statement)) return { text: config, line };
+    else out.push(statement.text);
+    line += statement.text.split("\n").length - 1;
+  }
+  return { text: out.join("") };
+}
+
+const removeBlock = (config) => takeOut(config).text;
 
 // The first free key: `asked` when given and free, else the first free candidate.
 function pickKey(used, asked) {
@@ -141,11 +173,11 @@ function fail(message) {
 
 function remove(file) {
   const config = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-  if (!config.includes(MARKER)) return console.log(`The panel isn't in ${file}`);
-  const without = removeBlock(config);
-  if (without === config) return fail(`Not removed: can't tell where the panel's lines in ${file} end: is the rex_mcc table closed?`);
+  const { text, line } = takeOut(config);
+  if (line) return fail(`Not removed: can't tell where the panel's lines in ${file} start and end: see line ${line}, then take it out by hand`);
+  if (text === config) return console.log(`The panel isn't in ${file}`);
   fs.writeFileSync(`${file}.bak-rex-mcc`, config);
-  fs.writeFileSync(file, without);
+  fs.writeFileSync(file, text);
   reload();
   console.log(`Took the panel out of ${file} (backup: ${path.basename(file)}.bak-rex-mcc)`);
 }
