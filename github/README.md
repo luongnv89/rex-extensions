@@ -42,7 +42,7 @@ The file is `REX_CONFIG` when that's set, else `$XDG_CONFIG_HOME/rex/init.lua`, 
 - **Safety:** if `rex config check` already reports a problem with your `init.lua`, it changes nothing, exits 1 and quotes the problem. If the check rejects the edited file, it puts the old one back and exits 1. It saves the old file next to it, as `init.lua.bak-rex-github`. If `init.lua` already loads `rex-github.lua`, it changes nothing.
 - **Without a key:** the action is also in Rex's command palette, as **PR and Issue Panel**, and `rex do github_panel` runs it from a shell.
 
-To update, `git pull` in the folder you cloned. To remove it, run `node github/install.js --remove`, which takes those three lines out again.
+To update, `git pull` in the folder you cloned. To remove it, run `node github/install.js --remove`, which takes those three lines out again and keeps your other lines. When one of them shares a line or a statement with code of yours, it changes nothing, names the line and exits 1.
 
 ## Use
 

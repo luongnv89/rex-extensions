@@ -36,20 +36,71 @@ const block = (key, module = MODULE) =>
 // Whether a config already loads rex-github.lua.
 const loadsModule = (config) => /^\s*dofile\s*\(?\s*["'][^"'\n]*rex-github\.lua["']/m.test(config);
 
-// The config without the lines block() added: the marker, the dofile and the bind.
-function removeBlock(config) {
-  const lines = config.split(/(?<=\n)/);
+// Lua's tokens, as far as cutting a config into statements needs them. "open" is a string
+// that is never closed: it takes the rest of the file, as an unclosed long comment does.
+const TOKEN = /(?<comment>--\[(?<c>=*)\[[\s\S]*?\]\k<c>\]|--\[=*\[[\s\S]*|--[^\n]*)|(?<string>\[(?<s>=*)\[[\s\S]*?\]\k<s>\]|"(?:\\(?:\r\n|[\s\S])|[^"\\\n])*"|'(?:\\(?:\r\n|[\s\S])|[^'\\\n])*')|(?<open>(?:["']|\[=*\[)[\s\S]*)|\n|\w+|\S/g;
+// The tokens a statement can't end with, and those it can't start with: a line break there
+// is inside a statement.
+const UNFINISHED = /^(?:[-+*/%^.,:=<>~#]|and|or|not|in|local|function|return|if|elseif|while|until|for)$/;
+const CONTINUES = /^(?:[-+*/%^.,:;=<>~([{"'].*|and|or)$/s;
+
+// The config cut at the line breaks between statements; joined, the texts give it back.
+// "code" is a text's tokens without its comments. "shape" is the same on one line, with every
+// string as "" and every bracket emptied, or "" when a bracket or a string is never closed.
+function statements(config) {
+  const tokens = [...config.matchAll(TOKEN)];
   const out = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].startsWith(MARKER)) {
-      if (out.length && out[out.length - 1].trim() === "") out.pop();
-      while (i + 1 < lines.length && /^\s*(dofile\s*\(.*rex-github\.lua|rex\.bind\s*\(.*"github_panel")/.test(lines[i + 1])) i++;
-      continue;
+  let start = 0, depth = 0, code = [], shape = "";
+  const cut = (end) => {
+    out.push({ text: config.slice(start, end), code, shape: depth === 0 ? shape.trim() : "" });
+    start = end; code = []; shape = "";
+  };
+  tokens.forEach(({ 0: token, index, groups }, i) => {
+    if (groups.comment) return;
+    if (token === "\n") {
+      if (depth !== 0) return;
+      let next = i + 1;
+      while (tokens[next] && (tokens[next].groups.comment || tokens[next][0] === "\n")) next++;
+      if (code.length && (UNFINISHED.test(code.at(-1)) || CONTINUES.test(tokens[next]?.[0] ?? ""))) return;
+      return cut(index + 1);
     }
-    out.push(lines[i]);
-  }
-  return out.join("");
+    code.push(token);
+    const closes = /^[)\]}]$/.test(token);
+    if (closes) depth--;
+    if (depth === 0) shape += closes ? token : ` ${groups.string ? '""' : token}`;
+    if (groups.open || /^[([{]$/.test(token)) depth++;
+  });
+  if (start < config.length) cut(config.length);
+  return out;
 }
+
+// Whether a statement is the panel's and nothing else: the marker, the dofile or a bind of its action.
+function isPanel({ text, code, shape }) {
+  if (!code.length) return text.trimStart().startsWith(MARKER);
+  if (/^dofile (?:\(\)|"")(?: ;)?$/.test(shape)) return /^["'[].*rex-github\.lua["'\]]/s.test(code.filter((t) => !/^[);]$/.test(t)).at(-1) ?? "");
+  return /^rex \. bind \(\)(?: ;)?$/.test(shape) && code.some((t) => t.slice(1, -1) === ACTION) && !code.includes("function");
+}
+
+const namesPanel = ({ code }) => code.some((t) => /^["'[]/.test(t) && /rex-github\.lua|github_panel/.test(t));
+
+// The config without the panel's statements, wherever they are, and without the blank line
+// block() puts above the marker. When what is left still names the panel, taking out the rest
+// could keep it loaded or break the config: "text" is then the config as it was, and "line"
+// where the first such statement starts.
+function takeOut(config) {
+  const out = [];
+  let line = 1;
+  for (const statement of statements(config)) {
+    if (isPanel(statement)) {
+      if (!statement.code.length && out.at(-1)?.trim() === "") out.pop();
+    } else if (namesPanel(statement)) return { text: config, line };
+    else out.push(statement.text);
+    line += statement.text.split("\n").length - 1;
+  }
+  return { text: out.join("") };
+}
+
+const removeBlock = (config) => takeOut(config).text;
 
 // The first free key: `asked` when given and free, else the first free candidate.
 function pickKey(used, asked) {
@@ -115,9 +166,11 @@ function fail(message) {
 
 function remove(file) {
   const config = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-  if (!config.includes(MARKER)) return console.log(`The panel isn't in ${file}`);
+  const { text, line } = takeOut(config);
+  if (line) return fail(`Not removed: can't tell where the panel's lines in ${file} start and end: see line ${line}, then take it out by hand`);
+  if (text === config) return console.log(`The panel isn't in ${file}`);
   fs.writeFileSync(`${file}.bak-rex-github`, config);
-  fs.writeFileSync(file, removeBlock(config));
+  fs.writeFileSync(file, text);
   reload();
   console.log(`Took the panel out of ${file} (backup: ${path.basename(file)}.bak-rex-github)`);
 }

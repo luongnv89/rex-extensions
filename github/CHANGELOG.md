@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`install.js --remove` takes the panel out whole ([#123](https://github.com/luongnv89/rex-extensions/issues/123)).** With a blank line or a comment among the lines the installer added, it said it took the panel out but left the `dofile` and `rex.bind` lines, so the panel still loaded and its key still worked. It now takes out those lines wherever they are in `init.lua`, keeps your other lines, and also clears what an earlier `--remove` left behind. When one of them shares a line or a statement with code of yours, it changes nothing, names the line and exits 1.
+
 ## 0.2.0 (2026-12-16)
 
 ### Added
