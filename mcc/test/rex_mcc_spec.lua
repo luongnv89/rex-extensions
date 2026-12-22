@@ -39,6 +39,7 @@ local ALONE = { windows = { { layers = { {
 } } } } }
 local VIEW = ALONE
 local run, split
+local creators -- what block_creator.list answers
 rex = {
   bind = function() end,
   action = function(spec) run = spec.run end,
@@ -48,6 +49,8 @@ rex = {
     elseif method == "session.new_split" then
       split = params
       return { block_ids = { "blk-2" } }
+    elseif method == "block_creator.list" then
+      return creators and { creators = creators } or nil, "no such method"
     end
     error("unexpected rex.call " .. method)
   end,
@@ -66,7 +69,7 @@ end
 local function open(home)
   HOME, split = home, nil
   run({ session_id = "s-1", block_id = "blk-1" })
-  local options = split.layout.block.options
+  local options = split.layout.block.options or {}
   return options.command, options.cwd
 end
 
@@ -163,6 +166,36 @@ VIEW = { windows = { { layers = {
 open("/home/me")
 eq(split.anchor_id, "blk-1", "a floating rex-github panel")
 VIEW = ALONE
+
+-- As a block (rex_mcc.block): only when asked for, and only where the server offers it.
+local OURS = "com.luongnv.mcc.usage"
+local declared
+local PATH = package.path
+local function flavor() open("/home/me"); return split.layout.block.flavor, split.layout.block end
+creators = { { name = "com.luongnv.mcc", flavors = { { flavor = OURS } } } }
+rex.plugin = function(spec) declared = spec; declared.path = package.path end
+load_as("/home/me/ext/mcc/rex-mcc.lua")
+eq(declared, nil, "not asked for: no plugin")
+eq(flavor(), "com.superlogical.terminal.shell", "not asked for: a terminal")
+rex_mcc = { block = true }
+load_as("/home/me/ext/mcc/rex-mcc.lua")
+eq(declared.module, "rex_mcc_block", "the plugin's module")
+eq(declared.path:sub(1, 21), "/home/me/ext/mcc/?.lu", "is looked for next to this file")
+eq(package.path, PATH, "package.path is put back")
+eq(declared.settings.helper, "/home/me/ext/mcc/block-helper.js", "the helper's path")
+local name, block = flavor()
+eq(name, OURS, "asked for: a block")
+eq(block.label, "rex-mcc", "with the label the toggle looks for")
+creators[1].availability = { state = "unavailable" }
+eq(flavor(), "com.superlogical.terminal.shell", "the plugin failed: a terminal")
+creators = {}
+eq(flavor(), "com.superlogical.terminal.shell", "a server without the plugin: a terminal")
+creators = nil
+eq(flavor(), "com.superlogical.terminal.shell", "a server that doesn't answer: a terminal")
+rex.plugin, declared = nil, nil
+load_as("/home/me/ext/mcc/rex-mcc.lua")
+eq(flavor(), "com.superlogical.terminal.shell", "Rex 1.0: a terminal")
+rex_mcc = nil
 
 -- The real module, loaded from where it is.
 dofile(MODULE)

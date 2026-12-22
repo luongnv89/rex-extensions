@@ -93,6 +93,26 @@ Click the panel, or move focus to it, before using its keys. Expanded, the foote
 - **Machine stats** update by themselves every 5 seconds, collapsed or not. They're of the machine the panel runs on. They come from `/proc` on Linux and from `vm_stat`, `netstat` and `ioreg` on macOS, with CPU from Node's `os.cpus()`. On macOS, memory used is counted as Activity Monitor's "Memory Used" counts it (app memory, wired and compressed). The disk is the one the system runs from (`/`), read with Node's `fs.statfs`: used and total space, and the percent used. On macOS that is the whole APFS container, as Finder counts it, not only the system volume `df /` reports. The network counts physical interfaces only: loopback, bridges, VPN tunnels and container interfaces are left out, so no byte counts twice. Disk read/write speed counts whole physical disks only, so no byte counts twice there either: on Linux, partitions and loop, RAM, device-mapper and RAID devices are left out; on macOS, disk images are. Online means some interface has an address other than loopback or link-local, from Node's `os.networkInterfaces()`: this machine is on a network. Nothing is sent to check that the internet answers.
 - **Height:** the panel grows or shrinks when its content changes, such as an account added or a notice shown, to show every row, even past 60% of the split. You can drag the border above it to make the panel taller, and that height stays until then. If you drag it shorter than its accounts need, it snaps back to show every account once you let go. Only when the split can't hold them all do the rows scroll: the snap then leaves the pane above a sliver once, and a later drag keeps its place until the accounts change.
 
+## As a Rex block (experimental)
+
+With Rex Server 1.1, the panel can be a block Rex draws itself, instead of a program in a terminal pane. It shows the same thing, with the same keys and clicks. The Lua block API it uses is only in Rex's preview channel so far (tried with 1.1.0-preview.2), undocumented and may change, so the terminal panel stays the default.
+
+To try it, set `rex_mcc` above the panel's `dofile` line in `init.lua`, then run `rex config reload`:
+
+```lua
+rex_mcc = { block = true }
+dofile("/Users/you/.config/rex/rex-extensions/mcc/rex-mcc.lua")
+```
+
+The key then opens the block. Where the session's server doesn't offer it (Rex 1.0, another machine whose own `init.lua` doesn't ask for it, or a plugin that failed), the key opens the terminal panel. To go back, take the line out. What differs:
+
+- It comes back after a restart of Rex's server, in the view (bars or details) it had.
+- The `►` mark follows the pane you work in as Rex reports the change, and the panel looks by itself only every 15 seconds, for a `cd` your shell doesn't report.
+- **Refresh mcc Usage** and **Collapse or Expand mcc Usage** are in the command palette, and `rex block call -b rex-mcc refresh` (or `toggle`) runs them from a shell.
+- It gets your login shell's `PATH`, but no other variable your shell sets. If you need `MCC_BIN` or `XDG_STATE_HOME`, set it in the environment of Rex's server.
+
+When the panel can't start, the block says why; `r` tries again. `rex server status` lists the `rex-mcc` plugin and its last error.
+
 ## Needs
 
 - Rex on macOS or Linux, with a server that speaks API revision 8 or later (`rex version` shows it).
@@ -110,6 +130,7 @@ Rex runs `init.lua` and the panel as your user, with no sandbox. This one:
 - every 5 seconds, reads the machine's CPU, memory, disk space, network and disk I/O: `/usr/bin/vm_stat`, `/usr/sbin/netstat -ibn` and `/usr/sbin/ioreg -r -c IOBlockStorageDevice -l -w0 -d2` on macOS, `/proc/meminfo`, `/proc/net/dev`, `/proc/diskstats`, `/sys/devices/virtual/net` and `/sys/block` on Linux, and a `statfs` call on `/` (no program) on both;
 - requests `https://status.claude.com/api/v2/components.json` with Node's `fetch` when it opens, then once the last answer is a minute old, giving up after 10 seconds, for Claude Code's status. The request carries no token and nothing about your accounts (see [Use](#use));
 - runs `rex api call` to read the tab's layout and its panes' sizes, and to move the border above the panel when it fits its height;
+- as a [Rex block](#as-a-rex-block-experimental): Rex runs `rex_mcc_block.lua` in a process of its own, which runs `node block-helper.js` while a panel is open, with your login shell's `PATH`; that runs one `node panel.js --block` for each open panel. The panel reads and changes the layout through the block instead of running `rex api call`;
 - when you run `install.js`: runs `rex config check`, a `rex do` script that loads your `init.lua` to list the keys it binds, edits `init.lua` (see [Install](#install)), and runs `rex config reload`;
 - otherwise writes only `~/.local/state/rex-mcc/collapsed` (`$XDG_STATE_HOME/rex-mcc/collapsed` when that's set): whether the panel was collapsed.
 
@@ -141,8 +162,10 @@ node --test
 
 - `rex-mcc.lua`: the `mcc_usage` action, which opens the panel under the tab's rex-github panel, or across the bottom of the tab, or closes it.
 - `panel.js`: the panel itself. Plain Node, no npm packages.
+- `rex_mcc_block.lua`: the panel as a Rex block: draws the lines `panel.js` sends and sends it keys, clicks and sizes. `rex-mcc.lua` declares it as a plugin when `init.lua` asks for it.
+- `block-helper.js`: runs a `panel.js --block` for each open block, and passes the messages between them.
 - `install.js`: adds the panel and a key to `init.lua`, or takes them out.
-- `test/`: unit tests for reading mcc's JSON (Devin and API-key profiles, and per-model limits, included), the rows (with and without a Fable column) and the details at every width, the notices, reading `mcc here` and the mark that follows the focused pane's folder (`test/here.test.js`), the machine stats parsers (disk I/O included), the disk reading, the online check, and their lines at every width (two, or one in a narrow pane) (fixtures in `test/system-fixtures.js`), Claude Code's status on the title row, with a stand-in for status.claude.com, finding the split above the panel and the ratio that fits it, and for which key `install.js` picks and how it edits `init.lua`.
+- `test/`: unit tests for the block, its helper and its Lua, with a stand-in Rex (`test/block.test.js`), and for reading mcc's JSON (Devin and API-key profiles, and per-model limits, included), the rows (with and without a Fable column) and the details at every width, the notices, reading `mcc here` and the mark that follows the focused pane's folder (`test/here.test.js`), the machine stats parsers (disk I/O included), the disk reading, the online check, and their lines at every width (two, or one in a narrow pane) (fixtures in `test/system-fixtures.js`), Claude Code's status on the title row, with a stand-in for status.claude.com, finding the split above the panel and the ratio that fits it, and for which key `install.js` picks and how it edits `init.lua`.
 
 ## License
 

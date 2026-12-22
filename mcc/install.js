@@ -36,14 +36,15 @@ const block = (key, module = MODULE) =>
 // Whether a config already loads rex-mcc.lua.
 const loadsModule = (config) => /^\s*dofile\s*\(?\s*["'][^"'\n]*rex-mcc\.lua["']/m.test(config);
 
-// The config without the lines block() added: the marker, the dofile and the bind.
+// The config without the lines block() added: the marker, the dofile and the bind, and
+// the panel's options (`rex_mcc = …` on one line) when they were put between them.
 function removeBlock(config) {
   const lines = config.split(/(?<=\n)/);
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     if (lines[i].startsWith(MARKER)) {
       if (out.length && out[out.length - 1].trim() === "") out.pop();
-      while (i + 1 < lines.length && /^\s*(dofile\s*\(.*rex-mcc\.lua|rex\.bind\s*\(.*"mcc_usage")/.test(lines[i + 1])) i++;
+      while (i + 1 < lines.length && /^\s*(rex_mcc\s*=|dofile\s*\(.*rex-mcc\.lua|rex\.bind\s*\(.*"mcc_usage")/.test(lines[i + 1])) i++;
       continue;
     }
     out.push(lines[i]);
@@ -80,6 +81,7 @@ const NORMALIZE = `
 rex.on = function() end
 rex.every = function() end
 rex.after = function() end
+rex.plugin = function() end
 local used = {}
 if rex.args.file ~= "" then
   dofile(rex.args.file)

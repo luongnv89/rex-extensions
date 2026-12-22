@@ -83,6 +83,9 @@ test("block loads the module and binds the key; removeBlock takes exactly it out
   }
   // Lines of yours around it stay.
   assert.equal(removeBlock(`a\n${text}b\n`), "a\nb\n");
+  // The panel's options go with it, wherever they sit above the dofile.
+  const [marker, ...rest] = text.trimStart().split("\n");
+  assert.equal(removeBlock(`a\n\n${marker}\nrex_mcc = { block = true }\n${rest.join("\n")}b\n`), "a\nb\n");
   assert.ok(loadsModule("dofile('/elsewhere/rex-mcc.lua')"));
   assert.ok(!loadsModule('-- dofile("/p/rex-mcc.lua")'));
 });

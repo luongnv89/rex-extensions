@@ -56,6 +56,7 @@ const FLASH = 2500;
 // How often the panel looks at which pane you work in and its folder (#64). Each look
 // is two `rex api call`s; `mcc here` runs only when the folder changes.
 const LOCATE = 2000;
+const LOCATE_BLOCK = 15000;
 const HERE_TIMEOUT = 3000;
 
 // ── Terminal ────────────────────────────────────────────────────────────────
@@ -97,6 +98,23 @@ function clip(line, max) {
     if (w + cw > max) { w = max; continue; }
     out += t; w += cw;
   }
+  return out;
+}
+// A line that may hold SGR codes, as the pieces the Rex block draws (rex_mcc_block.lua):
+// a plain string, or [text, codes] with the codes in force, "1;32".
+function spans(line) {
+  const out = [];
+  let codes = [], at = 0;
+  const push = (text) => { if (text) out.push(codes.length ? [text, codes.join(";")] : text); };
+  for (const m of line.matchAll(/\x1b\[([0-9;]*)m/g)) {
+    push(line.slice(at, m.index));
+    at = m.index + m[0].length;
+    for (const c of m[1].split(";")) {
+      if (c === "" || c === "0") codes = [];
+      else if (!codes.includes(c)) codes.push(c);
+    }
+  }
+  push(line.slice(at));
   return out;
 }
 const padEnd = (text, w) => text + " ".repeat(Math.max(0, w - width(text)));
@@ -1018,11 +1036,29 @@ async function sessionId() {
 
 // One Rex API call: its JSON result, or null.
 async function rexApi(method, args = {}) {
+  if (inBlock) return askBlock(method, args);
   const id = await sessionId();
   if (!id) return null;
   const r = await run(REX, ["api", "call", "-s", id, method, JSON.stringify({ session_id: id, ...args })], 5000);
   if (r.error || r.code !== 0) return null;
   try { return JSON.parse(r.stdout); } catch { return null; }
+}
+
+// The same through the block, which calls Rex itself: no `rex` program to find or start.
+// The block adds the session.
+const asked = new Map(); // call number → what to do with its answer
+let calls = 0;
+function askBlock(method, args, timeout = 5000) {
+  return new Promise((resolve) => {
+    const n = ++calls;
+    const timer = setTimeout(() => answer({ n }), timeout);
+    asked.set(n, (result) => { clearTimeout(timer); resolve(result ?? null); });
+    process.send({ call: method, args, n });
+  });
+}
+function answer({ n, result }) {
+  asked.get(n)?.(result);
+  asked.delete(n);
 }
 
 // The first leaf in a layout node, depth first.
@@ -1425,14 +1461,27 @@ function draw() {
   // The footer's hints are buttons too.
   if (out.length <= rows) ui.buttons.push(...footerButtons(out.length - 1));
 
+  paint(out.slice(0, rows).map((l) => clip(l, cols)));
+}
+
+// Put the lines on screen: in the terminal, or through the Rex block (--block).
+let inBlock = false, painted = null;
+function paint(lines) {
+  if (inBlock) {
+    const doc = { lines: lines.map(spans), details: ui.details };
+    const text = JSON.stringify(doc);
+    if (text !== painted) { painted = text; process.send(doc); }
+    return;
+  }
   let frame = `${ESC}?2026h`;
-  out.slice(0, rows).forEach((l, i) => { frame += `${ESC}${i + 1};1H${clip(l, cols)}${ESC}0m${ESC}K`; });
+  lines.forEach((l, i) => { frame += `${ESC}${i + 1};1H${l}${ESC}0m${ESC}K`; });
   process.stdout.write(frame + `${ESC}J${ESC}?2026l`);
 }
 
 // ── Input ───────────────────────────────────────────────────────────────────
 
 function quit() {
+  if (inBlock) return process.send({ quit: true }, () => process.exit(0));
   process.stdout.write(`${ESC}?1006l${ESC}?1000l${ESC}?25h${ESC}?1049l`);
   process.exit(0);
 }
@@ -1463,10 +1512,39 @@ function onInput(data) {
   }
 }
 
+// One message from the Rex block, through block-helper.js. Cells count from 0.
+function onMessage(m) {
+  if (m.type === "resize") { setSize(m); onResize(); }
+  else if (m.type === "key") onInput(m.key);
+  else if (m.type === "click") click(m.x, m.y);
+  else if (m.type === "wheel") { ui.top += m.dy; draw(); }
+  else if (m.type === "look") follow();
+  else if (m.type === "answer") answer(m);
+  else if (m.type === "refresh") refresh();
+  else if (m.type === "toggle") toggleCollapsed();
+}
+// The block's size stands in for the terminal's: a pipe has none of its own.
+function setSize({ columns, rows }) {
+  process.stdout.columns = columns;
+  process.stdout.rows = rows;
+}
+
 // ── Main ────────────────────────────────────────────────────────────────────
 
 function main() {
   try { ui.collapsed = fs.readFileSync(path.join(STATE, "collapsed"), "utf8").trim() === "1"; } catch {}
+  if (process.argv.includes("--block") && process.send) {
+    inBlock = true;
+    process.on("disconnect", () => process.exit(0));
+    // The first message has the block's size; nothing is drawn before it.
+    process.once("message", (m) => {
+      setSize(m);
+      ui.details = Boolean(m.details);
+      process.on("message", onMessage);
+      start();
+    });
+    return;
+  }
 
   process.stdout.write(`${ESC}?1049h${ESC}?25l${ESC}?1000h${ESC}?1006h${ESC}2J`);
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
@@ -1481,6 +1559,11 @@ function main() {
     process.stdin.once("data", () => process.exit(1));
   });
 
+  start();
+}
+
+// The timers and first reads, the same in a terminal and in a block.
+function start() {
   setInterval(() => { if (ui.refreshing) { ui.frame++; draw(); } }, 100);
   setInterval(() => { if (!ui.refreshing) load(); }, POLL);
   // Sampled while collapsed too: the title line shows CPU and memory then.
@@ -1490,8 +1573,9 @@ function main() {
   // The dots blink once a second; nothing redraws for them when none is shown.
   setInterval(() => { if (dotBlinks(process.stdout.columns || 60)) { ui.blink = !ui.blink; draw(); } }, BLINK);
 
-  // Rex's focus can move with no key in this pane, so the panel looks.
-  setInterval(follow, LOCATE);
+  // Rex's focus can move with no key in this pane, so the panel looks. A block hears of
+  // it from Rex (`look`), and only looks now and then for a `cd` no event told of.
+  setInterval(follow, inBlock ? LOCATE_BLOCK : LOCATE);
 
   draw();
   sampleStats();
@@ -1503,9 +1587,11 @@ function main() {
 
 if (require.main === module) main();
 else module.exports = {
-  width, fit, clip, until, countdown, since, clock, ago, detailColumns, toggleDetails, flag, parse, parseRefreshedAt, ordered, loginCommand, liveIssues, spendTexts, extrasFor, extrasWidth, withLiveLogins, firstError, columns, row, cell, cellWidthFor, peak, modelsFor, modelCell, modelPeak, windowsWidth, splitAbove, firstLeaf, ratioFor, reasonText, findMcc, noticeLines, wantedRows, ui, draw,
+  width, fit, clip, spans, until, countdown, since, clock, ago, detailColumns, toggleDetails, flag, parse, parseRefreshedAt, ordered, loginCommand, liveIssues, spendTexts, extrasFor, extrasWidth, withLiveLogins, firstError, columns, row, cell, cellWidthFor, peak, modelsFor, modelCell, modelPeak, windowsWidth, splitAbove, firstLeaf, ratioFor, reasonText, findMcc, noticeLines, wantedRows, ui, draw,
   // The panel's height after a drag (#55): fit it, when a drag settles, and a reset for tests.
   needsFit, resize, settleResize, refit, resetFit: () => { panes = null; fitted = null; full = null; fitting = false; },
+  // The Rex block's side: its messages, and a switch into block mode for tests.
+  onMessage, setBlock: (on) => { inBlock = on; painted = null; }, askBlock,
   // Where you work (#64): the mark's source, one look, the cache read that asks again, and a reset for tests.
   parseHere, follow, load, refresh, resetHere: () => { target = null; hereDir = null; locating = false; lookups++; ui.here = null; mcc = null; },
   parseProcStat, cpuPercent, parseMeminfo, parseVmStat, parseNetDev, parseNetstat, parseDiskstats, parseIoreg, rate, step, formatBytes, formatRate, shortBytes, formatPair, memPercent, diskPercent, parseStatfs, readDisk, readout, label,
