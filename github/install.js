@@ -24,9 +24,10 @@ const MARKER = "-- rex-github: the PR and issue panel";
 const configPath = (env = process.env) =>
   env.REX_CONFIG || path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "rex", "init.lua");
 
-// A Lua string literal. A path with control characters is refused, not escaped.
+// A Lua string literal. A path with control characters is refused, not escaped. The error
+// shows them escaped; JSON leaves DEL as it is.
 function luaString(text) {
-  if (/[\x00-\x1f\x7f]/.test(text)) throw new Error(`can't write ${JSON.stringify(text)} into init.lua`);
+  if (/[\x00-\x1f\x7f]/.test(text)) throw new Error(`can't write ${JSON.stringify(text).replaceAll("\x7f", "\\u007f")} into init.lua: it has a control character`);
   return `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
@@ -203,8 +204,9 @@ function main(argv = process.argv.slice(2)) {
   if (!key) return fail(asked ? `${asked} is already bound in ${file}: pick another key` : `No free key: run node install.js KEY`);
 
   const backup = `${file}.bak-rex-github`;
-  // Outside the try: block() can refuse a path, which isn't a failed write.
-  const text = config ? config + block(key) : block(key).trimStart();
+  let text;
+  // block() refuses a path that can't go into init.lua, which isn't a failed write.
+  try { text = config ? config + block(key) : block(key).trimStart(); } catch (e) { return fail(`Not installed: ${e.message}`); }
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     if (config) fs.writeFileSync(backup, config);

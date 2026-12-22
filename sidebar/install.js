@@ -33,9 +33,10 @@ const stateDir = (env = process.env) => env.REX_SIDEBAR_STATE || path.join(os.ho
 const configPath = (env = process.env) =>
   env.REX_CONFIG || path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "rex", "init.lua");
 
-// A Lua string literal. A path with control characters is refused, not escaped.
+// A Lua string literal. A path with control characters is refused, not escaped. The error
+// shows them escaped; JSON leaves DEL as it is.
 function luaString(text) {
-  if (/[\x00-\x1f\x7f]/.test(text)) throw new Error(`can't write ${JSON.stringify(text)} into init.lua`);
+  if (/[\x00-\x1f\x7f]/.test(text)) throw new Error(`can't write ${JSON.stringify(text).replaceAll("\x7f", "\\u007f")} into init.lua: it has a control character`);
   return `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
@@ -408,8 +409,12 @@ function changeHosts(file, config, opts) {
   const before = configHosts(config);
   const wanted = [...new Set([...before, ...opts.hosts])];
   const after = wanted.filter((h) => !opts.noHosts.includes(h));
-  const next = withHosts(config, after);
-  if (next === null) return fail(`Not changed: ${file} loads the extension without install.js's comment line. Add this before its dofile: ${hostsLine(after).trim()}`);
+  let next;
+  // A label already in init.lua can hold a tab, which can't be written there again.
+  try {
+    next = withHosts(config, after);
+    if (next === null) return fail(`Not changed: ${file} loads the extension without install.js's comment line. Add this before its dofile: ${hostsLine(after).trim()}`);
+  } catch (e) { return fail(`Not changed: ${e.message}`); }
   if (next !== config) {
     try { fs.writeFileSync(`${file}.bak-rex-sidebar`, config); } catch (e) { return fail(`Not changed: can't write ${file}: ${reason(e)}`); }
   }
@@ -422,8 +427,11 @@ function changeHosts(file, config, opts) {
   const problems = failed.map(([, problem]) => problem).join("; ");
   if (failed.length && !opts.force) {
     const kept = wanted.filter((h) => after.includes(h) || failed.some(([f]) => f === h));
-    // If Rex won't take that now, the config it was running before still has them.
-    if (writeHosts(file, next, withHosts(config, kept))) {
+    let again = null;
+    // It throws when a label can't be written again beside a new one.
+    try { again = withHosts(config, kept); } catch {}
+    // If that or Rex won't take them now, the config it was running before still has them.
+    if (again === null || writeHosts(file, next, again)) {
       fs.writeFileSync(file, config);
       reload();
     }
@@ -494,8 +502,9 @@ function main(argv = process.argv.slice(2)) {
   if (!key) return fail(asked ? `${asked} is already bound in ${file}: pick another key` : `No free key: run node install.js KEY`);
 
   const backup = `${file}.bak-rex-sidebar`;
-  // Outside the try: block() can refuse a path or a label, which isn't a failed write.
-  const text = config ? config + block(key, MODULE, opts.hosts) : block(key, MODULE, opts.hosts).trimStart();
+  let text;
+  // block() refuses a path or a label that can't go into init.lua, which isn't a failed write.
+  try { text = config ? config + block(key, MODULE, opts.hosts) : block(key, MODULE, opts.hosts).trimStart(); } catch (e) { return fail(`Not installed: ${e.message}`); }
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     if (config) fs.writeFileSync(backup, config);
