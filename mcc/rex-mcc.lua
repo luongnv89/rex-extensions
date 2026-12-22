@@ -11,6 +11,13 @@
 -- already has one. A panel is the block labelled
 -- "rex-mcc", so no state is kept anywhere to find it again. The panel fits its
 -- own height to the accounts once it starts.
+--
+-- With Rex Server 1.1, the panel can be a block Rex draws itself instead of a terminal
+-- (experimental). Ask for it before the dofile:
+--
+--   rex_mcc = { block = true }
+--
+-- A session whose server doesn't offer the block gets the terminal panel.
 
 local LABEL = "rex-mcc"
 -- The rex-github panel: when the tab has one, the panel goes right under it.
@@ -22,6 +29,31 @@ local HEIGHT = 0.25
 -- This file's folder: panel.js sits next to it.
 local here = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/[^/]*$") or "."
 local PANEL = here .. "/panel.js"
+
+-- The block rex_mcc_block.lua declares.
+local BLOCK = "com.luongnv.mcc.usage"
+local wants_block = type(rex_mcc) == "table" and rex_mcc.block == true
+
+-- Rex finds a plugin's module only through package.path. rex.plugin came with 1.1.
+if wants_block and rex.plugin then
+  local path = package.path
+  package.path = here .. "/?.lua;" .. path
+  rex.plugin({ name = "rex-mcc", module = "rex_mcc_block", settings = { helper = here .. "/block-helper.js" } })
+  package.path = path
+end
+
+-- Whether the session's server can make the block now: it's a Rex without plugins, or
+-- another machine whose init.lua doesn't declare it, or the plugin failed, when not.
+local function offers_block()
+  if not wants_block then return false end
+  local list = rex.call("block_creator.list", {})
+  for _, creator in ipairs(type(list) == "table" and list.creators or {}) do
+    for _, flavor in ipairs(creator.flavors or {}) do
+      if flavor.flavor == BLOCK then return creator.availability == nil end
+    end
+  end
+  return false
+end
 
 -- The command that runs panel.js. Rex runs it on the machine of the server holding
 -- the session, which can be a remote host where PANEL, a path of this machine,
@@ -89,6 +121,8 @@ local function toggle(ctx)
   end
   if closed > 0 then return { closed = closed } end
 
+  local panel = offers_block() and { flavor = BLOCK, label = LABEL }
+    or { flavor = TERMINAL, label = LABEL, options = { command = panel_command(), cwd = "" } }
   local opened = rex.call("session.new_split", {
     session_id = ctx.session_id,
     anchor_id = tiled_block(window, GITHUB) or root_of(window) or ctx.block_id,
@@ -96,7 +130,7 @@ local function toggle(ctx)
     side = "after",
     ratio = 1 - HEIGHT,
     focus = false,
-    layout = { block = { flavor = TERMINAL, label = LABEL, options = { command = panel_command(), cwd = "" } } },
+    layout = { block = panel },
   })
   return { opened = opened.block_ids and opened.block_ids[1] }
 end

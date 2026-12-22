@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **The panel as a Rex block (experimental).** With Rex Server 1.1, which is in Rex's preview channel, `rex_mcc = { block = true }` above the `dofile` line in `init.lua` makes the key open a block Rex draws itself instead of a terminal pane. It looks and works the same, comes back after a restart of Rex's server, moves the `►` mark as Rex reports a change instead of looking every 2 seconds, and adds **Refresh mcc Usage** and **Collapse or Expand mcc Usage** to the command palette. The terminal panel stays the default, and opens wherever the session's server doesn't offer the block. See [As a Rex block](README.md#as-a-rex-block-experimental).
+
 ## 0.3.0 (2026-12-16)
 
 ### Added

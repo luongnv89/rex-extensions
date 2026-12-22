@@ -36,14 +36,39 @@ const block = (key, module = MODULE) =>
 // Whether a config already loads rex-mcc.lua.
 const loadsModule = (config) => /^\s*dofile\s*\(?\s*["'][^"'\n]*rex-mcc\.lua["']/m.test(config);
 
-// The config without the lines block() added: the marker, the dofile and the bind.
+// How many lines the assignment at the top of `text` takes: through the brace that closes
+// its table, when it has one. Braces in strings and comments don't count. 0 when a brace
+// is never closed.
+function assignmentLines(text) {
+  const tokens = /--\[(=*)\[[\s\S]*?\]\1\]|--.*|\[(=*)\[[\s\S]*?\]\2\]|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\n|\S/g;
+  let lines = 1, depth = 0, value = false;
+  for (const [token] of text.slice(text.indexOf("=") + 1).matchAll(tokens)) {
+    if (token === "\n" && value && depth === 0) return lines;
+    lines += token.split("\n").length - 1;
+    if (token === "{") depth++;
+    if (token === "}") depth--;
+    if (token !== "\n" && !token.startsWith("--")) value = true;
+  }
+  return depth === 0 ? lines : 0;
+}
+
+// The config without the lines block() added: the marker, the dofile and the bind, and
+// the panel's options (`rex_mcc = …`, on one line or more) when they were put between them.
+// A table that is never closed has no end to cut at, so the config comes back as it was.
 function removeBlock(config) {
   const lines = config.split(/(?<=\n)/);
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     if (lines[i].startsWith(MARKER)) {
       if (out.length && out[out.length - 1].trim() === "") out.pop();
-      while (i + 1 < lines.length && /^\s*(dofile\s*\(.*rex-mcc\.lua|rex\.bind\s*\(.*"mcc_usage")/.test(lines[i + 1])) i++;
+      while (i + 1 < lines.length) {
+        if (/^\s*rex_mcc\s*=/.test(lines[i + 1])) {
+          const taken = assignmentLines(lines.slice(i + 1).join(""));
+          if (!taken) return config;
+          i += taken;
+        } else if (/^\s*(dofile\s*\(.*rex-mcc\.lua|rex\.bind\s*\(.*"mcc_usage")/.test(lines[i + 1])) i++;
+        else break;
+      }
       continue;
     }
     out.push(lines[i]);
@@ -80,6 +105,7 @@ const NORMALIZE = `
 rex.on = function() end
 rex.every = function() end
 rex.after = function() end
+rex.plugin = function() end
 local used = {}
 if rex.args.file ~= "" then
   dofile(rex.args.file)
@@ -116,8 +142,10 @@ function fail(message) {
 function remove(file) {
   const config = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
   if (!config.includes(MARKER)) return console.log(`The panel isn't in ${file}`);
+  const without = removeBlock(config);
+  if (without === config) return fail(`Not removed: can't tell where the panel's lines in ${file} end: is the rex_mcc table closed?`);
   fs.writeFileSync(`${file}.bak-rex-mcc`, config);
-  fs.writeFileSync(file, removeBlock(config));
+  fs.writeFileSync(file, without);
   reload();
   console.log(`Took the panel out of ${file} (backup: ${path.basename(file)}.bak-rex-mcc)`);
 }

@@ -49,6 +49,20 @@ Every `install.js` is the same code with different constants (`ACTION`, `MODULE`
 - It shells out to `git` and `gh` or `glab` (github; it also requests `https://www.githubstatus.com/api/v2/status.json` with Node's `fetch`) or `mcc`, `vm_stat`, `netstat` and `ioreg` (mcc; it also requests `https://status.claude.com/api/v2/components.json` with Node's `fetch`), and keeps small state files under `$XDG_STATE_HOME` (default `~/.local/state`).
 - github's Resolve and Review run `rex split` to start the chosen profile's agent in a pane to the right of yours (or of the pane the panel follows), and read and write `~/.config/rex-github/profiles.json`.
 
+### The mcc panel as a block (experimental)
+
+With `rex_mcc = { block = true }` in `init.lua` and Rex Server 1.1, `rex-mcc.lua` declares `mcc/rex_mcc_block.lua` with `rex.plugin`, and opens the flavor `com.luongnv.mcc.usage` when the session's server lists it (`block_creator.list`), else the terminal panel. The layout stays in `panel.js`, which sends the block its lines as styled pieces instead of printing them:
+
+`rex_mcc_block.lua` ⇄ `block-helper.js` (JSON lines) ⇄ one `panel.js --block` per open block
+
+What shaped it, as of 1.1.0-preview.2:
+
+- A command ends with the callback that started it, and a block's callbacks run one at a time, so a block that waits for a command ignores keys. Plugin-level callbacks (`rex.after` outside a block) have a queue of their own, so one of them starts the helper and waits for it. That queue also runs one callback at a time, hence one helper for every block.
+- A command a plugin starts is stopped after 30 seconds unless it sets `timeout = math.huge`.
+- Rex finds a plugin's module only through `package.path`, and its name can't hold a dash.
+- The Mac app's server has a short `PATH`, without `node` or even `rex`. The helper gets `rex.exec.login_path()`, and the block calls Rex's API itself.
+- In a block, `rex.session.*` and `rex.block(id)` work on the block's session; `rex.call` with a `session_id` fails, since its connection isn't attached. None of them works inside `pcall`, and a block can't call its own methods.
+
 The full list of what each panel runs is in its README's "What it runs": [github](../github/README.md#what-it-runs), [mcc](../mcc/README.md#what-it-runs).
 
 ## Pattern B: watcher extension (sidebar)
@@ -77,6 +91,7 @@ The server must speak API revision 8 or later.
 | `rex.args` | `install.js` scripts, sidebar | Script arguments; also how `rex-sidebar.lua` tells a `rex do` run from a server load. |
 | `rex.call("session.view")` | github, mcc, sidebar | Read a session's windows, layers and blocks. |
 | `rex.call("session.new_split")` | github, mcc | Open the panel. |
+| `rex.plugin`, `rex.block_type`, `rex.tui.style`, `rex.call("block_creator.list")` | mcc, when asked for | The panel as a block (Rex Server 1.1). |
 | `rex.call("block.close")` | github, mcc | Close the panel. |
 | `rex.call("block.method", { method = "process" })` | github (Lua and `panel.js`), mcc `panel.js` | The program running in a pane, and its folder. |
 | `rex.call("session.list")` | sidebar | Every session, at start and when it's turned off. |
@@ -100,6 +115,7 @@ The server must speak API revision 8 or later.
 - Each folder runs its own tests with `node --test`.
 - `install.test.js` points `REX_<NAME>_REX` at a stand-in `rex` script, steered by `FAKE_REX_LOG` and `FAKE_REX_REJECT`, and `REX_CONFIG` at a temporary file.
 - `github/test/panel.test.js` replaces `child_process.spawn` and `execFile` to fake `git`, `gh`, `glab` and `rex`.
+- `mcc/test/block.test.js` runs `block-helper.js` with a stand-in panel, and `rex_mcc_block_spec.lua` against a stand-in for Rex's block API.
 - `github` and `mcc` run `test/rex_<name>_spec.lua` under Lua 5.1 or LuaJIT through `test/rex_<name>.test.js`. `sidebar` runs its three specs, with a stand-in `rex` for the watcher and the loader, through `test/lua.test.js`.
 
 How to run them is in [DEVELOPMENT.md](DEVELOPMENT.md#run-the-checks).
