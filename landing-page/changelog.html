@@ -37,6 +37,39 @@
       <li>If you installed sshtab or tabs, run its <code>install.js --remove</code> before you <code>git pull</code>. Already pulled? The <a href="https://github.com/luongnv89/rex-extensions#retired-extensions">README</a> says how to remove them.</li>
     </ul>
 
+    <h2 id="mcc-0-4-0">mcc 0.4.0</h2>
+    <p class="meta">2026-12-22 · the usage panel as a Rex block, as an experiment</p>
+    <h3>New</h3>
+    <ul>
+      <li>With Rex Server 1.1, in Rex's preview channel, <code>rex_mcc = { block = true }</code> in <code>init.lua</code> opens the panel as a block Rex draws itself. It comes back after Rex's server restarts, and adds Refresh and Collapse or Expand to the command palette. It's experimental; the terminal panel stays the default. The <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/mcc/README.md#as-a-rex-block-experimental">README</a> says how to try it.</li>
+    </ul>
+    <h3>Fixed</h3>
+    <ul>
+      <li><code>install.js --remove</code> takes the panel out whole, also with blank lines, comments or options among its lines, and keeps your other lines.</li>
+      <li><code>install.js</code> no longer adds the panel twice when your <code>init.lua</code> builds its path in Lua.</li>
+      <li><code>install.js</code> keeps your <code>init.lua</code> whole when a write fails, for example on a full disk or a read-only file, and says why.</li>
+    </ul>
+
+    <h2 id="github-0-2-1">github 0.2.1</h2>
+    <p class="meta">2026-12-22 · a safer installer for the PR and issue panel</p>
+    <h3>Fixed</h3>
+    <ul>
+      <li><code>install.js --remove</code> takes the panel out whole, also with blank lines or comments among its lines, and keeps your other lines.</li>
+      <li><code>install.js</code> no longer adds the panel twice when your <code>init.lua</code> builds its path in Lua.</li>
+      <li><code>install.js</code> keeps your <code>init.lua</code> whole when a write fails, for example on a full disk or a read-only file, and says why.</li>
+    </ul>
+
+    <h2 id="sidebar-0-1-1">sidebar 0.1.1</h2>
+    <p class="meta">2026-12-22 · a safer installer for the sidebar labels</p>
+    <h3>Fixed</h3>
+    <ul>
+      <li><code>install.js --remove</code> takes the extension out whole, also with blank lines, comments or options among its lines, and keeps your other lines. It also puts the tab names back on the hosts you named.</li>
+      <li><code>install.js</code> no longer adds the extension twice when your <code>init.lua</code> builds its path in Lua.</li>
+      <li><code>install.js</code> keeps your <code>init.lua</code> whole when a write fails, for example on a full disk or a read-only file, and says why.</li>
+      <li><code>install.js --host</code> and <code>--no-host</code> find your list of hosts wherever it is above the line that loads the extension, or say why they can't change it.</li>
+      <li>The labels stay on when <code>install.js --remove</code> has to keep the extension, for example because a host can't be reached.</li>
+    </ul>
+
     <h2 id="sidebar-0-1-0">sidebar 0.1.0</h2>
     <p class="meta">2026-12-17 · the first release of the sidebar labels</p>
     <h3>New</h3>
@@ -164,7 +197,7 @@
       <li>The panel fits its height to its rows, and collapses to one line that shows the highest percent of each window.</li>
     </ul>
 
-    <p class="meta">Full history: <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/github/CHANGELOG.md">github</a> · <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/mcc/CHANGELOG.md">mcc</a> · <a href="https://github.com/luongnv89/rex-extensions/blob/1b96a4d/tabs/CHANGELOG.md">tabs</a> · <a href="https://github.com/luongnv89/rex-extensions/blob/1b96a4d/sshtab/CHANGELOG.md">sshtab</a></p>
+    <p class="meta">Full history: <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/github/CHANGELOG.md">github</a> · <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/mcc/CHANGELOG.md">mcc</a> · <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/sidebar/CHANGELOG.md">sidebar</a> · <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/themes/CHANGELOG.md">themes</a> · <a href="https://github.com/luongnv89/rex-extensions/blob/1b96a4d/tabs/CHANGELOG.md">tabs</a> · <a href="https://github.com/luongnv89/rex-extensions/blob/1b96a4d/sshtab/CHANGELOG.md">sshtab</a></p>
   </main>
   <footer class="foot">
     <a href="LICENSE">MIT © Luong NGUYEN</a>

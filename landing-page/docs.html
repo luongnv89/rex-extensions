@@ -45,7 +45,7 @@ node ~/.config/rex/rex-extensions/sidebar/install.js</code></pre>
     <p>Each one:</p>
     <ol>
       <li>adds three lines to <code>init.lua</code>: a comment, a <code>dofile</code> that loads the extension, and a <code>rex.bind</code> for its key;</li>
-      <li>checks the result with <code>rex config check</code>, and puts the old file back if the check fails;</li>
+      <li>checks the result with <code>rex config check</code>, and puts the old file back if the check fails, or says so if it can't;</li>
       <li>saves the old file as <code>init.lua.bak-rex-&lt;extension&gt;</code>;</li>
       <li>runs <code>rex config reload</code>, so the key works at once, with no restart.</li>
     </ol>

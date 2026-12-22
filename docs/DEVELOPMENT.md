@@ -15,7 +15,7 @@ How to work on the extensions: what you need, how to run the checks CI runs, how
 | Extension | Pattern | Files |
 | --- | --- | --- |
 | github | panel | `rex-github.lua`, `panel.js`, `profiles.cjs`, `install.js`, `docs/preview.svg` |
-| mcc | panel | `rex-mcc.lua`, `panel.js`, `install.js` |
+| mcc | panel | `rex-mcc.lua`, `panel.js`, `rex_mcc_block.lua`, `block-helper.js`, `install.js` |
 | sidebar | watcher | `rex-sidebar.lua`, `watcher.lua`, `lib.lua`, `install.js` |
 | themes | theme files | one Ghostty theme file per theme, `convert.js`, `install.js` (imports them with the app's `client.theme.import`; no `init.lua` lines) |
 
