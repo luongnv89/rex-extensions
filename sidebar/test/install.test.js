@@ -485,7 +485,7 @@ test("--remove puts back the names on every host its lines name, wherever and ho
     assert.doesNotMatch(s.read(), /dofile|rex\.bind|rex_sidebar/, options);
     const [here, ...rest] = s.calls().slice(seen);
     assert.match(here, WATCHER_RUN, options);
-    assert.deepEqual(rest.map((c) => c.replace(/ \S*watcher\.lua$/, "")), [...hosts, "config reload"], options);
+    assert.deepEqual(rest.map((c) => c.replace(/(?<= do) .*watcher\.lua$/, "")), [...hosts, "config reload"], options);
   }
 });
 
