@@ -4,7 +4,8 @@
 // oxlint-disable no-control-regex -- matching terminal escapes is on purpose here
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { spawn, spawnSync } = require("node:child_process");
+const { fork, spawn, spawnSync } = require("node:child_process");
+const { once } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -197,8 +198,7 @@ test("block-helper.js runs the real panel.js: details, look, refresh, toggle and
   assert.ok(log().includes("mcc usage --all --json-v2"));
 
   h.send({ id, type: "toggle" });
-  // With the machine's stats back in the title row: the panel then has nothing more to
-  // send for the toggle, and closing it mid-send would end it with an EPIPE instead.
+  // With the machine's stats back in the title row.
   const collapsed = await frame((lines) => /^ ▸ mcc usage .* mem [^—]/.test(lines[0]));
   assert.ok(!collapsed.lines.some((l) => l.includes("c collapse")), "a collapsed panel has no footer");
   assert.equal(fs.readFileSync(path.join(h.dir, "state", "rex-mcc", "collapsed"), "utf8"), "1");
@@ -210,6 +210,43 @@ test("block-helper.js runs the real panel.js: details, look, refresh, toggle and
   assert.equal(exit, "panel exit 0");
   assert.equal(await h.end(), 0);
 });
+
+// Holds the panel just before its first message with the key $HOLD_AT, telling the parent,
+// until the file `closed` is there: the panel can't see its channel close meanwhile.
+const HOLD = `
+const fs = require("node:fs"), path = require("node:path");
+const { send } = process, closed = path.join(__dirname, "closed");
+let held = false;
+if (send) process.send = (m, ...rest) => {
+  if (!held && process.env.HOLD_AT in m) {
+    held = true;
+    send.call(process, { held });
+    const idle = new Int32Array(new SharedArrayBuffer(4));
+    for (let i = 0; i < 1000 && !fs.existsSync(closed); i++) Atomics.wait(idle, 0, 0, 10);
+  }
+  return send.call(process, m, ...rest);
+};
+`;
+// Started as block-helper.js does it, but by the test, which so sees what the panel prints.
+for (const [key, what] of [["lines", "a frame"], ["call", "a call to Rex"]]) {
+  test(`the real panel.js ends cleanly when its block closes while it sends ${what}`, { timeout: 14000 }, async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rex-mcc-block-"));
+    const env = { ...process.env, REX_BLOCK: "block:panel", REX_SESSION: undefined, HOLD_AT: key, ...realPanel(dir) };
+    fs.writeFileSync(path.join(dir, "hold.js"), HOLD);
+    env.NODE_OPTIONS += ` --require ${JSON.stringify(path.join(dir, "hold.js"))}`;
+    const child = fork(path.join(ROOT, "panel.js"), ["--block"], { env, execArgv: [], stdio: ["ignore", "ignore", "pipe", "ipc"] });
+    // Not the child's `close`: Node doesn't emit it once the parent has disconnected.
+    const ended = Promise.all([once(child, "exit"), once(child.stderr, "close")]);
+    t.after(async () => { child.kill(); await ended; fs.rmSync(dir, { recursive: true, force: true }); });
+    let stderr = "";
+    child.stderr.on("data", (d) => { stderr += d; });
+    child.on("message", (m) => { if (m.held) child.disconnect(); });
+    child.on("disconnect", () => fs.writeFileSync(path.join(dir, "closed"), ""));
+    child.send({ type: "open", columns: 80, rows: 9 });
+    const [[code, signal]] = await ended;
+    assert.deepEqual({ code, signal, stderr }, { code: 0, signal: null, stderr: "" });
+  });
+}
 
 test("rex_mcc_block.lua", { skip: !LUA && "no Lua on PATH" }, () => {
   const r = spawnSync(LUA, [path.join(__dirname, "rex_mcc_block_spec.lua"), path.join(ROOT, "rex_mcc_block.lua")], { encoding: "utf8", timeout: 10000 });
