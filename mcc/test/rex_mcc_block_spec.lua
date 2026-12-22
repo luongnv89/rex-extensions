@@ -47,8 +47,8 @@ rex = {
       local h = { argv = argv, opts = opts, sent = {} }
       local co
       function h:write(s) self.sent[#self.sent + 1] = decode(s) end
-      function h:wait() co = coroutine.running(); coroutine.yield() end
-      function h:exit() self.done = true; queue[#queue + 1] = co end
+      function h:wait() if self.done then return end; co = coroutine.running(); coroutine.yield() end
+      function h:exit() self.done = true; if co then queue[#queue + 1] = co end end
       function h:close_stdin() self.closed = true; self:exit() end
       function h:say(m) opts.stdout(encode(m) .. "\n") end
       helpers[#helpers + 1] = h
@@ -63,6 +63,8 @@ local function make(id)
   local self = setmetatable({ id = id, state = {}, redraws = 0 }, { __index = function(_, k)
     if k == "after" then return function(b, _, fn) later(function() fn(b) end) end end
     if k == "redraw" then return function(b) b.redraws = b.redraws + 1 end end
+    -- Rex's own close(), which closes the pane and runs the type's close hook.
+    if k == "close" then return function(b) b.closes = (b.closes or 0) + 1; Type.close(b) end end
     return Type[k]
   end })
   self:create()
@@ -182,6 +184,85 @@ start_error = nil
 Type.keys.r(d)
 run()
 eq(#helpers, 4, "r tries again")
+
+-- The error screen's hints are buttons, and nothing else there is.
+local g = helpers[4]
+local function click(self, x, y) Type.on.mouse(self, { kind = "press", button = "left", x = x, y = y }) end
+for _, x in ipairs({ 2, 12 }) do
+  g:say({ id = "block:d", error = "Error: broke" })
+  eq(draw(d, 60, 9)[3], " r try again · q close", "the hints")
+  before = #g.sent
+  for _, at in ipairs({ { 1, 3 }, { 13, 3 }, { 15, 3 }, { 23, 3 }, { x, 2 }, { x, 4 } }) do click(d, at[1], at[2]) end
+  eq(#g.sent, before, "a click beside the hints does nothing")
+  eq(d.closes, nil, "and closes nothing")
+  click(d, x, 3)
+  eq(last(g).type, "open", "a click on r try again opens the panel, cell " .. x)
+end
+click(d, 16, 3)
+eq(last(g).type, "click", "with a panel, the same cells are the panel's")
+eq(d.closes, nil, "and don't close the block")
+
+-- The methods without a panel: refresh starts it again, and neither says it worked.
+g:say({ id = "block:d", error = "Error: broke" })
+before = #g.sent
+eq(Type.methods.toggle.run(d).ok, false, "toggle has no panel to reach")
+eq(#g.sent, before, "so it sends nothing")
+eq(Type.methods.refresh.run(d).ok, false, "nor has refresh")
+eq(last(g).type, "open", "but it opens the panel again")
+eq(Type.methods.toggle.run(d).ok, true, "and then toggle works")
+eq(last(g).type, "toggle", "and reaches it")
+
+-- Each way to close closes the pane, not only the panel behind it.
+local e = make("block:e")
+Type.keys.q(e)
+eq(e.closes, 1, "q closes the block")
+e = make("block:e")
+Type.keys["ctrl+c"](e)
+eq(e.closes, 1, "ctrl+c closes the block")
+e = make("block:e")
+g:say({ id = "block:e", quit = true })
+run()
+eq(e.closes, 1, "a panel that quit closes the block")
+for _, x in ipairs({ 16, 22 }) do
+  e = make("block:e")
+  g:say({ id = "block:e", error = "Error: broke" })
+  click(e, x, 3)
+  eq(e.closes, 1, "a click on q close closes the block, cell " .. x)
+end
+
+-- With no helper, refresh starts one.
+start_error = "not found"
+g:exit()
+run()
+eq(Type.methods.refresh.run(d).ok, false, "refresh without a helper")
+start_error = nil
+run()
+eq(#helpers, 5, "starts one")
+eq(last(helpers[5]).type, "open", "and it opens the panel")
+Type.close(d)
+run()
+
+-- The last block closes before the helper is up: while Rex reads the PATH, or starts node.
+for _, name in ipairs({ "login_path", "start" }) do
+  local real, f = rex.exec[name], make("block:f")
+  before = #helpers
+  rex.exec[name] = function(...)
+    rex.exec[name] = real
+    Type.close(f)
+    return real(...)
+  end
+  run()
+  eq(#helpers - before, name == "start" and 1 or 0, "helpers started when the block closes in " .. name)
+  local running = 0
+  for _, one in ipairs(helpers) do if not one.done then running = running + 1 end end
+  eq(running, 0, "no helper is left when the block closes in " .. name)
+  before = #helpers
+  f = make("block:f")
+  run()
+  eq(#helpers, before + 1, "and the next block gets one, after " .. name)
+  Type.close(f)
+  run()
+end
 
 if failures > 0 then
   io.stderr:write(string.format("%d of %d checks failed\n", failures, count))

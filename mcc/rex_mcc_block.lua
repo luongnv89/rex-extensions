@@ -89,18 +89,27 @@ local function redraw_all()
   for _, block in pairs(blocks) do block:redraw() end
 end
 
+-- Ends the helper. work() sees by `ended` that it didn't fail.
+local function stop()
+  ended = helper
+  helper:close_stdin()
+end
+
 -- Keeps block-helper.js running while a block is open. Rex ends a command with the
 -- callback that started it, so this callback waits for as long as the helper runs.
 local function work()
   local failures = 0
   while next(blocks) do
+    -- The last block can close during either wait: here, or while the helper starts.
+    local path = login_path()
+    if not next(blocks) then break end
     local started = rex.time.monotonic()
     local rest = "" -- output can stop anywhere in a line
     local complaint = ""
     local handle, err = rex.exec.start({ "node", HELPER }, {
       timeout = math.huge, -- in a plugin, Rex stops a command after 30 seconds otherwise
       stdin = true,
-      env = { PATH = login_path() },
+      env = { PATH = path },
       stdout = function(piece)
         rest = rest .. piece
         while true do
@@ -115,6 +124,7 @@ local function work()
     })
     if handle then
       helper, problem = handle, nil
+      if not next(blocks) then stop() end
       for _, block in pairs(blocks) do open(block) end
       redraw_all()
       handle:wait()
@@ -140,6 +150,18 @@ local function ensure_helper()
   rex.after(0, work)
 end
 
+-- Whether the block's panel is there to get a message.
+local function live(self) return helper ~= nil and not self.failed end
+
+-- Why the block shows an error instead of its panel, or nil.
+local function trouble(self) return self.failed or (not helper and problem) or nil end
+
+-- Starts a panel that failed again, and the helper when there's none.
+local function recover(self)
+  ensure_helper()
+  open(self)
+end
+
 -- ── Block ───────────────────────────────────────────────────────────────────
 
 function Usage:create()
@@ -150,10 +172,7 @@ end
 function Usage:close()
   send(self, { type = "close" })
   blocks[self.id] = nil
-  if not next(blocks) and helper then
-    ended = helper
-    helper:close_stdin()
-  end
+  if not next(blocks) and helper then stop() end
 end
 
 -- The styles of panel.js's SGR codes.
@@ -182,11 +201,11 @@ function Usage:draw(frame)
     self.columns, self.rows = frame.width, frame.height
     if first then open(self) else send(self, { type = "resize", columns = self.columns, rows = self.rows }) end
   end
-  local why = self.failed or (not helper and problem)
+  local why = trouble(self)
   if why then
     frame:print(1, 1, style("1")(" mcc usage"))
     frame:print(1, 2, " ", style("31")(why))
-    frame:print(1, 3, style("90")(" r try again · q close"))
+    frame:print(1, 3, style("90")(" r try again · q close")) -- Usage.on.mouse knows where these are
     return
   end
   if not self.lines then
@@ -210,9 +229,8 @@ local KEYS = {
 }
 for name, key in pairs(KEYS) do
   Usage.keys[name] = function(self)
-    if name == "r" and (self.failed or not helper) then
-      ensure_helper()
-      open(self)
+    if name == "r" and not live(self) then
+      recover(self)
     else
       send(self, { type = "key", key = key })
     end
@@ -226,6 +244,12 @@ Usage.on.mouse = function(self, event)
   if event.kind == "wheel" then
     if event.dy and event.dy ~= 0 then send(self, { type = "wheel", dy = event.dy }) end
   elseif event.kind == "press" and event.button == "left" then
+    if trouble(self) then
+      -- No panel to click on: only the two keys the error names, by their cells.
+      if event.y == 3 and event.x >= 2 and event.x <= 12 then Usage.keys.r(self)
+      elseif event.y == 3 and event.x >= 16 and event.x <= 22 then Usage.keys.q(self) end
+      return
+    end
     send(self, { type = "click", x = event.x - 1, y = event.y - 1 })
   end
 end
@@ -245,15 +269,24 @@ for _, event in ipairs({ "session_view_changed", "terminal.pwd_changed", "termin
 end
 
 -- ── Methods ─────────────────────────────────────────────────────────────────
--- For `rex block call`, other blocks, and the command palette.
+-- For `rex block call`, other blocks, and the command palette. `ok` says whether there
+-- was a panel to do it: a refresh without one only starts it again, as the r key does.
 
 Usage.methods.refresh = {
   title = "Refresh mcc Usage",
   description = "Look every account's usage up live, as the panel's refresh button does.",
-  run = function(self) send(self, { type = "refresh" }); return { ok = helper ~= nil } end,
+  run = function(self)
+    local ok = live(self)
+    if ok then send(self, { type = "refresh" }) else recover(self) end
+    return { ok = ok }
+  end,
 }
 Usage.methods.toggle = {
   title = "Collapse or Expand mcc Usage",
   description = "Collapse the panel to its title row, or expand it.",
-  run = function(self) send(self, { type = "toggle" }); return { ok = helper ~= nil } end,
+  run = function(self)
+    local ok = live(self)
+    if ok then send(self, { type = "toggle" }) end
+    return { ok = ok }
+  end,
 }

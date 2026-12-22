@@ -86,6 +86,16 @@ test("block loads the module and binds the key; removeBlock takes exactly it out
   // The panel's options go with it, wherever they sit above the dofile.
   const [marker, ...rest] = text.trimStart().split("\n");
   assert.equal(removeBlock(`a\n\n${marker}\nrex_mcc = { block = true }\n${rest.join("\n")}b\n`), "a\nb\n");
+  // On several lines too, however its braces fall; the ones in strings and comments don't count.
+  for (const options of [
+    "rex_mcc = {\n  block = true,\n}",
+    "rex_mcc =\n{\n  block = true, -- not the end: }\n  a = { b = { 1 } },\n  c = \"}\\\"}\", d = '}',\n  --[[ }\n  } ]]\n  e = [=[ }\n ]] } ]=],\n}",
+    "rex_mcc = { block = true, -- {\n}",
+    "rex_mcc = mine",
+  ]) assert.equal(removeBlock(`a\n\n${marker}\n${options}\n${rest.join("\n")}b = {\n}\n`), "a\nb = {\n}\n", options);
+  // One that is never closed has no end to cut at: nothing goes.
+  const open = `a\n\n${marker}\nrex_mcc = {\n  block = true,\n${rest.join("\n")}b\n`;
+  assert.equal(removeBlock(open), open);
   assert.ok(loadsModule("dofile('/elsewhere/rex-mcc.lua')"));
   assert.ok(!loadsModule('-- dofile("/p/rex-mcc.lua")'));
 });
@@ -176,6 +186,25 @@ test("--remove takes the panel out again and keeps the rest", (t) => {
   assert.match(r.stdout, /Took the panel out of/);
   assert.equal(s.read(), "-- mine\n");
   assert.match(s.run(["--remove"]).stdout, /isn't in/);
+});
+
+test("--remove takes a rex_mcc table on several lines out, and says so when it can't", (t) => {
+  const s = sandbox(t);
+  const installed = (options) => `-- mine\n${block("cmd+shift+u", MODULE).replace("\ndofile", () => `\n${options}\ndofile`)}local x = 1\n`;
+  s.write(installed("rex_mcc = {\n  block = true,\n}"));
+  let r = s.run(["--remove"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(s.read(), "-- mine\nlocal x = 1\n");
+  fs.rmSync(`${s.file}.bak-rex-mcc`);
+  fs.writeFileSync(path.join(s.dir, "rex.log"), "");
+  const broken = installed("rex_mcc = {\n  block = true,");
+  s.write(broken);
+  r = s.run(["--remove"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /Not removed: can't tell where the panel's lines in .* end/);
+  assert.equal(s.read(), broken);
+  assert.ok(!fs.existsSync(`${s.file}.bak-rex-mcc`), "nothing changed, so nothing to back up");
+  assert.deepEqual(s.calls(), []);
 });
 
 test("without rex, nothing is written", (t) => {
