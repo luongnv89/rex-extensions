@@ -48,8 +48,12 @@ const block = (key, module = MODULE, hosts = []) =>
 // Whether a config still loads the retired tabs extension, which names the same tabs.
 const loadsTabs = (config) => /^\s*dofile\s*\(?\s*["'][^"'\n]*rex-tabs\.lua["']/m.test(config);
 
+// Whether a statement loads rex-sidebar.lua: it has both a dofile and a string ending in the
+// file's name, so a path put together in Lua counts and a comment doesn't.
+const isLoad = ({ code }) => code.includes("dofile") && code.some((t) => /^["'[].*rex-sidebar\.lua["'\]]/s.test(t));
+
 // Whether a config already loads rex-sidebar.lua.
-const loadsModule = (config) => /^\s*dofile\s*\(?\s*["'][^"'\n]*rex-sidebar\.lua["']/m.test(config);
+const loadsModule = (config) => statements(config).some(isLoad);
 
 // Lua's tokens, as far as cutting a config into statements needs them. "open" is a string
 // that is never closed: it takes the rest of the file, as an unclosed long comment does.
@@ -181,7 +185,7 @@ function isHostsLine(statement) {
 // that has no effect: below the dofile, or in a block the dofile isn't in.
 function findHosts(config) {
   const all = statements(config);
-  const load = all.findLastIndex(({ code }) => code.includes("dofile") && code.some((t) => /^["'[].*rex-sidebar\.lua["'\]]/s.test(t)));
+  const load = all.findLastIndex(isLoad);
   if (load < 0) return { all, hosts: [] };
   // The blocks each statement is in, outermost first.
   const open = [];

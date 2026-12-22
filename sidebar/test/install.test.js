@@ -107,6 +107,25 @@ test("block loads the module and binds the key; removeBlock takes exactly it out
   assert.ok(!loadsModule('-- dofile("/p/rex-sidebar.lua")'));
 });
 
+test("loadsModule sees the extension however its path is written, and not in a comment or a string", () => {
+  for (const config of [
+    'local dir = "/p"\ndofile(dir .. "/rex-sidebar.lua")\n',
+    'dofile(os.getenv("HOME") .. "/p/rex-sidebar.lua") -- mine\n',
+    "dofile(\n  dir ..\n  '/rex-sidebar.lua'\n)\n",
+    "dofile [[/p/rex-sidebar.lua]]\n",
+    'pcall(dofile, "/p/rex-sidebar.lua")\n',
+    'if work then dofile(dir .. "/rex-sidebar.lua") end\n',
+  ]) assert.ok(loadsModule(config), config);
+  for (const config of [
+    '-- dofile(dir .. "/rex-sidebar.lua")\n',
+    'dofile("/p/other.lua") -- not "/p/rex-sidebar.lua"\n',
+    '--[[\ndofile("/p/rex-sidebar.lua")\n]]\n',
+    'notes = [[\ndofile("/p/rex-sidebar.lua")\n]]\n',
+    'dofile("/p/other.lua")\nprint("rex-sidebar.lua")\n',
+    'dofile(dir .. "/rex-sidebar.lua.bak")\n',
+  ]) assert.ok(!loadsModule(config), config);
+});
+
 test("pickKey: the asked key when free, else the first free candidate", () => {
   assert.equal(pickKey(new Set(), undefined), CANDIDATES[0]);
   assert.equal(pickKey(new Set([CANDIDATES[0]]), undefined), CANDIDATES[1]);
@@ -595,6 +614,81 @@ test("--host and --no-host change nothing and name the line when the hosts are s
       assert.ok(!fs.existsSync(`${s.file}.bak-rex-sidebar`), "nothing changed, so nothing to back up");
       assert.deepEqual(s.calls(), []);
     }
+  }
+});
+
+// The extension loaded through a path built in Lua, with a key of the user's own.
+const BUILT = 'local dir = "/p"\ndofile(dir .. "/rex-sidebar.lua")\nrex.bind("cmd+j", "sidebar_labels")\n';
+
+test("a config that loads the extension through a path built in Lua isn't given it again", (t) => {
+  const s = sandbox(t);
+  s.write(BUILT);
+  for (const [args, status, says] of [
+    [[], 0, /^The sidebar extension is already in /],
+    [["ctrl+alt+p"], 0, /^The sidebar extension is already in /],
+    [["--host", "devbox"], 1, /^Not changed: .* loads the extension without install\.js's comment line\. Add this before its dofile: rex_sidebar = \{ hosts = \{ "devbox" \} \}\n$/],
+    [["--no-host", "devbox"], 0, /^Labelling this machine's tabs only\n$/],
+  ]) {
+    const r = s.run(args);
+    assert.equal(r.status, status, r.stdout + r.stderr);
+    assert.match(r.stdout, says);
+    assert.equal(s.read(), BUILT, args.join(" "));
+    assert.ok(!fs.existsSync(`${s.file}.bak-rex-sidebar`), "nothing changed, so nothing to back up");
+  }
+});
+
+test("--host and --no-host change the hosts above a dofile whose path is built in Lua", (t) => {
+  const s = sandbox(t);
+  const config = (hosts) => `local dir = "/p"\n${MARK}${hosts}dofile(dir .. "/rex-sidebar.lua")\n${BIND}`;
+  s.write(config(""));
+  let r = s.run(["--host", "devbox"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(s.read(), config('rex_sidebar = { hosts = { "devbox" } }\n'));
+  r = s.run(["--no-host", "devbox"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(s.read(), config(""));
+  assert.match(s.calls().at(-1), DEVBOX_RUN, "devbox's names were not put back");
+});
+
+test("--remove takes out a dofile whose path is built in Lua, or refuses with the labels still on", (t) => {
+  const s = sandbox(t);
+  s.write(BUILT);
+  let r = s.run(["--remove"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Took the sidebar extension out of/);
+  assert.equal(s.read(), 'local dir = "/p"\n');
+  fs.rmSync(s.state, { recursive: true });
+  const seen = s.calls().length;
+  const shared = 'local dir = "/p"\nif work then dofile(dir .. "/rex-sidebar.lua") end\n';
+  s.write(shared);
+  r = s.run(["--remove"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /^Not removed: can't tell where .*: see line 2,/);
+  assert.equal(s.read(), shared);
+  assert.ok(!fs.existsSync(s.state), "the watcher was told to stop");
+  assert.equal(s.calls().length, seen);
+});
+
+test("a config that only mentions the extension in a comment gets it installed", (t) => {
+  const s = sandbox(t);
+  for (const mine of [
+    '-- dofile(dir .. "/rex-sidebar.lua")\n',
+    '-- dofile("/p/rex-sidebar.lua")\n',
+    '--[[\ndofile("/p/rex-sidebar.lua")\n]]\n',
+    '--[==[ café\ndofile(dir .. "/rex-sidebar.lua")\n]==]\nlocal x = 1\n',
+  ]) {
+    for (const [args, hosts] of [[[], []], [["--host", "devbox"], ["devbox"]]]) {
+      s.write(mine);
+      const r = s.run(args);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.match(r.stdout, /^Sidebar labels on/, mine);
+      assert.equal(s.read(), mine + block("cmd+shift+l", MODULE, hosts));
+    }
+    s.write(mine);
+    const none = s.run(["--no-host", "devbox"]);
+    assert.equal(none.status, 1);
+    assert.match(none.stdout, /^The sidebar extension isn't in /);
+    assert.equal(s.read(), mine);
   }
 });
 
