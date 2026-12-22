@@ -15,7 +15,7 @@ const MODULE = path.join(__dirname, "..", "rex-sidebar.lua");
 // FAKE_REX_REJECT_IF when that is set; `do` answers the key query
 // install.js sends, writing keys as Rex does (modifiers sorted, so "cmd+shift+l"
 // and "shift+cmd+l" match), and does nothing for the watcher's restore run;
-// `config reload` is logged.
+// `config reload` is logged, and whether the labels were off then goes to FAKE_REX_LOG.reloads.
 const FAKE = `#!/usr/bin/env node
 const fs = require("node:fs");
 let args = process.argv.slice(2);
@@ -30,6 +30,7 @@ if (args[0] === "do" && args[1].endsWith("watcher.lua")) {
   if (process.env.FAKE_REX_DOWN === (host || "here")) { process.stderr.write("Error: no server\\n"); process.exit(1); }
   process.exit(0);
 }
+if (args[0] === "config" && args[1] === "reload") fs.appendFileSync(process.env.FAKE_REX_LOG + ".reloads", fs.existsSync(process.env.REX_SIDEBAR_STATE + "/off") ? "off\\n" : "on\\n");
 const norm = (k) => { const p = k.split("+"); return [...p.slice(0, -1).sort(), p.at(-1)].join("+"); };
 if (args[0] === "config" && args[1] === "check") {
   const text = fs.readFileSync(args[2], "utf8");
@@ -69,7 +70,10 @@ function sandbox(t) {
   const read = () => fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
   const write = (text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
   const calls = () => fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
-  return { dir, file, state, run, read, write, calls };
+  const isOff = () => fs.existsSync(path.join(state, "off"));
+  // For each config reload, "off" or "on": what a watcher started by it would find.
+  const reloads = () => fs.existsSync(`${log}.reloads`) ? fs.readFileSync(`${log}.reloads`, "utf8").trim().split("\n") : [];
+  return { dir, file, state, run, read, write, calls, isOff, reloads };
 }
 
 test("configPath: REX_CONFIG, else XDG_CONFIG_HOME, else ~/.config", () => {
@@ -552,6 +556,62 @@ test("--remove keeps lines added to its block too when a host's names can't be p
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(s.calls().at(-2), DEVBOX_RUN);
   assert.equal(s.read(), "-- mine\n\n-- my hosts\n\n");
+});
+
+// Each way --remove can keep the extension once it has told the watcher to stop: what to
+// break, the environment that breaks it, and what it says.
+const KEPT = [
+  ["a host is unreachable", () => {}, { FAKE_REX_DOWN: "devbox" }, ["--remove"], /^Not removed: can't put the tabs' names back: devbox: no server\n/],
+  ["this machine's server is down", () => {}, { FAKE_REX_DOWN: "here" }, ["--remove"], /^Not removed: can't put the tabs' names back: no server\n/],
+  ["the owner token can't be written", (s) => fs.mkdirSync(path.join(s.state, "owner"), { recursive: true }), {}, ["--remove"], /^Not removed: can't put the tabs' names back: EISDIR/],
+  ["init.lua can't be backed up", (s) => fs.mkdirSync(`${s.file}.bak-rex-sidebar`), {}, ["--remove"], /^Not removed: can't write .*init\.lua: EISDIR/],
+  ["init.lua can't be backed up, with --force", (s) => fs.mkdirSync(`${s.file}.bak-rex-sidebar`), { FAKE_REX_DOWN: "devbox" }, ["--remove", "--force"], /^Not removed: can't write .*init\.lua: EISDIR/],
+];
+const WITH_HOST = `-- mine\n\n${MARK}rex_sidebar = { hosts = { "devbox" } }\n${LOAD}${BIND}`;
+
+test("--remove turns the labels on again when it keeps the extension", (t) => {
+  for (const [name, breakIt, env, args, says] of KEPT) {
+    const s = sandbox(t);
+    s.write(WITH_HOST);
+    breakIt(s);
+    const r = s.run(args, env);
+    assert.equal(r.status, 1, name);
+    assert.match(r.stdout, says, name);
+    assert.equal(r.stderr, "", name);
+    assert.equal(s.read(), WITH_HOST, name);
+    assert.ok(!s.isOff(), `${name}: the labels were left off`);
+    // The watcher has gone, so only a reload that finds no off file starts one again.
+    assert.equal(s.calls().at(-1), "config reload", name);
+    assert.deepEqual(s.reloads(), ["on"], name);
+  }
+});
+
+test("--remove leaves labels you had turned off that way when it keeps the extension", (t) => {
+  for (const [name, breakIt, env, args, says] of KEPT) {
+    const s = sandbox(t);
+    s.write(WITH_HOST);
+    fs.mkdirSync(s.state);
+    fs.writeFileSync(path.join(s.state, "off"), "");
+    breakIt(s);
+    const r = s.run(args, env);
+    assert.equal(r.status, 1, name);
+    assert.match(r.stdout, says, name);
+    assert.equal(s.read(), WITH_HOST, name);
+    assert.ok(s.isOff(), `${name}: the labels were turned on`);
+    assert.deepEqual(s.reloads(), [], name);
+  }
+});
+
+test("a --remove that works stops the labels, with or without --force", (t) => {
+  for (const [args, env] of [[["--remove"], {}], [["--remove", "--force"], {}], [["--remove", "--force"], { FAKE_REX_DOWN: "devbox" }]]) {
+    const s = sandbox(t);
+    s.write(WITH_HOST);
+    const r = s.run(args, env);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(s.read(), "-- mine\n");
+    assert.ok(s.isOff(), "the labels were left on");
+    assert.deepEqual(s.reloads(), ["off"], "the reload could start a watcher");
+  }
 });
 
 test("--host and --no-host change the hosts line wherever it is among the extension's lines", (t) => {
