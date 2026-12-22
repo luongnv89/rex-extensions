@@ -151,7 +151,7 @@ eq(last(h).result.rows, 9, "so its size is the one it was drawn at")
 
 -- A panel that crashed says why, and r starts it again.
 h:say({ id = "block:a", error = "Error: broke" })
-eq(draw(a, 60, 9)[2], " Error: broke", "a crash is shown")
+eq(draw(a, 60, 9)[3], " Error: broke", "a crash is shown")
 Type.keys.r(a)
 eq(last(h).type, "open", "r opens it again")
 eq(last(h).details, true, "in the view it had")
@@ -179,7 +179,7 @@ start_error = "not found"
 local d = make("block:d")
 draw(d, 60, 9)
 run()
-eq(draw(d, 60, 9)[2], " can't run node: not found", "why there's no panel")
+eq(draw(d, 60, 9)[3], " can't run node: not found", "why there's no panel")
 start_error = nil
 Type.keys.r(d)
 run()
@@ -190,17 +190,44 @@ local g = helpers[4]
 local function click(self, x, y) Type.on.mouse(self, { kind = "press", button = "left", x = x, y = y }) end
 for _, x in ipairs({ 2, 12 }) do
   g:say({ id = "block:d", error = "Error: broke" })
-  eq(draw(d, 60, 9)[3], " r try again · q close", "the hints")
+  eq(draw(d, 60, 9)[2], " r try again · q close", "the hints")
   before = #g.sent
-  for _, at in ipairs({ { 1, 3 }, { 13, 3 }, { 15, 3 }, { 23, 3 }, { x, 2 }, { x, 4 } }) do click(d, at[1], at[2]) end
+  for _, at in ipairs({ { 1, 2 }, { 13, 2 }, { 15, 2 }, { 23, 2 }, { x, 1 }, { x, 3 } }) do click(d, at[1], at[2]) end
   eq(#g.sent, before, "a click beside the hints does nothing")
   eq(d.closes, nil, "and closes nothing")
-  click(d, x, 3)
+  click(d, x, 2)
   eq(last(g).type, "open", "a click on r try again opens the panel, cell " .. x)
 end
-click(d, 16, 3)
+click(d, 16, 2)
 eq(last(g).type, "click", "with a panel, the same cells are the panel's")
 eq(d.closes, nil, "and don't close the block")
+
+-- A long reason is wrapped to the pane, whole, between characters; a short pane shows what fits.
+for _, why in ipairs({
+  "Error: Cannot find module '/Users/you/.config/rex/rex-extensions/mcc/panel.js'",
+  "Error: " .. ("é"):rep(80),
+}) do
+  g:say({ id = "block:d", error = why })
+  local out, text, widest, split = draw(d, 36, 9), "", 0, false
+  for y = 3, 9 do
+    local row = out[y] or ""
+    text = text .. row
+    widest = math.max(widest, #row:gsub("[\128-\191]", ""))
+    split = split or row:find("^ [\128-\191]") ~= nil
+  end
+  eq(text:gsub(" ", ""), (why:gsub(" ", "")), "the whole reason is there")
+  eq(widest <= 36, true, "no row is wider than the pane")
+  eq(split, false, "no character is cut in two")
+  eq(out[2], " r try again · q close", "the hints keep their row")
+  for height = 1, 4 do
+    local lowest = 0
+    for y in pairs(draw(d, 36, height)) do lowest = math.max(lowest, y) end
+    eq(lowest, height, "nothing is drawn below a pane " .. height .. " high")
+  end
+end
+g:say({ id = "block:d", error = "Error: Cannot find module 'x'" })
+eq(draw(d, 27, 9)[3], " Error: Cannot find module", "a row is cut at a space, which can be just past it")
+eq(draw(d, 27, 9)[4], " 'x'", "and the next starts with the word")
 
 -- The methods without a panel: refresh starts it again, and neither says it worked.
 g:say({ id = "block:d", error = "Error: broke" })
@@ -226,7 +253,7 @@ eq(e.closes, 1, "a panel that quit closes the block")
 for _, x in ipairs({ 16, 22 }) do
   e = make("block:e")
   g:say({ id = "block:e", error = "Error: broke" })
-  click(e, x, 3)
+  click(e, x, 2)
   eq(e.closes, 1, "a click on q close closes the block, cell " .. x)
 end
 

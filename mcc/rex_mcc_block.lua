@@ -195,6 +195,24 @@ local function style(codes)
   return styles[codes]
 end
 
+-- The rows `text` takes at `width` characters: cut at a space when a row has one, else
+-- anywhere, as in a long path.
+local function wrap(text, width)
+  local chars, rows, first = {}, {}, 1
+  for char in text:gmatch(".[\128-\191]*") do chars[#chars + 1] = char end -- whole UTF-8 characters
+  while first <= #chars do
+    local last = math.min(first + math.max(width, 1) - 1, #chars)
+    if last < #chars then
+      for i = last + 1, first + 1, -1 do
+        if chars[i] == " " then last = i; break end
+      end
+    end
+    rows[#rows + 1] = table.concat(chars, "", first, last):gsub(" $", "")
+    first = last + 1
+  end
+  return rows
+end
+
 function Usage:draw(frame)
   if frame.width ~= self.columns or frame.height ~= self.rows then
     local first = not self.columns
@@ -204,8 +222,12 @@ function Usage:draw(frame)
   local why = trouble(self)
   if why then
     frame:print(1, 1, style("1")(" mcc usage"))
-    frame:print(1, 2, " ", style("31")(why))
-    frame:print(1, 3, style("90")(" r try again · q close")) -- Usage.on.mouse knows where these are
+    -- Above the reason, so a long one never pushes them out. Usage.on.mouse knows where they are.
+    if frame.height >= 2 then frame:print(1, 2, style("90")(" r try again · q close")) end
+    for i, row in ipairs(wrap(why, frame.width - 1)) do
+      if i + 2 > frame.height then break end
+      frame:print(1, i + 2, " ", style("31")(row))
+    end
     return
   end
   if not self.lines then
@@ -246,8 +268,8 @@ Usage.on.mouse = function(self, event)
   elseif event.kind == "press" and event.button == "left" then
     if trouble(self) then
       -- No panel to click on: only the two keys the error names, by their cells.
-      if event.y == 3 and event.x >= 2 and event.x <= 12 then Usage.keys.r(self)
-      elseif event.y == 3 and event.x >= 16 and event.x <= 22 then Usage.keys.q(self) end
+      if event.y == 2 and event.x >= 2 and event.x <= 12 then Usage.keys.r(self)
+      elseif event.y == 2 and event.x >= 16 and event.x <= 22 then Usage.keys.q(self) end
       return
     end
     send(self, { type = "click", x = event.x - 1, y = event.y - 1 })
