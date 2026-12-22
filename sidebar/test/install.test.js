@@ -348,6 +348,193 @@ test("--remove puts every host's names back, and --force leaves an unreachable o
   assert.equal(s.read(), "-- mine\n");
 });
 
+// The lines install.js writes, in one place so each case below only says what was added to them.
+const MARK = `${MARKER} (https://example.test)\n`;
+const LOAD = 'dofile("/p/rex-sidebar.lua")\n';
+const BIND = 'rex.bind("cmd+shift+l", "sidebar_labels")\n';
+
+test("removeBlock takes the extension out whole, whatever was added around its lines", () => {
+  for (const [name, config, expected] of [
+    ["a blank line", `a()\n\n${MARK}\n${LOAD}\n${BIND}b()\n`, "a()\n\n\nb()\n"],
+    ["a comment", `a()\n\n${MARK}-- café: "my" options\n${LOAD}${BIND}b()\n`, "a()\n-- café: \"my\" options\nb()\n"],
+    ["a field", `a()\n\n${MARK}rex_sidebar.block = true\n${LOAD}${BIND}b()\n`, "a()\nb()\n"],
+    ["a table, then its fields", `${MARK}rex_sidebar = {}\nrex_sidebar.block = true\nrex_sidebar["a b"] = 1; -- why\n${LOAD}${BIND}b()\n`, "b()\n"],
+    ["a field below the bind", `${MARK}${LOAD}${BIND}rex_sidebar.block = true\nb()\n`, "b()\n"],
+    ["a field's value on several lines", `${MARK}rex_sidebar.sizes = {\n  1, -- }\n  "}",\n}\nrex_sidebar.wide = one\n  -- or else\n  or two and\n  three\n${LOAD}${BIND}b()\n`, "b()\n"],
+    ["options above the marker", `rex_sidebar = { block = true }\n\n${MARK}${LOAD}${BIND}b()\n`, "b()\n"],
+    ["your lines between them", `a()\n\n${MARK}local x = 1\n${LOAD}order = 2\n${BIND}rex.bind("cmd+k", "pane.split.right")\n`, 'a()\nlocal x = 1\norder = 2\nrex.bind("cmd+k", "pane.split.right")\n'],
+    ["comments and strings of yours that name it", `--[[\n${MARK}${LOAD}${BIND}]]\nnotes = [==[\nrex_sidebar = {}\n]==]\n${MARK}${LOAD}${BIND}`, `--[[\n${MARK}${LOAD}${BIND}]]\nnotes = [==[\nrex_sidebar = {}\n]==]\n`],
+    ["CRLF", `a()\n\n${MARK}-- mine\nrex_sidebar = {\n  block = true,\n}\n\n${LOAD}${BIND}s = "x\\\ny"\n`.replace(/\n/g, "\r\n"), 'a()\r\n-- mine\r\n\r\ns = "x\\\r\ny"\r\n'],
+    ["no newline at the end", `a()\n${MARK}${LOAD}\n${BIND.trimEnd()}`, "a()\n\n"],
+    ["a path put together", `${MARK}\ndofile(os.getenv("HOME") .. "/x/rex-sidebar.lua")\n${BIND}b()\n`, "\nb()\n"],
+    ["a call without parentheses", `${MARK}\ndofile '/x/rex-sidebar.lua'\n${BIND}b()\n`, "\nb()\n"],
+    ["a path with Lua's own characters", `${MARK}\ndofile(${luaString("/a--b;'c\"d)/rex-sidebar.lua")})\n${BIND}b()\n`, "\nb()\n"],
+    ["no marker", `a()\n${LOAD}${BIND}b()\n`, "a()\nb()\n"],
+  ]) assert.equal(removeBlock(config), expected, name);
+});
+
+test("removeBlock changes nothing when the extension shares a statement with something else", () => {
+  for (const lines of [
+    'if work then dofile("/p/rex-sidebar.lua") end\n',
+    'pcall(dofile, "/p/rex-sidebar.lua")\n',
+    'pcall(function()\n  dofile("/p/rex-sidebar.lua")\nend)\n',
+    'local ok =\n  dofile("/p/rex-sidebar.lua")\n',
+    'dofile("/p/rex-sidebar.lua"); other()\n',
+    'dofile("/p/rex-sidebar.lua") other()\n',
+    `${LOAD}rex_sidebar = {}; other()\n`,
+    `${LOAD}rex_sidebar = {} other()\n`,
+    `${LOAD}rex_sidebar = {} (other or print)()\n`,
+    `${LOAD}rex_sidebar, x = {}, 1\n`,
+    `${LOAD}rex_sidebar.name = function(n)\n  return n\nend\n`,
+    `${LOAD}local rex_sidebar = {}\n`,
+    `${LOAD}print(rex_sidebar.block)\n`,
+    `${LOAD}mine = {\n  rex_sidebar = 1,\n}\n`,
+    `${LOAD}rex.bind("cmd+j", function() other() rex.run("sidebar_labels") end)\n`,
+    `${LOAD}s = "never closed\n`,
+    `${LOAD}s = [[never closed\n`,
+  ]) {
+    const config = `a()\n\n${MARK}${lines}${BIND}b()\n`;
+    assert.equal(removeBlock(config), config, lines);
+  }
+});
+
+test("--remove leaves nothing of the extension when lines were added to its block", (t) => {
+  const s = sandbox(t);
+  const [, marker, load, bind] = block("cmd+shift+l", MODULE).split("\n");
+  for (const [added, kept] of [
+    ["", "\n"],
+    ["-- my options", "-- my options\n"],
+    ["rex_sidebar.block = true", ""],
+    ["rex_sidebar = {}\nrex_sidebar.block = true", ""],
+    ["local y = 2", "local y = 2\n"],
+  ]) {
+    const config = `-- mine\n\n${marker}\n${added}\n${load}\n${bind}\nlocal x = 1\n`;
+    s.write(config);
+    const r = s.run(["--remove"]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /Took the sidebar extension out of/);
+    assert.equal(s.read(), `-- mine\n${kept}local x = 1\n`, added);
+    assert.equal(fs.readFileSync(`${s.file}.bak-rex-sidebar`, "utf8"), config);
+    assert.match(s.run(["--remove"]).stdout, /isn't in/);
+  }
+});
+
+test("--remove changes nothing and names the line when it can't take the extension out", (t) => {
+  const s = sandbox(t);
+  for (const [config, line] of [
+    [`-- mine\n\n${MARK}if work then dofile("/p/rex-sidebar.lua") end\n${BIND}`, 4],
+    [`-- mine\n\n${MARK}${LOAD}\n${BIND.trimEnd()}; other()\n`, 6],
+    [`${MARK}rex_sidebar = {\n  block = true,\n}\npcall(function()\n  dofile("/p/rex-sidebar.lua")\nend)\n${BIND}`, 5],
+    [`${MARK}${LOAD}${BIND}print(rex_sidebar.block)\n`.replace(/\n/g, "\r\n"), 4],
+  ]) {
+    s.write(config);
+    const r = s.run(["--remove"]);
+    assert.equal(r.status, 1, config);
+    assert.equal(r.stdout, `Not removed: can't tell where the extension's lines in ${s.file} start and end: see line ${line}, then take it out by hand\n`);
+    assert.equal(s.read(), config);
+    assert.ok(!fs.existsSync(`${s.file}.bak-rex-sidebar`), "nothing changed, so nothing to back up");
+    assert.ok(!fs.existsSync(s.state), "the watcher was told to stop");
+    assert.deepEqual(s.calls(), []);
+  }
+});
+
+test("--remove takes out what an earlier one left behind, and says when there's nothing", (t) => {
+  const s = sandbox(t);
+  s.write(`-- mine\n\n${LOAD}${BIND}`);
+  const r = s.run(["--remove"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Took the sidebar extension out of/);
+  assert.equal(s.read(), "-- mine\n\n");
+  assert.match(s.calls()[0], /^do .*watcher\.lua$/, "labels were not restored");
+  fs.rmSync(s.state, { recursive: true });
+  const seen = s.calls().length;
+  fs.rmSync(`${s.file}.bak-rex-sidebar`);
+  for (const config of ["-- mine\n", '-- dofile("/p/rex-sidebar.lua") was here\nlocal x = 1\n']) {
+    s.write(config);
+    const none = s.run(["--remove"]);
+    assert.equal(none.status, 0);
+    assert.match(none.stdout, /The sidebar extension isn't in /);
+    assert.equal(s.read(), config);
+    assert.ok(!fs.existsSync(`${s.file}.bak-rex-sidebar`));
+    assert.ok(!fs.existsSync(s.state), "the watcher was told to stop");
+    assert.equal(s.calls().length, seen);
+  }
+});
+
+const WATCHER_RUN = /^do .*watcher\.lua$/;
+const DEVBOX_RUN = /^-S devbox do .*watcher\.lua$/;
+
+test("--remove puts back the names on every host its lines name, wherever and however they name it", (t) => {
+  const s = sandbox(t);
+  const DEVBOX = "-S devbox do", GPU = '-S g"pu do';
+  for (const [options, hosts] of [
+    ['\nrex_sidebar = { hosts = { "devbox" } }', [DEVBOX]],
+    ['-- my hosts\nrex_sidebar = { hosts = { "devbox" } }', [DEVBOX]],
+    ['rex_sidebar = {\n  hosts = {\n    "devbox", -- "not this"\n    \'g"pu\',\n  },\n  other = { hosts = { "nor this" } },\n}', [DEVBOX, GPU]],
+    ['rex_sidebar = { other = 1; ["hosts"] = { "g\\"pu" } };', [GPU]],
+    ['rex_sidebar = {}\nrex_sidebar.hosts = { "devbox", \'g"pu\' }', [DEVBOX, GPU]],
+    ['rex_sidebar = rex_sidebar or {}\nrex_sidebar["hosts"] = { "devbox" }', [DEVBOX]],
+    ['rex_sidebar = { hosts = { "devbox" } }\nrex_sidebar.hosts = { "devbox", "g\\"pu" }', [DEVBOX, GPU]],
+    ['rex_sidebar = rex_sidebar or {}', []],
+    ['rex_sidebar = { "devbox", other = list }\nrex_sidebar.name = list\nrex_sidebar.hosts = nil', []],
+  ]) {
+    s.write(`-- mine\n\n${MARK}${options}\n${LOAD}${BIND}`);
+    const seen = s.calls().length;
+    const r = s.run(["--remove"]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.doesNotMatch(s.read(), /dofile|rex\.bind|rex_sidebar/, options);
+    const [here, ...rest] = s.calls().slice(seen);
+    assert.match(here, WATCHER_RUN, options);
+    assert.deepEqual(rest.map((c) => c.replace(/ \S*watcher\.lua$/, "")), [...hosts, "config reload"], options);
+  }
+});
+
+test("--remove refuses hosts it can't read before it does anything, and --force removes them", (t) => {
+  for (const options of [
+    "rex_sidebar = { hosts = list }",
+    'rex_sidebar = { hosts = { "devbox", other } }',
+    'rex_sidebar = { hosts = { "dev\\98ox" } }',
+    'rex_sidebar = { [key] = { "devbox" } }',
+    "rex_sidebar = mine",
+    "rex_sidebar.hosts = list",
+    'rex_sidebar.hosts = { "devbox" }, other',
+    'rex_sidebar.hosts[1] = "devbox"',
+    'rex_sidebar[key] = { "devbox" }',
+    'rex_sidebar["host" .. "s"] = { "devbox" }',
+  ]) {
+    const s = sandbox(t);
+    const config = `-- mine\n\n${MARK}rex_sidebar = {}\n${options}\n${LOAD}${BIND}`;
+    s.write(config);
+    let r = s.run(["--remove"]);
+    assert.equal(r.status, 1, options);
+    assert.equal(r.stdout, `Not removed: can't read the hosts that line 5 of ${s.file} names, so their tabs' names can't be put back\nWrite them there as a list, such as { "devbox" }, then run this again, or add --force to leave those names as they are.\n`);
+    assert.equal(s.read(), config);
+    assert.ok(!fs.existsSync(`${s.file}.bak-rex-sidebar`), "nothing changed, so nothing to back up");
+    assert.ok(!fs.existsSync(s.state), "the watcher was told to stop");
+    assert.deepEqual(s.calls(), []);
+    r = s.run(["--remove", "--force"]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /Took the sidebar extension out of .*\nSome tabs keep their labels: can't read the hosts that line 5 names\n$/);
+    assert.equal(s.read(), "-- mine\n");
+    assert.match(s.calls()[0], WATCHER_RUN, "this machine's names were not put back");
+  }
+});
+
+test("--remove keeps lines added to its block too when a host's names can't be put back", (t) => {
+  const s = sandbox(t);
+  const config = `-- mine\n\n${MARK}\n-- my hosts\nrex_sidebar = {}\nrex_sidebar.hosts = { "devbox" }\n${LOAD}\n${BIND}`;
+  s.write(config);
+  let r = s.run(["--remove"], { FAKE_REX_DOWN: "devbox" });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /Not removed: can't put the tabs' names back: devbox: no server\n/);
+  assert.equal(s.read(), config);
+  assert.ok(!fs.existsSync(`${s.file}.bak-rex-sidebar`), "nothing changed, so nothing to back up");
+  r = s.run(["--remove"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(s.calls().at(-2), DEVBOX_RUN);
+  assert.equal(s.read(), "-- mine\n\n-- my hosts\n\n");
+});
+
 test("it isn't installed beside the retired tabs extension", (t) => {
   const s = sandbox(t);
   const mine = 'dofile("/p/tabs/rex-tabs.lua")\n';
