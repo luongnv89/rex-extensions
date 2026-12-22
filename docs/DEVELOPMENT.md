@@ -117,7 +117,7 @@ Oxlint checks JavaScript on commit, with its correctness rules (`.oxlintrc.json`
 ## Add an extension
 
 1. Create the folder `<name>/` with `rex-<name>.lua`, which registers one `rex.action({ name, title, description, category, keywords, run })`.
-2. Copy `install.js` from the closest pattern: github or mcc for a panel, sidebar for a watcher. Change `REX`'s environment variable (`REX_<NAME>_REX`), `ACTION`, `MODULE`, `CANDIDATES`, `MARKER`, the tree URL in `block()`, the file and action names in `loadsModule`, `isPanel` and `namesPanel` (in mcc, with the `rex_mcc` option name; in sidebar, in the `loadsModule` regex, `isSidebar`, `namesSidebar` and `statementHosts`, with the `rex_sidebar` option name), and the other `REX_<NAME>_*` variables.
+2. Copy `install.js` from the closest pattern: github or mcc for a panel, sidebar for a watcher. Change `REX`'s environment variable (`REX_<NAME>_REX`), `ACTION`, `MODULE`, `CANDIDATES`, `MARKER`, the tree URL in `block()`, the file and action names in `loadsModule`, `isPanel` and `namesPanel` (in mcc, with the `rex_mcc` option name; in sidebar, in `hostsLine`, the `loadsModule` regex, `isSidebar`, `namesSidebar`, `statementHosts`, `findHosts`, `withHosts` and the hosts error in `main`, with the `rex_sidebar` option name), and the other `REX_<NAME>_*` variables.
 3. Write tests in `<name>/test/`, starting from a copy of the closest `install.test.js`. `scripts/run-tests.sh` runs every folder that has a `test/` folder, so neither it nor `ci.yml` needs a change.
 4. Write a `README.md` with Install, Use, Needs, What it runs, Troubleshooting or Limits, and Remove, and a `CHANGELOG.md` that starts with `## Unreleased`.
 5. Add a row to both tables in the root [README](../README.md).
