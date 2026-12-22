@@ -12,7 +12,8 @@ const MODULE = path.join(__dirname, "..", "rex-sidebar.lua");
 
 // A stand-in for rex: `config check FILE` fails on a file holding BROKEN, or
 // holding sidebar_labels when FAKE_REX_REJECT is set, or holding the text in
-// FAKE_REX_REJECT_IF when that is set; `do` answers the key query
+// FAKE_REX_REJECT_IF when that is set. After that, or after an unreachable host unless
+// FAKE_REX_LOCK_LATE is set, FAKE_REX_LOCK can't be written. `do` answers the key query
 // install.js sends, writing keys as Rex does (modifiers sorted, so "cmd+shift+l"
 // and "shift+cmd+l" match), and does nothing for the watcher's restore run;
 // `config reload` is logged, and whether the labels were off then goes to FAKE_REX_LOG.reloads.
@@ -24,10 +25,15 @@ if (host) args = args.slice(2);
 fs.appendFileSync(process.env.FAKE_REX_LOG, (host ? "-S " + host + " " : "") + args.slice(0, 2).join(" ") + "\\n");
 if (args[0] === "hosts") { process.stdout.write(JSON.stringify({ home: {}, hosts: [{ host: { label: "devbox", endpoints: ["ssh://devbox"] } }, { host: { label: 'g"pu', endpoints: ["unix:gpu"] } }, { host: { label: "devbox2", endpoints: ["unix:x", "ssh://devbox"] } }] })); process.exit(0); }
 if (args[1] === "check" && !process.env.REX_SIDEBAR_NO_START) { process.stderr.write("error: the check would start the watcher\\n"); process.exit(1); }
+// Takes write permission from the file or folder in FAKE_REX_LOCK.
+const lock = () => {
+  const at = process.env.FAKE_REX_LOCK;
+  if (at) fs.chmodSync(at, fs.statSync(at).isDirectory() ? 0o555 : 0o444);
+};
 if (args[0] === "do" && args[1].endsWith("watcher.lua")) {
   const a = JSON.parse(args[args.indexOf("--args") + 1]);
   if (a.mode !== "restore" || (a.host || "") !== host) { process.stderr.write("Error: bad restore run\\n"); process.exit(1); }
-  if (process.env.FAKE_REX_DOWN === (host || "here")) { process.stderr.write("Error: no server\\n"); process.exit(1); }
+  if (process.env.FAKE_REX_DOWN === (host || "here")) { if (!process.env.FAKE_REX_LOCK_LATE) lock(); process.stderr.write("Error: no server\\n"); process.exit(1); }
   process.exit(0);
 }
 if (args[0] === "config" && args[1] === "reload") fs.appendFileSync(process.env.FAKE_REX_LOG + ".reloads", fs.existsSync(process.env.REX_SIDEBAR_STATE + "/off") ? "off\\n" : "on\\n");
@@ -36,6 +42,7 @@ if (args[0] === "config" && args[1] === "check") {
   const text = fs.readFileSync(args[2], "utf8");
   const rejectIf = process.env.FAKE_REX_REJECT_IF;
   if (text.includes("BROKEN") || (process.env.FAKE_REX_REJECT && text.includes("sidebar_labels")) || (rejectIf && text.includes(rejectIf))) {
+    lock();
     process.stdout.write("path: " + args[2] + "\\n");
     process.stderr.write("error: " + args[2] + " at EOF: syntax error\\nError: the configuration has errors\\n");
     process.exit(1);
@@ -63,7 +70,7 @@ function sandbox(t) {
   const log = path.join(dir, "rex.log");
   const state = path.join(dir, "state");
   fs.writeFileSync(log, "");
-  const run = (args = [], env = {}) => spawnSync(process.execPath, [INSTALL, ...args], {
+  const run = (args = [], env = {}, script = INSTALL) => spawnSync(process.execPath, [script, ...args], {
     encoding: "utf8",
     env: { ...process.env, REX_SIDEBAR_REX: rex, REX_CONFIG: file, REX_SIDEBAR_STATE: state, FAKE_REX_LOG: log, REX_SIDEBAR_NO_RELOAD: "", ...env },
   });
@@ -75,6 +82,47 @@ function sandbox(t) {
   const reloads = () => fs.existsSync(`${log}.reloads`) ? fs.readFileSync(`${log}.reloads`, "utf8").trim().split("\n") : [];
   return { dir, file, state, run, read, write, calls, isOff, reloads };
 }
+
+// A disk that fills up while install.js writes init.lua: the first half gets there, then the
+// write fails. The one text it takes whole is the config from before, so the backup works.
+// The stand-in rex inherits NODE_OPTIONS, so this acts in install.js only.
+const FULL_DISK = `
+const fs = require("node:fs");
+const write = fs.writeFileSync;
+if (process.argv[1].endsWith("install.js")) fs.writeFileSync = (to, text, ...rest) => {
+  const other = typeof to !== "number" && to !== process.env.REX_CONFIG;
+  if (other || text === process.env.FULL_DISK_TAKES) return write(to, text, ...rest);
+  write(to, text.slice(0, text.length / 2), ...rest);
+  throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC", errno: -28, syscall: "write" });
+};
+`;
+function fullDisk(s, config) {
+  const preload = path.join(s.dir, "full-disk.js");
+  fs.writeFileSync(preload, FULL_DISK);
+  return { NODE_OPTIONS: `--require ${JSON.stringify(preload)}`, FULL_DISK_TAKES: config };
+}
+
+// What is in init.lua's folder.
+const files = (s) => fs.readdirSync(path.dirname(s.file)).sort();
+
+// init.lua as a relative link to a file in another folder, as in a dotfiles repo. Without a
+// text, that file isn't there.
+function linked(s, text) {
+  const target = path.join(s.dir, "dotfiles", "init.lua");
+  for (const file of [target, s.file]) fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (text !== undefined) {
+    fs.writeFileSync(target, text);
+    fs.chmodSync(target, 0o640);
+  }
+  fs.symlinkSync(path.join("..", "dotfiles", "init.lua"), s.file);
+  return target;
+}
+const isLink = (file) => fs.lstatSync(file).isSymbolicLink();
+const mode = (file) => (fs.statSync(file).mode & 0o7777).toString(8);
+
+// What the stand-in rex says of a config it rejects.
+const rejected = (s) => `error: ${s.file} at EOF: syntax error`;
+const NOT_AS_ROOT = { skip: process.getuid?.() === 0 && "root writes a read-only file anyway" };
 
 test("configPath: REX_CONFIG, else XDG_CONFIG_HOME, else ~/.config", () => {
   assert.equal(configPath({ REX_CONFIG: "/x/init.lua", XDG_CONFIG_HOME: "/y" }), "/x/init.lua");
@@ -943,6 +991,204 @@ test("it isn't installed beside the retired tabs extension", (t) => {
   assert.equal(r.status, 1);
   assert.match(r.stdout, /still loads the retired tabs extension/);
   assert.equal(s.read(), mine);
+});
+
+test("installing leaves init.lua as it was when the disk fills up partway", (t) => {
+  for (const mine of ["-- mine\n", `-- "café"\n${"x()\n".repeat(300)}`, "", null]) {
+    const s = sandbox(t);
+    if (mine === null) fs.mkdirSync(path.dirname(s.file)); else s.write(mine);
+    const r = s.run([], fullDisk(s, mine ?? ""));
+    assert.equal(r.stdout, `Not installed: can't write ${s.file}: ENOSPC: no space left on device, write\n`);
+    assert.equal(r.stderr, "");
+    assert.equal(r.status, 1);
+    assert.equal(s.read(), mine);
+    assert.deepEqual(files(s), mine === null ? [] : mine ? ["init.lua", "init.lua.bak-rex-sidebar"] : ["init.lua"]);
+    assert.ok(!s.calls().includes("config reload"));
+  }
+});
+
+test("--remove leaves init.lua as it was when the disk fills up partway", (t) => {
+  const s = sandbox(t);
+  const mine = `-- mine\n\n${MARK}${LOAD}${BIND}`;
+  s.write(mine);
+  const r = s.run(["--remove"], fullDisk(s, mine));
+  assert.equal(r.stdout, `Not removed: can't write ${s.file}: ENOSPC: no space left on device, write\n`);
+  assert.equal(r.stderr, "");
+  assert.equal(r.status, 1);
+  assert.equal(s.read(), mine);
+  assert.deepEqual(files(s), ["init.lua", "init.lua.bak-rex-sidebar"]);
+});
+
+test("a linked init.lua stays a link, and the file it points to keeps its permissions", (t) => {
+  const s = sandbox(t);
+  const target = linked(s, "-- mine\n");
+  for (const [args, expected] of [
+    [[], "-- mine\n" + block("cmd+shift+l", MODULE)],
+    [["--remove"], "-- mine\n"],
+  ]) {
+    const r = s.run(args);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(isLink(s.file), "the link was replaced");
+    assert.equal(fs.readFileSync(target, "utf8"), expected);
+    assert.equal(mode(target), "640");
+    assert.deepEqual(fs.readdirSync(path.dirname(target)), ["init.lua"]);
+  }
+});
+
+test("a link to a file that isn't there gets that file, or stays as it is when Rex rejects it", (t) => {
+  const s = sandbox(t);
+  const target = linked(s);
+  let r = s.run([], { FAKE_REX_REJECT: "1" });
+  assert.equal(r.stdout, `Not installed: Rex rejected it: ${rejected(s)}\n`);
+  assert.equal(r.status, 1);
+  assert.deepEqual(files(s), ["init.lua"], "the link was removed");
+  assert.deepEqual(fs.readdirSync(path.dirname(target)), []);
+  r = s.run();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(isLink(s.file), "the link was replaced");
+  assert.equal(fs.readFileSync(target, "utf8"), block("cmd+shift+l", MODULE).trimStart());
+});
+
+test("installing says why when no file can be added beside the one init.lua points to", NOT_AS_ROOT, (t) => {
+  const s = sandbox(t);
+  const target = linked(s, "-- mine\n");
+  fs.chmodSync(path.dirname(target), 0o555);
+  const r = s.run();
+  // Before any check: the sandbox can't be deleted otherwise.
+  fs.chmodSync(path.dirname(target), 0o755);
+  assert.equal(r.stdout, `Not installed: can't write ${s.file}: EACCES: permission denied, open a new file beside '${s.file}'\n`);
+  assert.equal(r.stderr, "");
+  assert.equal(r.status, 1);
+  assert.equal(s.read(), "-- mine\n");
+});
+
+test("an empty init.lua is put back empty when Rex rejects the edit", (t) => {
+  const s = sandbox(t);
+  s.write("");
+  const r = s.run([], { FAKE_REX_REJECT: "1" });
+  assert.equal(r.stdout, `Not installed: Rex rejected it: ${rejected(s)}\n`);
+  assert.equal(r.status, 1);
+  assert.equal(s.read(), "");
+});
+
+test("installing says so when Rex rejects the edit and init.lua can't be put back", NOT_AS_ROOT, (t) => {
+  for (const mine of ["-- mine\n", "", null]) {
+    const s = sandbox(t);
+    const folder = path.dirname(s.file);
+    if (mine === null) fs.mkdirSync(folder); else s.write(mine);
+    const r = s.run([], { FAKE_REX_REJECT: "1", FAKE_REX_LOCK: mine === null ? folder : s.file });
+    // Before any check: the sandbox can't be deleted otherwise.
+    fs.chmodSync(folder, 0o755);
+    const why = `EACCES: permission denied, ${mine === null ? "unlink" : "open"} '${s.file}'`;
+    const backup = mine ? " (backup: init.lua.bak-rex-sidebar)" : "";
+    assert.equal(r.stdout, `Rex rejected the edit to ${s.file}: ${rejected(s)}. The file still has the edit, as it can't be put back as it was: ${why}${backup}\n`);
+    assert.equal(r.stderr, "");
+    assert.equal(r.status, 1);
+    const added = block("cmd+shift+l", MODULE);
+    assert.equal(s.read(), mine ? mine + added : added.trimStart());
+    assert.equal(fs.existsSync(`${s.file}.bak-rex-sidebar`), !!mine);
+    assert.ok(!s.calls().includes("config reload"));
+  }
+});
+
+test("a folder whose path can't go into init.lua is a reason not to install, not a crash", (t) => {
+  for (const [name, shown] of [["a\tb", "a\\tb"], ["a\x7fb", "a\\u007fb"], ["a\x1b[1mb", "a\\u001b[1mb"]]) {
+    const s = sandbox(t);
+    s.write("-- mine\n");
+    const script = path.join(s.dir, name, "install.js");
+    fs.mkdirSync(path.dirname(script));
+    fs.copyFileSync(INSTALL, script);
+    const r = s.run([], {}, script);
+    // Node follows the links in a script's path, and macOS's temp folder has one.
+    assert.equal(r.stdout, `Not installed: can't write "${fs.realpathSync(s.dir)}/${shown}/rex-sidebar.lua" into init.lua: it has a control character\n`);
+    assert.equal(r.stderr, "");
+    assert.equal(r.status, 1);
+    assert.equal(s.read(), "-- mine\n");
+    assert.deepEqual(files(s), ["init.lua"]);
+  }
+});
+
+test("--host and --no-host leave init.lua as it was when the disk fills up partway", (t) => {
+  for (const args of [["--host", 'g"pu'], ["--no-host", "devbox"]]) {
+    const s = sandbox(t);
+    s.write(WITH_HOST);
+    const r = s.run(args, fullDisk(s, WITH_HOST));
+    assert.equal(r.stdout, `Not changed: can't write ${s.file}: ENOSPC: no space left on device, write\n`, args[0]);
+    assert.equal(r.stderr, "", args[0]);
+    assert.equal(r.status, 1, args[0]);
+    assert.equal(s.read(), WITH_HOST, args[0]);
+    assert.deepEqual(files(s), ["init.lua", "init.lua.bak-rex-sidebar"], args[0]);
+    assert.ok(!s.calls().includes("config reload"), args[0]);
+  }
+});
+
+test("--host and --no-host keep a linked init.lua a link, with its permissions", (t) => {
+  const s = sandbox(t);
+  const target = linked(s, WITH_HOST);
+  for (const [args, hosts] of [[["--host", 'g"pu'], ["devbox", 'g"pu']], [["--no-host", "devbox"], ['g"pu']]]) {
+    const r = s.run(args);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(isLink(s.file), "the link was replaced");
+    assert.deepEqual(configHosts(fs.readFileSync(target, "utf8")), hosts);
+    assert.equal(mode(target), "640");
+  }
+});
+
+test("--host and --no-host say so when Rex rejects the edit and init.lua can't be put back", NOT_AS_ROOT, (t) => {
+  for (const [args, hosts] of [[["--host", 'g"pu'], ["devbox", 'g"pu']], [["--no-host", "devbox"], []]]) {
+    const s = sandbox(t);
+    s.write(WITH_HOST);
+    const r = s.run(args, { FAKE_REX_REJECT: "1", FAKE_REX_LOCK: s.file });
+    assert.equal(r.stdout, `Rex rejected the edit to ${s.file}: ${rejected(s)}. The file still has the edit, as it can't be put back as it was: EACCES: permission denied, open '${s.file}' (backup: init.lua.bak-rex-sidebar)\n`, args[0]);
+    assert.equal(r.stderr, "", args[0]);
+    assert.equal(r.status, 1, args[0]);
+    assert.deepEqual(configHosts(s.read()), hosts, args[0]);
+    assert.ok(!s.calls().includes("config reload"), args[0]);
+  }
+});
+
+test("--no-host says what init.lua holds when neither a host's names nor init.lua can be put back", NOT_AS_ROOT, (t) => {
+  for (const [args, env, now, hosts] of [
+    // init.lua is locked before the host can be written back, so it stays dropped.
+    [["--no-host", "devbox"], {}, "no hosts", []],
+    [["--host", 'g"pu', "--no-host", "devbox"], {}, 'g"pu', ['g"pu']],
+    // Rex refuses the line that has the host again, and init.lua is locked then.
+    [["--host", 'g"pu', "--no-host", "devbox"], { FAKE_REX_LOCK_LATE: "1", FAKE_REX_REJECT_IF: 'hosts = { "devbox", "g\\"pu" }' }, 'devbox, g"pu', ["devbox", 'g"pu']],
+  ]) {
+    const s = sandbox(t);
+    s.write(WITH_HOST);
+    const r = s.run(args, { FAKE_REX_DOWN: "devbox", FAKE_REX_LOCK: s.file, ...env });
+    assert.equal(r.stdout, `Not stopped for devbox: can't put the tabs' names back: devbox: no server\n${s.file} can't be put back as it was either: EACCES: permission denied, open '${s.file}'. It now names ${now} (backup: init.lua.bak-rex-sidebar)\n`);
+    assert.equal(r.stderr, "");
+    assert.equal(r.status, 1);
+    assert.deepEqual(configHosts(s.read()), hosts);
+    assert.equal(fs.readFileSync(`${s.file}.bak-rex-sidebar`, "utf8"), WITH_HOST);
+  }
+});
+
+test("a host's label that can't go into init.lua is a reason not to change it, not a crash", (t) => {
+  const TAB = 'rex_sidebar = { hosts = { "a\tb" } }\n';
+  // With the installer's comment line, and without.
+  for (const config of [`${MARK}${TAB}${LOAD}${BIND}`, `${TAB}${LOAD}${BIND}`]) {
+    const s = sandbox(t);
+    s.write(config);
+    const r = s.run(["--host", "devbox"]);
+    assert.equal(r.stdout, `Not changed: can't write "a\\tb" into init.lua: it has a control character\n`);
+    assert.equal(r.stderr, "");
+    assert.equal(r.status, 1);
+    assert.equal(s.read(), config);
+    assert.deepEqual(files(s), ["init.lua"]);
+  }
+  // When it can't be written back beside a new host, init.lua goes back to what it was.
+  const s = sandbox(t);
+  const config = `${MARK}${TAB}${LOAD}${BIND}`;
+  s.write(config);
+  const r = s.run(["--host", "devbox", "--no-host", "a\tb"], { FAKE_REX_DOWN: "a\tb" });
+  assert.match(r.stdout, /^Labelling this machine's tabs and those of a\tb\nNot stopped for a\tb: can't put the tabs' names back: a\tb: no server\n/);
+  assert.equal(r.stderr, "");
+  assert.equal(r.status, 1);
+  assert.equal(s.read(), config);
+  assert.equal(s.calls().at(-1), "config reload");
 });
 
 test("without rex, nothing is written", (t) => {

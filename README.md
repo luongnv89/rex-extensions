@@ -98,7 +98,7 @@ node ~/.config/rex/rex-extensions/sidebar/install.js
 Each one:
 
 1. adds three lines to `init.lua`: a comment, a `dofile` that loads the extension, and a `rex.bind` for its key;
-2. checks the result with `rex config check`, and puts the old file back if the check fails;
+2. checks the result with `rex config check`, and puts the old file back if the check fails, or says so if it can't;
 3. saves the old file as `init.lua.bak-rex-<extension>`;
 4. runs `rex config reload`, so the key works at once, with no restart.
 

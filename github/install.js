@@ -24,9 +24,10 @@ const MARKER = "-- rex-github: the PR and issue panel";
 const configPath = (env = process.env) =>
   env.REX_CONFIG || path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "rex", "init.lua");
 
-// A Lua string literal. A path with control characters is refused, not escaped.
+// A Lua string literal. A path with control characters is refused, not escaped. The error
+// shows them escaped; JSON leaves DEL as it is.
 function luaString(text) {
-  if (/[\x00-\x1f\x7f]/.test(text)) throw new Error(`can't write ${JSON.stringify(text)} into init.lua`);
+  if (/[\x00-\x1f\x7f]/.test(text)) throw new Error(`can't write ${JSON.stringify(text).replaceAll("\x7f", "\\u007f")} into init.lua: it has a control character`);
   return `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
@@ -162,9 +163,63 @@ function reload() {
   try { rex(["config", "reload"]); } catch {}
 }
 
+// Write `file` whole or not at all: the text goes to a new file beside it, which then takes
+// its place, so a write that fails partway, as on a full disk, leaves `file` as it was.
+function save(file, text) {
+  const isNew = !fs.existsSync(file);
+  // The rename below would replace even a read-only file, so opening it says whether it can be
+  // written. It also makes a file that isn't there, where a link to one points.
+  const old = fs.openSync(file, "a");
+  let was;
+  try { was = fs.fstatSync(old); } finally { fs.closeSync(old); }
+  // init.lua may be a link, as in a dotfiles repo: what it points to is replaced, not the link.
+  const real = fs.realpathSync(file);
+  const temp = `${real}.tmp-${process.pid}`;
+  try {
+    const fd = fs.openSync(temp, "wx", 0o600);
+    try {
+      fs.writeFileSync(fd, text);
+      // Run as root, the new file would be root's. Others may not be allowed to give it away,
+      // and then it's theirs, which still beats not writing it.
+      const { uid, gid } = fs.fstatSync(fd);
+      if (uid !== was.uid || gid !== was.gid) try { fs.fchownSync(fd, was.uid, was.gid); } catch {}
+      // After the owner, as changing that can clear bits of the mode.
+      fs.fchmodSync(fd, was.mode & 0o7777);
+      // On the disk before the rename, or a power cut could leave an empty file.
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    fs.renameSync(temp, real);
+  } catch (e) {
+    // The first error is the one to report, whatever this can't delete.
+    for (const left of isNew ? [temp, real] : [temp]) try { fs.unlinkSync(left); } catch {}
+    // The user knows neither name.
+    e.message = e.message.replace(`'${temp}'`, () => `a new file beside '${file}'`).replace(`'${real}'`, () => `'${file}'`);
+    throw e;
+  }
+}
+
 function fail(message) {
   process.stdout.write(`${message}\n`);
   process.exitCode = 1;
+}
+
+// Put `file` back as it was before an edit Rex rejected: with `config` in it, or gone when
+// `isNew`. Returns what to say when that fails, as the edit is then still there, or null.
+function putBack(file, config, isNew, rejection, backup) {
+  try {
+    if (!isNew) save(file, config);
+    else {
+      // What a link points to goes, not the link.
+      const real = fs.realpathSync(file);
+      try { fs.unlinkSync(real); } catch (e) {
+        e.message = e.message.replace(`'${real}'`, () => `'${file}'`);
+        throw e;
+      }
+    }
+    return null;
+  } catch (e) {
+    return `Rex rejected the edit to ${file}: ${rejection}. The file still has the edit, as it can't be put back as it was: ${e.message}${backup ? ` (backup: ${path.basename(backup)})` : ""}`;
+  }
 }
 
 function remove(file) {
@@ -173,8 +228,8 @@ function remove(file) {
   if (line) return fail(`Not removed: can't tell where the panel's lines in ${file} start and end: see line ${line}, then take it out by hand`);
   if (text === config) return console.log(`The panel isn't in ${file}`);
   try {
-    fs.writeFileSync(`${file}.bak-rex-github`, config);
-    fs.writeFileSync(file, text);
+    save(`${file}.bak-rex-github`, config);
+    save(file, text);
   } catch (e) { return fail(`Not removed: can't write ${file}: ${e.message}`); }
   reload();
   console.log(`Took the panel out of ${file} (backup: ${path.basename(file)}.bak-rex-github)`);
@@ -203,19 +258,20 @@ function main(argv = process.argv.slice(2)) {
   if (!key) return fail(asked ? `${asked} is already bound in ${file}: pick another key` : `No free key: run node install.js KEY`);
 
   const backup = `${file}.bak-rex-github`;
-  // Outside the try: block() can refuse a path, which isn't a failed write.
-  const text = config ? config + block(key) : block(key).trimStart();
+  const isNew = !fs.existsSync(file);
+  let text;
+  // block() refuses a path that can't go into init.lua, which isn't a failed write.
+  try { text = config ? config + block(key) : block(key).trimStart(); } catch (e) { return fail(`Not installed: ${e.message}`); }
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    if (config) fs.writeFileSync(backup, config);
-    fs.writeFileSync(file, text);
+    if (config) save(backup, config);
+    save(file, text);
   } catch (e) { return fail(`Not installed: can't write ${file}: ${e.message}`); }
 
   // The config passed the check before the edit, so a failure now is ours: undo it.
   const after = checkConfig(file);
   if (!after.ok) {
-    if (config) fs.writeFileSync(file, config); else fs.rmSync(file, { force: true });
-    return fail(`Not installed: Rex rejected it: ${after.text}`);
+    return fail(putBack(file, config, isNew, after.text, config && backup) ?? `Not installed: Rex rejected it: ${after.text}`);
   }
   reload();
   console.log(`PR and issue panel on ${key}: added to ${file}${config ? ` (backup: ${path.basename(backup)})` : ""}`);

@@ -90,6 +90,7 @@ Rex on macOS or Linux, and Node 20 or later for `install.js`.
 - **`Not removed: can't read the hosts that line N of FILE names`.** `install.js --remove` reads hosts only from a plain list of strings, such as `{ "devbox" }`, not from a variable. Nothing was changed: write the list there and run it again, or add `--force` to remove the extension anyway and leave those hosts' labels as they are.
 - **`Not changed: can't change the hosts at line N of FILE`.** `install.js --host` and `--no-host` only change a line like `rex_sidebar = { hosts = { "devbox" } }` above the `dofile`, with no other option or comment in it. Write the hosts that way and run it again.
 - **`Not stopped for HOST: can't put the tabs' names back`.** `install.js --no-host` keeps labelling a host until it can put that host's names back. Make sure it's reachable and run the same command again, or add `--force` to stop anyway and leave its labels as they are.
+- **`The file still has the edit, as it can't be put back as it was`.** Rex rejected what `install.js` added to `init.lua`, and the old file couldn't be written back, for the reason it gives. Copy the backup it names, `init.lua.bak-rex-sidebar`, over `init.lua`. When it names none, `init.lua` was empty or wasn't there before: take the lines out by hand.
 - **`still loads the retired tabs extension`.** [Remove tabs](../README.md#retired-extensions), then install sidebar.
 
 ## Remove

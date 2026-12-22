@@ -11,17 +11,24 @@ const INSTALL = path.join(__dirname, "..", "install.js");
 const MODULE = path.join(__dirname, "..", "rex-github.lua");
 
 // A stand-in for rex: `config check FILE` fails on a file holding BROKEN, or
-// holding github_panel when FAKE_REX_REJECT is set; `do` answers the key query
+// holding github_panel when FAKE_REX_REJECT is set, after which FAKE_REX_LOCK can't be
+// written; `do` answers the key query
 // install.js sends, writing keys as Rex does (modifiers sorted, so "cmd+shift+g"
 // and "shift+cmd+g" match); `config reload` is logged.
 const FAKE = `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.FAKE_REX_LOG, args.slice(0, 2).join(" ") + "\\n");
+// Takes write permission from the file or folder in FAKE_REX_LOCK.
+const lock = () => {
+  const at = process.env.FAKE_REX_LOCK;
+  if (at) fs.chmodSync(at, fs.statSync(at).isDirectory() ? 0o555 : 0o444);
+};
 const norm = (k) => { const p = k.split("+"); return [...p.slice(0, -1).sort(), p.at(-1)].join("+"); };
 if (args[0] === "config" && args[1] === "check") {
   const text = fs.readFileSync(args[2], "utf8");
   if (text.includes("BROKEN") || (process.env.FAKE_REX_REJECT && text.includes("github_panel"))) {
+    lock();
     process.stdout.write("path: " + args[2] + "\\n");
     process.stderr.write("error: " + args[2] + " at EOF: syntax error\\nError: the configuration has errors\\n");
     process.exit(1);
@@ -48,7 +55,7 @@ function sandbox(t) {
   const file = path.join(dir, "config", "init.lua");
   const log = path.join(dir, "rex.log");
   fs.writeFileSync(log, "");
-  const run = (args = [], env = {}) => spawnSync(process.execPath, [INSTALL, ...args], {
+  const run = (args = [], env = {}, script = INSTALL) => spawnSync(process.execPath, [script, ...args], {
     encoding: "utf8",
     env: { ...process.env, REX_GITHUB_REX: rex, REX_CONFIG: file, FAKE_REX_LOG: log, REX_GITHUB_NO_RELOAD: "", ...env },
   });
@@ -57,6 +64,47 @@ function sandbox(t) {
   const calls = () => fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
   return { dir, file, run, read, write, calls };
 }
+
+// A disk that fills up while install.js writes init.lua: the first half gets there, then the
+// write fails. The one text it takes whole is the config from before, so the backup works.
+// The stand-in rex inherits NODE_OPTIONS, so this acts in install.js only.
+const FULL_DISK = `
+const fs = require("node:fs");
+const write = fs.writeFileSync;
+if (process.argv[1].endsWith("install.js")) fs.writeFileSync = (to, text, ...rest) => {
+  const other = typeof to !== "number" && to !== process.env.REX_CONFIG;
+  if (other || text === process.env.FULL_DISK_TAKES) return write(to, text, ...rest);
+  write(to, text.slice(0, text.length / 2), ...rest);
+  throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC", errno: -28, syscall: "write" });
+};
+`;
+function fullDisk(s, config) {
+  const preload = path.join(s.dir, "full-disk.js");
+  fs.writeFileSync(preload, FULL_DISK);
+  return { NODE_OPTIONS: `--require ${JSON.stringify(preload)}`, FULL_DISK_TAKES: config };
+}
+
+// What is in init.lua's folder.
+const files = (s) => fs.readdirSync(path.dirname(s.file)).sort();
+
+// init.lua as a relative link to a file in another folder, as in a dotfiles repo. Without a
+// text, that file isn't there.
+function linked(s, text) {
+  const target = path.join(s.dir, "dotfiles", "init.lua");
+  for (const file of [target, s.file]) fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (text !== undefined) {
+    fs.writeFileSync(target, text);
+    fs.chmodSync(target, 0o640);
+  }
+  fs.symlinkSync(path.join("..", "dotfiles", "init.lua"), s.file);
+  return target;
+}
+const isLink = (file) => fs.lstatSync(file).isSymbolicLink();
+const mode = (file) => (fs.statSync(file).mode & 0o7777).toString(8);
+
+// What the stand-in rex says of a config it rejects.
+const rejected = (s) => `error: ${s.file} at EOF: syntax error`;
+const NOT_AS_ROOT = { skip: process.getuid?.() === 0 && "root writes a read-only file anyway" };
 
 test("configPath: REX_CONFIG, else XDG_CONFIG_HOME, else ~/.config", () => {
   assert.equal(configPath({ REX_CONFIG: "/x/init.lua", XDG_CONFIG_HOME: "/y" }), "/x/init.lua");
@@ -395,6 +443,121 @@ test("a config folder that can't be created is a reason not to install, not a cr
   assert.equal(r.status, 1);
   assert.equal(fs.readFileSync(folder, "utf8"), "a file");
   assert.ok(!s.calls().includes("config reload"));
+});
+
+test("installing leaves init.lua as it was when the disk fills up partway", (t) => {
+  for (const mine of ["-- mine\n", `-- "café"\n${"x()\n".repeat(300)}`, "", null]) {
+    const s = sandbox(t);
+    if (mine === null) fs.mkdirSync(path.dirname(s.file)); else s.write(mine);
+    const r = s.run([], fullDisk(s, mine ?? ""));
+    assert.equal(r.stdout, `Not installed: can't write ${s.file}: ENOSPC: no space left on device, write\n`);
+    assert.equal(r.stderr, "");
+    assert.equal(r.status, 1);
+    assert.equal(s.read(), mine);
+    assert.deepEqual(files(s), mine === null ? [] : mine ? ["init.lua", "init.lua.bak-rex-github"] : ["init.lua"]);
+    assert.ok(!s.calls().includes("config reload"));
+  }
+});
+
+test("--remove leaves init.lua as it was when the disk fills up partway", (t) => {
+  const s = sandbox(t);
+  const mine = `-- mine\n\n${MARK}${LOAD}${BIND}`;
+  s.write(mine);
+  const r = s.run(["--remove"], fullDisk(s, mine));
+  assert.equal(r.stdout, `Not removed: can't write ${s.file}: ENOSPC: no space left on device, write\n`);
+  assert.equal(r.stderr, "");
+  assert.equal(r.status, 1);
+  assert.equal(s.read(), mine);
+  assert.deepEqual(files(s), ["init.lua", "init.lua.bak-rex-github"]);
+});
+
+test("a linked init.lua stays a link, and the file it points to keeps its permissions", (t) => {
+  const s = sandbox(t);
+  const target = linked(s, "-- mine\n");
+  for (const [args, expected] of [
+    [[], "-- mine\n" + block("cmd+shift+g", MODULE)],
+    [["--remove"], "-- mine\n"],
+  ]) {
+    const r = s.run(args);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(isLink(s.file), "the link was replaced");
+    assert.equal(fs.readFileSync(target, "utf8"), expected);
+    assert.equal(mode(target), "640");
+    assert.deepEqual(fs.readdirSync(path.dirname(target)), ["init.lua"]);
+  }
+});
+
+test("a link to a file that isn't there gets that file, or stays as it is when Rex rejects it", (t) => {
+  const s = sandbox(t);
+  const target = linked(s);
+  let r = s.run([], { FAKE_REX_REJECT: "1" });
+  assert.equal(r.stdout, `Not installed: Rex rejected it: ${rejected(s)}\n`);
+  assert.equal(r.status, 1);
+  assert.deepEqual(files(s), ["init.lua"], "the link was removed");
+  assert.deepEqual(fs.readdirSync(path.dirname(target)), []);
+  r = s.run();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(isLink(s.file), "the link was replaced");
+  assert.equal(fs.readFileSync(target, "utf8"), block("cmd+shift+g", MODULE).trimStart());
+});
+
+test("installing says why when no file can be added beside the one init.lua points to", NOT_AS_ROOT, (t) => {
+  const s = sandbox(t);
+  const target = linked(s, "-- mine\n");
+  fs.chmodSync(path.dirname(target), 0o555);
+  const r = s.run();
+  // Before any check: the sandbox can't be deleted otherwise.
+  fs.chmodSync(path.dirname(target), 0o755);
+  assert.equal(r.stdout, `Not installed: can't write ${s.file}: EACCES: permission denied, open a new file beside '${s.file}'\n`);
+  assert.equal(r.stderr, "");
+  assert.equal(r.status, 1);
+  assert.equal(s.read(), "-- mine\n");
+});
+
+test("an empty init.lua is put back empty when Rex rejects the edit", (t) => {
+  const s = sandbox(t);
+  s.write("");
+  const r = s.run([], { FAKE_REX_REJECT: "1" });
+  assert.equal(r.stdout, `Not installed: Rex rejected it: ${rejected(s)}\n`);
+  assert.equal(r.status, 1);
+  assert.equal(s.read(), "");
+});
+
+test("installing says so when Rex rejects the edit and init.lua can't be put back", NOT_AS_ROOT, (t) => {
+  for (const mine of ["-- mine\n", "", null]) {
+    const s = sandbox(t);
+    const folder = path.dirname(s.file);
+    if (mine === null) fs.mkdirSync(folder); else s.write(mine);
+    const r = s.run([], { FAKE_REX_REJECT: "1", FAKE_REX_LOCK: mine === null ? folder : s.file });
+    // Before any check: the sandbox can't be deleted otherwise.
+    fs.chmodSync(folder, 0o755);
+    const why = `EACCES: permission denied, ${mine === null ? "unlink" : "open"} '${s.file}'`;
+    const backup = mine ? " (backup: init.lua.bak-rex-github)" : "";
+    assert.equal(r.stdout, `Rex rejected the edit to ${s.file}: ${rejected(s)}. The file still has the edit, as it can't be put back as it was: ${why}${backup}\n`);
+    assert.equal(r.stderr, "");
+    assert.equal(r.status, 1);
+    const added = block("cmd+shift+g", MODULE);
+    assert.equal(s.read(), mine ? mine + added : added.trimStart());
+    assert.equal(fs.existsSync(`${s.file}.bak-rex-github`), !!mine);
+    assert.ok(!s.calls().includes("config reload"));
+  }
+});
+
+test("a folder whose path can't go into init.lua is a reason not to install, not a crash", (t) => {
+  for (const [name, shown] of [["a\tb", "a\\tb"], ["a\x7fb", "a\\u007fb"], ["a\x1b[1mb", "a\\u001b[1mb"]]) {
+    const s = sandbox(t);
+    s.write("-- mine\n");
+    const script = path.join(s.dir, name, "install.js");
+    fs.mkdirSync(path.dirname(script));
+    fs.copyFileSync(INSTALL, script);
+    const r = s.run([], {}, script);
+    // Node follows the links in a script's path, and macOS's temp folder has one.
+    assert.equal(r.stdout, `Not installed: can't write "${fs.realpathSync(s.dir)}/${shown}/rex-github.lua" into init.lua: it has a control character\n`);
+    assert.equal(r.stderr, "");
+    assert.equal(r.status, 1);
+    assert.equal(s.read(), "-- mine\n");
+    assert.deepEqual(files(s), ["init.lua"]);
+  }
 });
 
 test("without rex, nothing is written", (t) => {
