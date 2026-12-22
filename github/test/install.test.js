@@ -95,6 +95,15 @@ test("loadsModule sees the panel however its path is written, and not in a comme
     "dofile [[/p/rex-github.lua]]\n",
     'pcall(dofile, "/p/rex-github.lua")\n',
     'if work then dofile(dir .. "/rex-github.lua") end\n',
+    // \z skips the line breaks and spaces after it.
+    'local s = "one \\z\n  two"\ndofile("/p/rex-github.lua")\n',
+    "local s = 'it\\'s \\z\r\n\r\n\t\"café\"'\r\ndofile('/p/rex-github.lua')\r\n",
+    'local s = "one\\z"\ndofile("/p/rex-github.lua")\n',
+    'dofile("/p/\\z\n  rex-github.lua")\n',
+    // Lua skips a first line that starts with #. Further down it's the length operator.
+    "#!/Users/o'brien/bin/lua\ndofile(\"/p/rex-github.lua\")\n",
+    '# say "hi\r\ndofile("/p/rex-github.lua")\r\n',
+    'local n =\n#dofile("/p/rex-github.lua")\n',
   ]) assert.ok(loadsModule(config), config);
   for (const config of [
     '-- dofile(dir .. "/rex-github.lua")\n',
@@ -103,6 +112,10 @@ test("loadsModule sees the panel however its path is written, and not in a comme
     'notes = [[\ndofile("/p/rex-github.lua")\n]]\n',
     'dofile("/p/other.lua")\nprint("rex-github.lua")\n',
     'dofile(dir .. "/rex-github.lua.bak")\n',
+    '#!/bin/lua dofile("/p/rex-github.lua")\n',
+    's = "one \\z\n  dofile(\'/p/rex-github.lua\')"\n',
+    // Here the backslash is escaped, so the string is never closed.
+    's = "one \\\\z\ndofile(\'/p/rex-github.lua\')\n',
   ]) assert.ok(!loadsModule(config), config);
 });
 
@@ -308,6 +321,28 @@ test("--remove takes out what an earlier one left behind, and says when there's 
     assert.match(none.stdout, /The panel isn't in /);
     assert.equal(s.read(), config);
     assert.ok(!fs.existsSync(`${s.file}.bak-rex-github`));
+  }
+});
+
+test("a \\z string or a first line starting with # doesn't hide the panel below it", (t) => {
+  for (const above of ['local s = "one \\z\n  two"\n', "#!/Users/o'brien/bin/lua\n"]) {
+    const s = sandbox(t);
+    const mine = `${above}${LOAD}rex.bind("cmd+j", "github_panel")\n`;
+    s.write(mine);
+    for (const args of [[], ["ctrl+alt+p"]]) {
+      const r = s.run(args);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.equal(r.stdout, `The panel is already in ${s.file}\n`);
+      assert.equal(s.read(), mine, args.join(" "));
+      assert.ok(!fs.existsSync(`${s.file}.bak-rex-github`), "nothing changed, so nothing to back up");
+      assert.deepEqual(s.calls(), []);
+    }
+    // --remove leaves only your lines.
+    s.write(`${above}\n${MARK}${LOAD}${BIND}`);
+    const r = s.run(["--remove"]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /^Took the panel out of /);
+    assert.equal(s.read(), above);
   }
 });
 
