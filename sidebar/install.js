@@ -387,15 +387,15 @@ function hostProblem(hosts, known) {
   return null;
 }
 
-// Write a hosts change Rex accepts and reload, or put `config` back. Returns what
-// Rex said against it, or null.
+// Write a hosts change Rex accepts and reload, or put `config` back. Returns why it
+// couldn't, or null.
 function writeHosts(file, config, next) {
   if (next === config) return null;
-  fs.writeFileSync(file, next);
+  try { fs.writeFileSync(file, next); } catch (e) { return `can't write ${file}: ${reason(e)}`; }
   const check = checkConfig(file);
   if (!check.ok) {
     fs.writeFileSync(file, config);
-    return check.text;
+    return `Rex rejected it: ${check.text}`;
   }
   reload();
   return null;
@@ -410,9 +410,11 @@ function changeHosts(file, config, opts) {
   const after = wanted.filter((h) => !opts.noHosts.includes(h));
   const next = withHosts(config, after);
   if (next === null) return fail(`Not changed: ${file} loads the extension without install.js's comment line. Add this before its dofile: ${hostsLine(after).trim()}`);
-  if (next !== config) fs.writeFileSync(`${file}.bak-rex-sidebar`, config);
-  const rejected = writeHosts(file, config, next);
-  if (rejected) return fail(`Not changed: Rex rejected it: ${rejected}`);
+  if (next !== config) {
+    try { fs.writeFileSync(`${file}.bak-rex-sidebar`, config); } catch (e) { return fail(`Not changed: can't write ${file}: ${reason(e)}`); }
+  }
+  const refused = writeHosts(file, config, next);
+  if (refused) return fail(`Not changed: ${refused}`);
   const labelling = (hosts) => console.log(hosts.length ? `Labelling this machine's tabs and those of ${hosts.join(", ")}` : "Labelling this machine's tabs only");
   if (process.env.REX_SIDEBAR_NO_RELOAD) return labelling(after);
   // The reload has stopped the dropped hosts' watchers, so the names can go back now.
@@ -491,10 +493,14 @@ function main(argv = process.argv.slice(2)) {
   const key = pickKey(taken, asked);
   if (!key) return fail(asked ? `${asked} is already bound in ${file}: pick another key` : `No free key: run node install.js KEY`);
 
-  fs.mkdirSync(path.dirname(file), { recursive: true });
   const backup = `${file}.bak-rex-sidebar`;
-  if (config) fs.writeFileSync(backup, config);
-  fs.writeFileSync(file, config ? config + block(key, MODULE, opts.hosts) : block(key, MODULE, opts.hosts).trimStart());
+  // Outside the try: block() can refuse a path or a label, which isn't a failed write.
+  const text = config ? config + block(key, MODULE, opts.hosts) : block(key, MODULE, opts.hosts).trimStart();
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (config) fs.writeFileSync(backup, config);
+    fs.writeFileSync(file, text);
+  } catch (e) { return fail(`Not installed: can't write ${file}: ${reason(e)}`); }
 
   // The config passed the check before the edit, so a failure now is ours: undo it.
   const after = checkConfig(file);

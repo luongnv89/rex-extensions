@@ -346,6 +346,57 @@ test("a \\z string or a first line starting with # doesn't hide the panel below 
   }
 });
 
+// Each way a write can fail with init.lua there: what to break, and the reason given.
+const UNWRITABLE = [
+  ["init.lua can't be backed up", (s) => fs.mkdirSync(`${s.file}.bak-rex-github`), (s) => `EISDIR: illegal operation on a directory, open '${s.file}.bak-rex-github'`],
+  // Root writes a read-only file anyway; then there's nothing to check.
+  ...(process.getuid?.() === 0 ? [] : [
+    ["init.lua is read-only", (s) => fs.chmodSync(s.file, 0o444), (s) => `EACCES: permission denied, open '${s.file}'`],
+  ]),
+];
+
+test("installing says why when init.lua can't be written, and leaves it as it was", (t) => {
+  const mine = "-- mine\n";
+  for (const [name, breakIt, why] of UNWRITABLE) {
+    const s = sandbox(t);
+    s.write(mine);
+    breakIt(s);
+    const r = s.run();
+    assert.equal(r.stdout, `Not installed: can't write ${s.file}: ${why(s)}\n`, name);
+    assert.equal(r.stderr, "", name);
+    assert.equal(r.status, 1, name);
+    assert.equal(s.read(), mine, name);
+    assert.deepEqual(s.calls(), ["config check", "do -e"], name);
+  }
+});
+
+test("--remove says why when init.lua can't be written, and leaves it as it was", (t) => {
+  const mine = `-- mine\n\n${MARK}${LOAD}${BIND}`;
+  for (const [name, breakIt, why] of UNWRITABLE) {
+    const s = sandbox(t);
+    s.write(mine);
+    breakIt(s);
+    const r = s.run(["--remove"]);
+    assert.equal(r.stdout, `Not removed: can't write ${s.file}: ${why(s)}\n`, name);
+    assert.equal(r.stderr, "", name);
+    assert.equal(r.status, 1, name);
+    assert.equal(s.read(), mine, name);
+    assert.deepEqual(s.calls(), [], name);
+  }
+});
+
+test("a config folder that can't be created is a reason not to install, not a crash", (t) => {
+  const s = sandbox(t);
+  const folder = path.dirname(s.file);
+  fs.writeFileSync(folder, "a file");
+  const r = s.run();
+  assert.equal(r.stdout, `Not installed: can't write ${s.file}: EEXIST: file already exists, mkdir '${folder}'\n`);
+  assert.equal(r.stderr, "");
+  assert.equal(r.status, 1);
+  assert.equal(fs.readFileSync(folder, "utf8"), "a file");
+  assert.ok(!s.calls().includes("config reload"));
+});
+
 test("without rex, nothing is written", (t) => {
   const s = sandbox(t);
   const r = s.run([], { REX_GITHUB_REX: path.join(s.dir, "no-such-rex") });
