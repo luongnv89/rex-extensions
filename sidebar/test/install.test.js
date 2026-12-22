@@ -535,6 +535,69 @@ test("--remove keeps lines added to its block too when a host's names can't be p
   assert.equal(s.read(), "-- mine\n\n-- my hosts\n\n");
 });
 
+test("--host and --no-host change the hosts line wherever it is among the extension's lines", (t) => {
+  const s = sandbox(t);
+  const line = (...hosts) => `rex_sidebar = { hosts = { ${hosts.map(luaString).join(", ")} } }\n`;
+  // Each: what is between the marker and the dofile, then with g"pu too, then without devbox.
+  for (const [name, before, added, dropped] of [
+    ["a blank line", `\n${line("devbox")}`, `\n${line("devbox", 'g"pu')}`, "\n"],
+    ["a comment", `-- mine\n${line("devbox")}\n`, `-- mine\n${line("devbox", 'g"pu')}\n`, "-- mine\n\n"],
+    ["your own line", `local x = 1\n${line("devbox")}`, `local x = 1\n${line("devbox", 'g"pu')}`, "local x = 1\n"],
+    ["several lines", `\nrex_sidebar = {\n  hosts = {\n    "devbox",\n  },\n}\n`, `\n${line("devbox", 'g"pu')}`, "\n"],
+    ["an option after it", `${line("devbox")}rex_sidebar.block = true\n`, `${line("devbox", 'g"pu')}rex_sidebar.block = true\n`, "rex_sidebar = {}\nrex_sidebar.block = true\n"],
+  ]) {
+    const config = (options) => `-- mine\n\n${MARK}${options}${LOAD}${BIND}`;
+    s.write(config(before));
+    let r = s.run(["--host", 'g"pu']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /those of devbox, g"pu\n/, name);
+    assert.equal(s.read(), config(added), name);
+    s.write(config(before));
+    r = s.run(["--no-host", "devbox"]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /tabs only\n/, name);
+    assert.equal(s.read(), config(dropped), name);
+    assert.match(s.calls().at(-1), DEVBOX_RUN, "devbox's names were not put back");
+  }
+  // CRLF, indentation and a block around all of it stay as they are.
+  const inBlock = (hosts) => `if work then\n  ${MARK}\n  ${hosts}  ${LOAD}  ${BIND}end\n`.replace(/\n/g, "\r\n");
+  assert.equal(withHosts(inBlock(line("devbox")), ["a$&"]), inBlock(line("a$&")));
+  // With no hosts yet, they go under the marker, and an empty table is filled in.
+  assert.equal(withHosts(`${MARK}\n${LOAD}${BIND}`, ["devbox"]), `${MARK}${line("devbox")}\n${LOAD}${BIND}`);
+  assert.equal(withHosts(`${MARK}\nrex_sidebar = {}\n${LOAD}${BIND}`, ["devbox"]), `${MARK}\n${line("devbox")}${LOAD}${BIND}`);
+});
+
+test("--host and --no-host change nothing and name the line when the hosts are set another way", (t) => {
+  const s = sandbox(t);
+  const HOSTS = 'rex_sidebar = { hosts = { "devbox" } }\n';
+  for (const [lines, line] of [
+    [`rex_sidebar = { hosts = { "devbox" }, block = true }\n${LOAD}`, 4],
+    [`rex_sidebar = { block = true }\n${LOAD}`, 4],
+    [`\nrex_sidebar = { hosts = { "devbox" } } -- mine\n${LOAD}`, 5],
+    [`rex_sidebar = {}\nrex_sidebar.hosts = { "devbox" }\n${LOAD}`, 5],
+    [`rex_sidebar = {}\nrex_sidebar.hosts = nil\n${LOAD}`, 5],
+    [`${HOSTS}-- again\n${HOSTS}${LOAD}`, 6],
+    [`rex_sidebar = { hosts = list }\n${LOAD}`, 4],
+    [`rex_sidebar = rex_sidebar or {}\n${LOAD}`, 4],
+    [`${HOSTS}table.insert(rex_sidebar.hosts, "x")\n${LOAD}`, 5],
+    [`if work then\n  ${HOSTS}end\n${LOAD}`, 5],
+    [`if work then\n  x()\nelse\n  ${HOSTS}end\n${LOAD}`, 7],
+    [`${LOAD}${HOSTS}`, 5],
+  ]) {
+    const config = `-- mine\n\n${MARK}${lines}${BIND}`;
+    s.write(config);
+    for (const args of [["--host", 'g"pu'], ["--no-host", "devbox"], ["--no-host", "devbox", "--force"]]) {
+      const r = s.run(args);
+      assert.equal(r.status, 1, config);
+      assert.match(r.stdout, /^Not changed: can't change the hosts at line \d+ of .*\nName them all in one line above the extension's dofile/);
+      assert.ok(r.stdout.includes(`at line ${line} of ${s.file}\n`), r.stdout + config);
+      assert.equal(s.read(), config);
+      assert.ok(!fs.existsSync(`${s.file}.bak-rex-sidebar`), "nothing changed, so nothing to back up");
+      assert.deepEqual(s.calls(), []);
+    }
+  }
+});
+
 test("it isn't installed beside the retired tabs extension", (t) => {
   const s = sandbox(t);
   const mine = 'dofile("/p/tabs/rex-tabs.lua")\n';

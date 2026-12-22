@@ -41,7 +41,6 @@ function luaString(text) {
 
 // The line that names the hosts to label too, which rex-sidebar.lua reads.
 const hostsLine = (hosts) => (hosts.length ? `rex_sidebar = { hosts = { ${hosts.map(luaString).join(", ")} } }\n` : "");
-const HOSTS_LINE = /^rex_sidebar\s*=\s*\{\s*hosts\s*=\s*\{(.*)\}\s*\}\s*$/;
 
 const block = (key, module = MODULE, hosts = []) =>
   `\n${MARKER} (https://github.com/luongnv89/rex-extensions/tree/main/sidebar)\n${hostsLine(hosts)}dofile(${luaString(module)})\nrex.bind(${luaString(key)}, "${ACTION}")\n`;
@@ -167,22 +166,65 @@ function takeOut(config) {
 
 const removeBlock = (config) => takeOut(config).text;
 
-// The hosts named in the lines block() added.
-function configHosts(config) {
-  const lines = config.split("\n");
-  const line = lines[lines.findIndex((l) => l.startsWith(MARKER)) + 1] ?? "";
-  const list = HOSTS_LINE.exec(line)?.[1] ?? "";
-  return [...list.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\\(.)/g, "$1"));
+// Whether a statement is the hosts line install.js writes, on one line or several: a table with
+// no other field, and no comment that writing it again would lose.
+function isHostsLine(statement) {
+  const { text, code } = statement;
+  if (!isSidebar(statement) || code[1] !== "=" || !statementHosts(statement)) return false;
+  const fields = tableFields(code.at(-1) === ";" ? code.slice(2, -1) : code.slice(2));
+  return !!fields && (!fields.length || (fields.length === 1 && fields[0][0] === "hosts")) && ![...text.matchAll(TOKEN)].some((m) => m.groups.comment);
 }
 
-// The config with those hosts instead. Null when it has no line of ours to put them after.
+// Where the config sets the hosts rex-sidebar.lua reads, which it does once, at its dofile.
+// "at" is the statement to write them in, "insert" the one to add them after when nothing sets
+// them yet. "line" is the line of a statement that may set them in a way this can't change, or
+// that has no effect: below the dofile, or in a block the dofile isn't in.
+function findHosts(config) {
+  const all = statements(config);
+  const load = all.findLastIndex(({ code }) => code.includes("dofile") && code.some((t) => /^["'[].*rex-sidebar\.lua["'\]]/s.test(t)));
+  if (load < 0) return { all, hosts: [] };
+  // The blocks each statement is in, outermost first.
+  const open = [];
+  let id = 0;
+  const blocks = all.map(({ code }) => {
+    const path = [...open];
+    for (const token of code) {
+      if (/^(?:end|until|else|elseif)$/.test(token)) open.pop();
+      if (/^(?:function|do|if|repeat|else|elseif)$/.test(token)) open.push(id++);
+    }
+    return path;
+  });
+  const runsFirst = (i) => i < load && blocks[i].every((block, depth) => blocks[load][depth] === block);
+  // An option that can't be the hosts, such as rex_sidebar.block = true, says nothing about them,
+  // nor does code of yours below the dofile.
+  const sets = all.flatMap((s, i) => {
+    if (!s.code.includes("rex_sidebar")) return [];
+    if (!isSidebar(s)) return i <= load ? [i] : [];
+    return s.code[1] !== "=" && fieldHosts(s.code.slice(1, s.code.indexOf("=")), []) ? [] : [i];
+  });
+  const wrong = sets.find((i) => !isHostsLine(all[i]) || !runsFirst(i)) ?? (sets.length > 1 ? sets.at(-1) : undefined);
+  if (wrong !== undefined) return { all, hosts: [], line: all.slice(0, wrong).reduce((n, s) => n + s.text.split("\n").length - 1, 1) };
+  if (sets.length) return { all, hosts: statementHosts(all[sets[0]]), at: sets[0] };
+  const insert = all.findIndex((s, i) => !s.code.length && isSidebar(s) && runsFirst(i));
+  return { all, hosts: [], insert: insert < 0 ? undefined : insert };
+}
+
+// The hosts the config names where install.js can change them.
+const configHosts = (config) => findHosts(config).hosts;
+
+// The config with those hosts instead. Null when it has no line of ours to put them in or after.
 function withHosts(config, hosts) {
-  const lines = config.split(/(?<=\n)/);
-  const at = lines.findIndex((l) => l.startsWith(MARKER));
-  if (at < 0) return null;
-  const old = HOSTS_LINE.test((lines[at + 1] ?? "").trimEnd()) ? 1 : 0;
-  lines.splice(at + 1, old, ...(hosts.length ? [hostsLine(hosts)] : []));
-  return lines.join("");
+  const { all, hosts: now, at, insert } = findHosts(config);
+  if (JSON.stringify(hosts) === JSON.stringify(now)) return config;
+  const texts = all.map((s) => s.text);
+  if (at !== undefined) {
+    // Without the table, a line such as rex_sidebar.block = true would be an error.
+    const needed = all.some((s, i) => i !== at && s.code.includes("rex_sidebar"));
+    const line = hosts.length ? hostsLine(hosts).trim() : needed ? "rex_sidebar = {}" : "";
+    texts[at] = line && texts[at].replace(/\S[\s\S]*\S/, () => line);
+  } else if (insert !== undefined) texts[insert] += hostsLine(hosts);
+  else return null;
+  return texts.join("");
 }
 
 // The first free key: `asked` when given and free, else the first free candidate.
@@ -389,6 +431,9 @@ function main(argv = process.argv.slice(2)) {
   try { opts = parseArgs(argv); } catch (e) { return fail(`${e.message}\n${USAGE}`); }
   if (opts.remove) return remove(file, opts.force);
   const config = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  // Before anything is asked of Rex: a change that would have no effect isn't reported as made.
+  const { line } = opts.hosts.length || opts.noHosts.length ? findHosts(config) : {};
+  if (line && loadsModule(config)) return fail(`Not changed: can't change the hosts at line ${line} of ${file}\nName them all in one line above the extension's dofile, such as rex_sidebar = { hosts = { "devbox" } }, with no other option or comment in it, then run this again.`);
   if (opts.hosts.length) {
     let known;
     try { known = knownHosts(); } catch (e) { return fail(`Not installed: can't read rex hosts: ${e.code === "ENOENT" ? "rex isn't installed" : reason(e)}`); }
