@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- `install.js --remove` takes the extension out whole. With a blank line, a comment or a line such as `rex_sidebar.hosts = { "devbox" }` among the lines the installer added, it said it took the extension out but left the `dofile` and `rex.bind` lines, so it still loaded and its key still worked. It now takes out those lines and every `rex_sidebar` option wherever they are in `init.lua`, puts the names back on every host those options name, keeps your other lines, and also clears what an earlier `--remove` left behind. When one of them shares a line or a statement with code of yours, or names hosts it can't read, it changes nothing, names the line and exits 1. `--force` removes it when only the hosts can't be read. (#124)
+- `install.js --host` and `--no-host` find the hosts line wherever it is above the `dofile`, not only right under the installer's comment, where they reported a change that had no effect. When the hosts are set in a way they can't change, they change nothing, name the line and exit 1. (#124)
+
 ## 0.1.0 (2026-12-17)
 
 ### Added
