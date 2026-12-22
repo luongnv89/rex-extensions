@@ -57,7 +57,8 @@ const loadsModule = (config) => statements(config).some(isLoad);
 
 // Lua's tokens, as far as cutting a config into statements needs them. "open" is a string
 // that is never closed: it takes the rest of the file, as an unclosed long comment does.
-const TOKEN = /(?<comment>--\[(?<c>=*)\[[\s\S]*?\]\k<c>\]|--\[=*\[[\s\S]*|--[^\n]*)|(?<string>\[(?<s>=*)\[[\s\S]*?\]\k<s>\]|"(?:\\(?:\r\n|[\s\S])|[^"\\\n])*"|'(?:\\(?:\r\n|[\s\S])|[^'\\\n])*')|(?<open>(?:["']|\[=*\[)[\s\S]*)|\n|\w+|\S/g;
+// Lua also skips a first line that starts with #, and the white space after a \z in a string.
+const TOKEN = /(?<comment>--\[(?<c>=*)\[[\s\S]*?\]\k<c>\]|--\[=*\[[\s\S]*|--[^\n]*|^#[^\n]*)|(?<string>\[(?<s>=*)\[[\s\S]*?\]\k<s>\]|"(?:\\(?:\r\n|z\s*(?!\s)|[^z])|[^"\\\n])*"|'(?:\\(?:\r\n|z\s*(?!\s)|[^z])|[^'\\\n])*')|(?<open>(?:["']|\[=*\[)[\s\S]*)|\n|\w+|\S/g;
 // The tokens a statement can't end with, and those it can't start with: a line break there
 // is inside a statement.
 const UNFINISHED = /^(?:[-+*/%^.,:=<>~#]|and|or|not|in|local|function|return|if|elseif|while|until|for)$/;

@@ -119,6 +119,15 @@ test("loadsModule sees the extension however its path is written, and not in a c
     "dofile [[/p/rex-sidebar.lua]]\n",
     'pcall(dofile, "/p/rex-sidebar.lua")\n',
     'if work then dofile(dir .. "/rex-sidebar.lua") end\n',
+    // \z skips the line breaks and spaces after it.
+    'local s = "one \\z\n  two"\ndofile("/p/rex-sidebar.lua")\n',
+    "local s = 'it\\'s \\z\r\n\r\n\t\"café\"'\r\ndofile('/p/rex-sidebar.lua')\r\n",
+    'local s = "one\\z"\ndofile("/p/rex-sidebar.lua")\n',
+    'dofile("/p/\\z\n  rex-sidebar.lua")\n',
+    // Lua skips a first line that starts with #. Further down it's the length operator.
+    "#!/Users/o'brien/bin/lua\ndofile(\"/p/rex-sidebar.lua\")\n",
+    '# say "hi\r\ndofile("/p/rex-sidebar.lua")\r\n',
+    'local n =\n#dofile("/p/rex-sidebar.lua")\n',
   ]) assert.ok(loadsModule(config), config);
   for (const config of [
     '-- dofile(dir .. "/rex-sidebar.lua")\n',
@@ -127,6 +136,10 @@ test("loadsModule sees the extension however its path is written, and not in a c
     'notes = [[\ndofile("/p/rex-sidebar.lua")\n]]\n',
     'dofile("/p/other.lua")\nprint("rex-sidebar.lua")\n',
     'dofile(dir .. "/rex-sidebar.lua.bak")\n',
+    '#!/bin/lua dofile("/p/rex-sidebar.lua")\n',
+    's = "one \\z\n  dofile(\'/p/rex-sidebar.lua\')"\n',
+    // Here the backslash is escaped, so the string is never closed.
+    's = "one \\\\z\ndofile(\'/p/rex-sidebar.lua\')\n',
   ]) assert.ok(!loadsModule(config), config);
 });
 
@@ -776,6 +789,39 @@ test("--remove takes out a dofile whose path is built in Lua, or refuses with th
   assert.equal(s.read(), shared);
   assert.ok(!fs.existsSync(s.state), "the watcher was told to stop");
   assert.equal(s.calls().length, seen);
+});
+
+test("a \\z string or a first line starting with # doesn't hide the extension below it", (t) => {
+  const s = sandbox(t);
+  for (const above of ['local s = "one \\z\n  two"\n', "#!/Users/o'brien/bin/lua\n"]) {
+    const plain = above + LOAD + 'rex.bind("cmd+j", "sidebar_labels")\n';
+    for (const [args, status, says] of [
+      [[], 0, /^The sidebar extension is already in /],
+      [["ctrl+alt+p"], 0, /^The sidebar extension is already in /],
+      [["--host", "devbox"], 1, /^Not changed: .* loads the extension without install\.js's comment line\./],
+      [["--no-host", "devbox"], 0, /^Labelling this machine's tabs only\n$/],
+    ]) {
+      s.write(plain);
+      const r = s.run(args);
+      assert.equal(r.status, status, r.stdout + r.stderr);
+      assert.match(r.stdout, says);
+      assert.equal(s.read(), plain, args.join(" "));
+      assert.ok(!fs.existsSync(`${s.file}.bak-rex-sidebar`), "nothing changed, so nothing to back up");
+    }
+    // Below the installer's comment line the hosts can change, and --remove leaves only your lines.
+    const installed = (hosts) => `${above}\n${MARK}${hosts}${LOAD}${BIND}`;
+    s.write(installed(""));
+    for (const [args, after] of [
+      [["--host", "devbox"], installed('rex_sidebar = { hosts = { "devbox" } }\n')],
+      [["--no-host", "devbox"], installed("")],
+      [["--remove"], above],
+    ]) {
+      const r = s.run(args);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.equal(s.read(), after, args.join(" "));
+    }
+    fs.rmSync(`${s.file}.bak-rex-sidebar`);
+  }
 });
 
 test("a config that only mentions the extension in a comment gets it installed", (t) => {
