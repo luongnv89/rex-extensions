@@ -1053,7 +1053,7 @@ function askBlock(method, args, timeout = 5000) {
     const n = ++calls;
     const timer = setTimeout(() => answer({ n }), timeout);
     asked.set(n, (result) => { clearTimeout(timer); resolve(result ?? null); });
-    process.send({ call: method, args, n });
+    tell({ call: method, args, n });
   });
 }
 function answer({ n, result }) {
@@ -1466,11 +1466,16 @@ function draw() {
 
 // Put the lines on screen: in the terminal, or through the Rex block (--block).
 let inBlock = false, painted = null;
+// Send the block a message. When that fails the block is closed, which the write can find out
+// before `disconnect` comes; without a callback, Node would throw the error.
+function tell(message) {
+  process.send(message, (error) => { if (error) process.exit(0); });
+}
 function paint(lines) {
   if (inBlock) {
     const doc = { lines: lines.map(spans), details: ui.details };
     const text = JSON.stringify(doc);
-    if (text !== painted) { painted = text; process.send(doc); }
+    if (text !== painted) { painted = text; tell(doc); }
     return;
   }
   let frame = `${ESC}?2026h`;
