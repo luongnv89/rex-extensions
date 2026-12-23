@@ -38,13 +38,14 @@ Each extension's README explains every feature in full. This is the list.
   - Built-in model lists for each harness, plus models you add yourself. ([Models](github/README.md#models))
   - A **Test** button checks a profile's agent and model can start, without starting it or spending tokens. ([Test a profile](github/README.md#test-a-profile))
   - **Import from mcc** turns mcc's Claude Code profiles into panel profiles, several at once, with each one's model and thinking level. ([Import from mcc](github/README.md#import-from-mcc))
-- **Custom prompts and button labels** replace the skill a button sends with a prompt of your own, and rename the button to match, such as **Fix with tests #N**. ([Custom prompts](github/README.md#custom-prompts), [Button labels](github/README.md#button-labels))
+- **Custom prompts and button labels** replace the skill a button sends with a prompt of your own, and rename the button to match, such as **Fix with tests**. ([Custom prompts](github/README.md#custom-prompts), [Button labels](github/README.md#button-labels))
 - **Auto-pilot** puts a checkbox on every issue and runs one agent on the ones you check, with the IDD `auto-pilot` skill or your own prompt. GitHub only. ([Auto-pilot several issues](github/README.md#auto-pilot-several-issues))
-- **Merge** a pull request from its row, on GitHub and GitLab, with a second press to confirm. It uses the method the repo allows, refuses if the branch moved since you looked, and shows its progress on the button. ([Merge a pull request](github/README.md#merge-a-pull-request))
+- **Merge** a pull request from its row, on GitHub and GitLab, with a second press to confirm. It uses the method the repo allows, refuses if the branch moved since you looked, and the button shows whether the pull request is ready, and the merge's progress. ([Merge a pull request](github/README.md#merge-a-pull-request))
   - After a merge it deletes the branch, or keeps it, as you set. When it deletes it, your checkout ends on an up-to-date default branch with the local copy gone. ([Delete the branch](github/README.md#delete-the-branch))
 - **Close** an issue from its row, on GitHub and GitLab, with a second press to confirm. ([Close an issue](github/README.md#close-an-issue))
-- **Settings** in tabs: profiles, each button's label and prompt, and the merge mode. ([Edit them](github/README.md#edit-them))
-- **Works without a mouse:** every button has a key, `?` lists the keys of the view you're in, and the profile menu opens at the bottom of the pane where a phone over remote access can see it. ([Use](github/README.md#use))
+- **Settings** in tabs: profiles, each button's label and prompt, the merge mode, the touch layout and motion. ([Edit them](github/README.md#edit-them))
+- **Works without a mouse:** every button has a key, and `?` lists the keys of the view you're in. ([Use](github/README.md#use))
+- **Works on a phone:** while the Rex app on a phone is attached, a tap selects a row before it opens it, `▲` and `▼` move through the list, and every button is large enough for a thumb. ([On a phone](github/README.md#on-a-phone))
 - **Remembers** the list you chose and the width you dragged it to, across restarts, and runs in sessions on remote Rex servers. ([Remote hosts](github/README.md#remote-hosts))
 
 ### mcc: Claude Code usage and machine stats in a bottom strip
@@ -191,6 +192,7 @@ Each extension is configured by its key, which you pass to `install.js`, and by 
 | `REX_CONFIG` | every `install.js` | The `init.lua` to edit. Else `$XDG_CONFIG_HOME/rex/init.lua`, else `~/.config/rex/init.lua`. |
 | `XDG_STATE_HOME` | github and mcc panels | Where the panel keeps its state files. Default `~/.local/state`. |
 | `MCC_BIN` | mcc and github panels | The full path to `mcc`, when it isn't on `PATH` or in the usual install folders. |
+| `REX_GITHUB_MOTION` | github panel | `off` stops the spinners and the press feedback, whatever Settings says. |
 | `REX_GITHUB_STARTUP_MS` | github panel | How long Resolve/Review waits for the agent to start, in ms. Default 3000. |
 
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#environment-variables) lists the rest, which are mostly for tests.
