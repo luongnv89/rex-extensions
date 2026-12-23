@@ -62,7 +62,7 @@ Object.assign(process.env, {
 });
 process.argv.push("--target", "block:agent", "--cwd", "/start");
 const P = require("../profiles.cjs");
-const { width, fit, wrap, ago, checks, clean, plain, prRow, issueRow, FORGES, remoteHost, pickHost, forgesFor, firstLine, ui, draw, click, onInput, MODES_ON, MODES_OFF, act, launch, findSkill, promptFor, readStore, IDD, agentOf, agentArgv, flags, locate, state, follow, splitLeft, ratioFor, fitWidth, COLUMNS, MAX_SHARE, settleResize, savedWidth, resetWidth, chip, readiness, pollPhone, readPrefs, toneFrom, askColors, savePref, pressMerge, MERGE_GAP, mergeStrategy, mergeArgs, mergeGuard, refresh, pressClose, checkedNumbers, paneLabel, KEYMAP, branchDelete, fetchStatus, pollStatus, STATUS_POLL } = require("../panel.js");
+const { width, fit, wrap, ago, checks, clean, plain, prRow, issueRow, FORGES, remoteHost, pickHost, forgesFor, firstLine, ui, draw, click, onInput, MODES_ON, MODES_OFF, act, launch, findSkill, promptFor, readStore, IDD, agentOf, agentArgv, flags, locate, state, follow, splitLeft, ratioFor, fitWidth, COLUMNS, MAX_SHARE, settleResize, savedWidth, resetWidth, rowButtons, readiness, pollPhone, readPrefs, toneFrom, askColors, savePref, pressMerge, MERGE_GAP, mergeStrategy, mergeArgs, mergeGuard, refresh, pressClose, checkedNumbers, paneLabel, KEYMAP, branchDelete, fetchStatus, pollStatus, STATUS_POLL } = require("../panel.js");
 
 // Drops colors and OSC 8 hyperlinks, leaving the text a terminal shows.
 // Escape sequences out, and a button read by its words: [Merge #12], or ⠋ Merging #12…
@@ -260,7 +260,7 @@ test("firstLine skips blank lines and glab's ERROR heading", () => {
 
 // ── Clicks ──────────────────────────────────────────────────────────────────
 
-// Run fn against a 60x24 screen, returning the last frame's lines as plain text.
+// Run fn against a 60x26 screen, returning the last frame's lines as plain text.
 // stdout is node --test's channel, so it is only borrowed for the call.
 function screen(fn) {
   const lines = rawScreen(fn).map((l) => l === undefined ? l : strip(l));
@@ -275,7 +275,7 @@ function rawScreen(fn) {
   const { write } = process.stdout, cols = process.stdout.columns, rows = process.stdout.rows;
   let frame = "";
   process.stdout.write = (s) => { frame = s; return true; };
-  process.stdout.columns = 60; process.stdout.rows = 24;
+  process.stdout.columns = 60; process.stdout.rows = 26;
   try { fn(); } finally { Object.assign(process.stdout, { write, columns: cols, rows }); }
   const lines = [];
   for (const m of frame.matchAll(/\x1b\[(\d+);1H(.*?)\x1b\[0m\x1b\[K/g)) lines[m[1] - 1] = m[2];
@@ -300,13 +300,13 @@ function setup(view) {
 // SGR mouse events, as a terminal sends them with mouse reporting on (1-based x;y).
 const press = (y) => `\x1b[<0;5;${y + 1}M\x1b[<0;5;${y + 1}m`;
 const wheelDown = "\x1b[<65;5;10M";
-// Line 0 is the repo with ↻ and ⚙, line 1 the switch with Auto-pilot, then a rule; 3-22
-// the list, 23 the key hints.
-const LIST = { from: 3, to: 22 }, FOOTER = 23, SWITCH = 1;
-// Where the header's button with `icon` is drawn; ↗ is the repo's name, which opens it.
+// Line 0 is the repo, line 1 its buttons, then a rule, line 3 the switch and a rule; 5-24
+// the list, 25 the key hints; Auto-pilot's bar has the last three, its words on 24.
+const LIST = { from: 5, to: 24 }, FOOTER = 25, BAR = 24, SWITCH = 3, TOOLS = 1;
+// Where the header's button with `icon` is drawn; ↗ is also the repo's name, which opens it.
 const toolAt = (lines, icon) => {
   if (icon === "↗") return [1, 0];
-  const y = icon === "↯" ? SWITCH : 0, x = (lines[y] ?? "").indexOf(icon);
+  const y = TOOLS, x = (lines[y] ?? "").indexOf(icon);
   assert.ok(x > 0, `no ${icon} in the header:\n${lines.slice(0, 2).join("\n")}`);
   return [x, y];
 };
@@ -354,13 +354,13 @@ test("after scrolling, each row opens the item drawn on it and gaps open nothing
 test("a click leaves the lists and the scroll position as they were", () => {
   setup("prs");
   ui.sel.prs = ui.prs.length - 1;
-  // 27 lines: the list's last line is then a row's, the rest of it below.
-  const lines = screenAt(60, 27, () => onInput(Buffer.from(wheelDown + wheelDown)));
+  // 29 lines: the list's last line is then a row's, the rest of it below.
+  const lines = screenAt(60, 29, () => onInput(Buffer.from(wheelDown + wheelDown)));
   const top = { ...ui.top }, prs = JSON.stringify(ui.prs), issues = JSON.stringify(ui.issues);
   // The bottom row is cut off: a click must not scroll to show the rest of it.
   const y = LIST.to + 3;
   assert.match(lines[y], /Title|Body|·/);
-  screenAt(60, 27, () => onInput(Buffer.from(press(y))));
+  screenAt(60, 29, () => onInput(Buffer.from(press(y))));
   assert.equal(opened.length, 1);
   assert.deepEqual(ui.top, top);
   assert.equal(JSON.stringify(ui.prs), prs);
@@ -635,7 +635,7 @@ async function screenAsync(fn, columns = 60) {
     if (typeof s === "string" && s.startsWith("\x1b[?2026h")) { frame = s; return true; }
     return write.call(this, s, ...rest);
   };
-  process.stdout.columns = columns; process.stdout.rows = 24;
+  process.stdout.columns = columns; process.stdout.rows = 26;
   try { fn(); await ui.acting; } finally { Object.assign(process.stdout, { write, columns: cols, rows }); }
   const lines = [];
   for (const m of frame.matchAll(/\x1b\[(\d+);1H(.*?)\x1b\[0m\x1b\[K/g)) lines[m[1] - 1] = strip(m[2]);
@@ -655,42 +655,65 @@ function clickWithMenu(x, y) {
 }
 const text = (lines) => lines.map((l) => l?.trim()).join(" ");
 
-test("the header: the repo, ↻ and ⚙ on one line, the switch and Auto-pilot on the next, a rule; it fits, and each takes a click (#52)", (t) => {
+test("the header: the repo, its labelled buttons, a rule, the two lists and a rule; it fits, and each button takes a click over its whole label (#52)", (t) => {
   claudeHome(t);
-  setupGitHub("issues");
-  const header = (cols, rows = 24) => {
+  const header = (cols, rows = 26) => {
     const lines = screenAt(cols, rows, draw);
     for (const l of lines) assert.ok(width(l ?? "") <= cols, `${cols}x${rows}: ${l}`);
-    assert.ok(lines[2].startsWith("─"), lines.join("\n"));
     return lines;
   };
-  // The switch has the short name when Auto-pilot needs the room, on both lists alike.
-  for (const [cols, tabs] of [[60, "  Pull requests 10  Issues 10                  ↯ Auto-pilot"], [36, "  PRs 10  Issues 10    ↯ Auto-pilot"], [28, "  PRs 10  Issues 10  ↯ Aut…"], [22, "  PRs 10  Issues 10"]]) {
-    const lines = header(cols);
-    assert.match(lines[0], /^ o\/p +↻ {2}⚙ $/, `${cols}`);
-    assert.equal(lines[SWITCH].trimEnd(), tabs, `${cols}`);
-    ui.view = "prs";
-    assert.ok(header(cols)[SWITCH].startsWith(tabs.slice(0, 19)), `${cols}`);
-    ui.view = "issues";
+  // Settings and Refresh keep their words from 22 cells on, however long the repo's name;
+  // ↗ gives its word first, then its place, then Auto-pilot is cut to its icon.
+  const all = " ☑ Auto-pilot  ⚙ Settings  ↻ Refresh";
+  for (const name of ["o/p", "luongnv89/rex-extensions"]) {
+    for (const [cols, issues, prs] of [[90, `${all}  ↗ GitHub`, " ⚙ Settings  ↻ Refresh  ↗ GitHub"], [46, `${all}  ↗ GitHub`, " ⚙ Settings  ↻ Refresh  ↗ GitHub"], [40, `${all}  ↗`, " ⚙ Settings  ↻ Refresh  ↗ GitHub"],
+      [36, all, " ⚙ Settings  ↻ Refresh  ↗ GitHub"], [28, " ☑  ⚙ Settings  ↻ Refresh", " ⚙ Settings  ↻ Refresh  ↗"], [22, " ⚙ Settings  ↻ Refresh", " ⚙ Settings  ↻ Refresh"]]) {
+      for (const [view, tools] of [["issues", issues], ["prs", prs]]) {
+        setupGitHub(view);
+        ui.repo = { ...ui.repo, name };
+        const lines = header(cols), where = `${name} ${view} ${cols}:\n${lines.join("\n")}`;
+        assert.ok(lines[0].startsWith(` ${fit(name, cols - 2)}`), where);
+        assert.equal(lines[TOOLS], tools, where);
+        assert.match(lines[2], /^─+$/, where);
+        assert.match(lines[SWITCH], cols < 36 ? /^ +PRs 10 +Issues 10 +$/ : /^ +Pull requests 10 +Issues 10 +$/, where);
+        assert.match(lines[4], /^─+$/, where);
+        // Each list has half the pane; each button, its whole label.
+        assert.deepEqual(lines.buttons.filter((b) => b.row === SWITCH).map((b) => [b.from, b.to]), [[0, Math.floor(cols / 2)], [Math.floor(cols / 2), cols]], where);
+        for (const [id, label] of [["tool:⚙", "⚙ Settings"], ["tool:↻", "↻ Refresh"]]) {
+          const b = lines.buttons.find((x) => x.id === id);
+          assert.equal(lines[TOOLS].slice(b.from, b.to).trim(), label, where);
+        }
+      }
+    }
   }
-  // As short a pane as can be keeps it.
-  header(60, 8);
+  // While it refreshes, ↻ turns and nothing moves.
+  setupGitHub("issues");
+  ui.loading = true;
+  assert.match(header(36)[TOOLS], /^ ☑ Auto-pilot {2}⚙ Settings {2}[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Refresh$/);
+  ui.loading = false;
+  // A pane too short to spare the line has them as icons beside the repo's name.
+  const short = header(60, 8);
+  assert.match(short[0], /^ o\/p +☑ {2}⚙ {2}↻ $/);
+  assert.match(short[2], /Pull requests 10 +Issues 10/);
   // No Auto-pilot on GitLab, whose requests are merge requests.
   ui.forge = FORGES.gitlab;
-  assert.equal(header(60)[SWITCH].trimEnd(), "  Merge requests 10  Issues 10");
+  assert.equal(header(60)[TOOLS], " ⚙ Settings  ↻ Refresh  ↗ GitLab");
+  assert.match(header(60)[SWITCH], /^ +Merge requests 10 +Issues 10 +$/);
   setupGitHub("issues");
   let lines = header(60);
-  screen(() => click(lines[SWITCH].indexOf("Auto-pilot") + 4, SWITCH));
+  screen(() => click(lines[TOOLS].indexOf("pilot"), TOOLS));
   assert.equal(ui.autopilot.on, true);
   lines = header(60);
-  screen(() => click(...toolAt(lines, "↯")));
+  screen(() => click(...toolAt(lines, "☑")));
   assert.equal(ui.autopilot.on, false);
-  screen(() => click(lines[SWITCH].indexOf("Pull") + 3, SWITCH));
+  screen(() => click(1, SWITCH));
   assert.equal(ui.view, "prs");
   opened.length = 0;
   screen(() => click(2, 0));
-  assert.deepEqual(opened, ["https://x/o/p"]);
-  screen(() => click(...toolAt(lines, "⚙")));
+  lines = header(60);
+  screen(() => click(lines[TOOLS].indexOf("GitHub"), TOOLS));
+  assert.deepEqual(opened, ["https://x/o/p", "https://x/o/p"]);
+  screen(() => click(lines[TOOLS].indexOf("Settings"), TOOLS));
   assert.equal(ui.settings?.mode, "list");
 });
 
@@ -986,7 +1009,7 @@ async function picked(fn) {
     if (typeof s === "string" && s.startsWith("\x1b[?2026h")) return true;
     return write.call(this, s, ...rest);
   };
-  process.stdout.columns = 60; process.stdout.rows = 24;
+  process.stdout.columns = 60; process.stdout.rows = 26;
   try { fn(); for (let i = 0; i < 200 && (ui.settings?.picker?.loading || ui.settings?.picker?.importing); i++) await tick(); } finally { Object.assign(process.stdout, { write, columns: cols, rows }); }
   return screen(draw);
 }
@@ -1357,7 +1380,7 @@ function screenAt(cols, rows, fn) {
 // Where a button's label sits on the screen: [x, y].
 // A row's button is found by its label and the row's number, "Merge #12", though it is
 // drawn as Merge: read off the buttons the frame registered, at the middle of its lines.
-const wordsOf = (lines, b) => (lines[b.row] ?? "").slice(b.from, b.to).replace(/[│[\]⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, "").trim();
+const wordsOf = (lines, b) => (lines[b.row] ?? "").slice(b.from, b.to).replace(/[╭╮╰╯─│[\]⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, "").trim();
 const rowButton = (lines, test) => {
   const found = (lines.buttons ?? ui.buttons).filter((b) => /^(act|merge|close):/.test(b.id ?? "") && test(b));
   return found[Math.floor((found.length - 1) / 2)] ?? null;
@@ -1418,7 +1441,7 @@ test("the selected profile has buttons, the header a + New, and the form a Save"
   setupGitHub("issues");
   let lines = screen(() => onInput(Buffer.from("s")));
   // The default is selected: it can be assigned, not edited or deleted.
-  assert.match(lines.join("\n"), / Use for Resolve {3}Use for Review \n/);
+  assert.match(lines.join("\n"), / Use for Resolve {2}Use for Review \n/);
   assert.ok(!lines.some((l) => l?.startsWith("▌") && /Edit |Delete /.test(l)), lines.join("\n"));
   let [x, y] = find(lines, "Use for Resolve");
   lines = screen(() => click(x + 1, y));
@@ -1426,7 +1449,7 @@ test("the selected profile has buttons, the header a + New, and the form a Save"
   assert.ok(text(lines).includes("Resolve now starts Claude Code via mcc run"), lines.join("\n"));
   // cc: assigned to Review, so that one shows ✓; Edit opens the form.
   lines = screen(() => onInput(Buffer.from("j")));
-  assert.match(lines.join("\n"), / Use for Resolve {3}Review ✓ {3}Edit {3}Delete \n/);
+  assert.match(lines.join("\n"), / Use for Resolve {2}Review ✓ {2}Delete │ Edit │\n/);
   [x, y] = find(lines, "Edit ");
   lines = screen(() => click(x + 1, y));
   assert.equal(ui.settings.mode, "edit");
@@ -1438,22 +1461,22 @@ test("the selected profile has buttons, the header a + New, and the form a Save"
   lines = screen(() => click(x + 2, y));
   assert.equal(ui.settings.mode, "list");
   assert.equal(JSON.parse(fs.readFileSync(storeFile(), "utf8")).profiles[0].name, "Claude Code!");
-  // Delete asks first, with buttons: Keep keeps it, Delete deletes it.
+  // Delete asks first, with buttons: Keep keeps it, Confirm delete deletes it.
   [x, y] = find(lines, "Delete ");
   lines = screen(() => click(x + 1, y));
   assert.equal(ui.settings.mode, "confirm");
-  assert.match(lines.join("\n"), / Delete {3}Keep \n/);
+  assert.match(lines.join("\n"), / Keep │ Confirm delete │\n/);
   [x, y] = find(lines, " Keep ");
   lines = screen(() => click(x + 1, y));
   assert.equal(JSON.parse(fs.readFileSync(storeFile(), "utf8")).profiles.length, 1);
   [x, y] = find(lines, "Delete ");
   lines = screen(() => click(x + 1, y));
-  [x, y] = find(lines, " Delete ");
+  [x, y] = find(lines, "Confirm delete");
   lines = screen(() => click(x + 1, y));
   assert.equal(JSON.parse(fs.readFileSync(storeFile(), "utf8")).profiles.length, 0);
   assert.equal(ui.settings.sel, 0);
-  // + New in the header opens an empty form; ✕ stays at the right edge.
-  assert.match(lines[0], /\+ New {2}✕ $/);
+  // + New in the header opens an empty form; ✕ Close stays at the right edge.
+  assert.match(lines[0], /\+ New {2}✕ Close $/);
   lines = screen(() => click(lines[0].indexOf("+ New"), 0));
   assert.equal(ui.settings.mode, "edit");
   assert.equal(ui.settings.form.prev, null);
@@ -1464,21 +1487,21 @@ test("the profiles footer goes onto two lines when it doesn't fit, rather than b
   claudeHome(t);
   setupGitHub("issues");
   for (const cols of [60, 40]) {
-    let lines = screenAt(cols, 24, () => { ui.settings = null; onInput(Buffer.from("s")); });
+    let lines = screenAt(cols, 26, () => { ui.settings = null; onInput(Buffer.from("s")); });
     for (const l of lines) assert.ok(width(l ?? "") <= cols, `${cols}: ${l}`);
     let foot = lines.slice(-2).join(" ");
     for (const hint of ["↑↓ select", "n new", "e edit", "d delete", "R/V assign", "esc back"]) assert.ok(foot.includes(hint), `${cols}: ${foot}`);
     assert.ok(!foot.includes("…"), foot);
-    lines = screenAt(cols, 24, () => onInput(Buffer.from("n")));
+    lines = screenAt(cols, 26, () => onInput(Buffer.from("n")));
     for (const l of lines) assert.ok(width(l ?? "") <= cols, `${cols}: ${l}`);
     foot = lines.slice(-2).join(" ");
     for (const hint of ["↑↓ field", "⏎ save", "esc back"]) assert.ok(foot.includes(hint), `${cols}: ${foot}`);
-    screenAt(cols, 24, () => onInput(Buffer.from("\x1b")));
+    screenAt(cols, 26, () => onInput(Buffer.from("\x1b")));
   }
   // Wide enough: one line.
-  const lines = screenAt(100, 24, draw);
-  assert.match(lines[23], /^ ↑↓ select · \? keys · n new · e edit · d delete · R\/V assign · esc back/);
-  assert.doesNotMatch(lines[22], /esc back|R\/V assign/);
+  const lines = screenAt(100, 26, draw);
+  assert.match(lines[FOOTER], /^ ↑↓ select · \? keys · n new · e edit · d delete · R\/V assign · esc back/);
+  assert.doesNotMatch(lines[FOOTER - 1], /esc back|R\/V assign/);
 });
 
 test("the form names the id's rule, fits a narrow pane, and shows each field's reason under it", (t) => {
@@ -1504,13 +1527,13 @@ test("the form names the id's rule, fits a narrow pane, and shows each field's r
   assert.ok(!text(lines).includes("Model: letters"), lines.join("\n"));
   // A narrow pane puts a wide choice under its label, and cuts its name, not its ›.
   screen(() => onInput(Buffer.from("\x1b")));
-  lines = screenAt(28, 24, () => onInput(Buffer.from("\x1b[B\x1b[B\x1b[B\x1b[B")));
+  lines = screenAt(28, 26, () => onInput(Buffer.from("\x1b[B\x1b[B\x1b[B\x1b[B")));
   for (const l of lines) assert.ok(width(l ?? "") <= 28, l);
   const harness = lines.findIndex((l) => l?.includes("Harness"));
   assert.ok(!lines[harness].includes("‹"), lines.join("\n"));
   assert.match(lines[harness + 1], /^[▌ ] {2}‹ Claude Code via.*… ›$/, lines.join("\n"));
   // An empty form too, its placeholders included, and the key hints whole.
-  lines = screenAt(28, 24, () => onInput(Buffer.from("\x1bn")));
+  lines = screenAt(28, 26, () => onInput(Buffer.from("\x1bn")));
   for (const l of lines) assert.ok(width(l ?? "") <= 28, l);
   assert.ok(text(lines.slice(-3)).endsWith("esc back"), lines.join("\n"));
 });
@@ -1523,9 +1546,9 @@ test("at 30 and 40 cells the form shows each reason whole, and each choice with 
     model: "Model: letters, digits and . _ : / @ + - only, starting with a letter or digit",
   };
   for (const cols of [30, 40]) {
-    screenAt(cols, 24, () => { ui.settings = null; onInput(Buffer.from("sn")); });
-    screenAt(cols, 24, () => onInput(Buffer.from("\r")));
-    let lines = screenAt(cols, 24, () => onInput(Buffer.from("\x1b[B\x1b[B\x1b[B+opus[1m]\r")));
+    screenAt(cols, 26, () => { ui.settings = null; onInput(Buffer.from("sn")); });
+    screenAt(cols, 26, () => onInput(Buffer.from("\r")));
+    let lines = screenAt(cols, 26, () => onInput(Buffer.from("\x1b[B\x1b[B\x1b[B+opus[1m]\r")));
     assert.equal(ui.settings.mode, "edit");
     for (const l of lines) assert.ok(width(l ?? "") <= cols, `${cols}: ${l}`);
     const all = text(lines).replace(/\s+/g, " ");
@@ -1538,7 +1561,7 @@ test("at 30 and 40 cells the form shows each reason whole, and each choice with 
     // The harness and thinking choices whole, ending in ›.
     assert.ok(lines.some((l) => l?.trimEnd().endsWith("‹ Claude Code via mcc run ›")), `${cols}:\n${lines.join("\n")}`);
     assert.ok(lines.some((l) => l?.includes("Thinking") && l.trimEnd().endsWith("‹ harness default ›")), `${cols}:\n${lines.join("\n")}`);
-    screenAt(cols, 24, () => onInput(Buffer.from("\x1b\x1b")));
+    screenAt(cols, 26, () => onInput(Buffer.from("\x1b\x1b")));
   }
 });
 
@@ -1546,7 +1569,7 @@ test("at 30 cells a profile keeps its name, its Resolve and Review tags move dow
   claudeHome(t);
   setupGitHub("issues");
   const cols = 30;
-  let lines = screenAt(cols, 24, () => { ui.settings = null; onInput(Buffer.from("sj")); });
+  let lines = screenAt(cols, 26, () => { ui.settings = null; onInput(Buffer.from("sj")); });
   for (const l of lines) assert.ok(width(l ?? "") <= cols, l);
   // cc, used by both: its whole name and id on top, the tags on the line under it.
   const y = lines.findIndex((l) => l?.includes("Claude Code") && l.trimEnd().endsWith("cc"));
@@ -1554,23 +1577,23 @@ test("at 30 cells a profile keeps its name, its Resolve and Review tags move dow
   // Claude Code on Claude Code: the description only repeats the name, so it isn't shown.
   assert.match(lines[y + 1], /^▌ {3}Resolve · Review\s*$/, lines.join("\n"));
   // The confirm question and its keys, whole.
-  lines = screenAt(cols, 24, () => onInput(Buffer.from("d")));
+  lines = screenAt(cols, 26, () => onInput(Buffer.from("d")));
   for (const l of lines) assert.ok(width(l ?? "") <= cols, l);
-  assert.ok(text(lines).includes("Delete Claude Code? y deletes it, any other key keeps it"), lines.join("\n"));
+  assert.ok(shows(noBar(lines), "Delete Claude Code? y deletes it, any other key keeps it"), lines.join("\n"));
   assert.deepEqual(lines.slice(-2).map((l) => l.trim()), ["y delete", "any other key keeps it"]);
-  assert.match(screenAt(60, 24, draw).at(-1), /^ y delete · any other key keeps it/);
+  assert.match(screenAt(60, 26, draw).at(-1), /^ y delete · any other key keeps it/);
   assert.ok(!text(lines.slice(-2)).includes("n new"), lines.join("\n"));
   // What a change did, whole.
-  lines = screenAt(cols, 24, () => onInput(Buffer.from("nkV")));
+  lines = screenAt(cols, 26, () => onInput(Buffer.from("nkV")));
   for (const l of lines) assert.ok(width(l ?? "") <= cols, l);
   assert.ok(text(lines).includes("Review now starts Claude Code via mcc run"), lines.join("\n"));
   // The default, used by both now: at 40 cells its name keeps 12 cells.
-  lines = screenAt(40, 24, () => onInput(Buffer.from("R")));
+  lines = screenAt(40, 26, () => onInput(Buffer.from("R")));
   const d = lines.findIndex((l) => l?.includes("default"));
   assert.match(lines[d], /^▌ Claude Code via mcc run +default$/, lines.join("\n"));
   // Its description only repeats its name, so the tags stand alone.
   assert.match(lines[d + 1], /^▌ {3}Resolve · Review\s*$/, lines.join("\n"));
-  screenAt(cols, 24, () => onInput(Buffer.from("\x1b")));
+  screenAt(cols, 26, () => onInput(Buffer.from("\x1b")));
 });
 
 test("launch notices name the harness, and lead with what to do", async (t) => {
@@ -1595,20 +1618,22 @@ test("launch notices name the harness, and lead with what to do", async (t) => {
   assert.equal(text(lines).match(/\bword\b/g).length, 60, lines.join("\n"));
   assert.ok(text(lines).includes("word end"), lines.join("\n"));
   assert.ok(!lines.some((l) => l?.startsWith(" word") && l.includes("…")), lines.join("\n"));
-  assert.match(lines[23], /^ a resolve #12 · ↑↓ select/);
+  assert.match(lines[FOOTER], /^ a resolve #12 · ↑↓ select/);
   // One too long for the room is cut there, ending in "…": the list keeps a line,
   // the URL under the message stays whole, and so do the key hints.
   ui.notice = { tone: "error", text: "word ".repeat(400), url: "https://x/install" };
   lines = screen(draw);
   assert.ok(!lines[LIST.from].startsWith(" word") && lines[LIST.from + 1].startsWith("─"), lines.join("\n"));
-  assert.ok(lines[21].endsWith("…"), lines.join("\n"));
-  assert.equal(lines[22], " https://x/install");
-  assert.match(lines[23], /^ a resolve #12 · ↑↓ select/);
+  assert.ok(lines[FOOTER - 2].endsWith("…"), lines.join("\n"));
+  assert.equal(lines[FOOTER - 1], " https://x/install");
+  assert.match(lines[FOOTER], /^ a resolve #12 · ↑↓ select/);
 });
 
 // The same text, however a narrow pane broke it: a word too long for a line is
 // split without a space.
 const squash = (s) => s.replace(/\s+/g, "");
+// A frame without the bar of what is selected, for words wrapped over its lines.
+const noBar = (lines) => lines.map((l) => l?.replace(/^▌/, ""));
 const shows = (lines, message) => squash(text(lines)).includes(squash(message));
 // A 40-character name, the longest there is, with no space to break at.
 const LONG_NAME = "Abcdefghijklmnopqrstuvwxyz0123456789ABCD";
@@ -1618,7 +1643,7 @@ test("at 28, 30 and 40 cells the profiles show each warning, note and question w
   const note = "OpenCode ignores this profile's thinking level: it has no flag for it when it starts";
   for (const cols of [28, 30, 40]) {
     const at = (fn) => {
-      const lines = screenAt(cols, 24, fn);
+      const lines = screenAt(cols, 26, fn);
       for (const l of lines) assert.ok(width(l ?? "") <= cols, `${cols}: ${l}`);
       return lines;
     };
@@ -1661,7 +1686,7 @@ test("at 28, 30 and 40 cells the profiles show each warning, note and question w
     lines = at(() => onInput(Buffer.from("sjR")));
     assert.ok(shows(lines, `Resolve now starts ${LONG_NAME}`), `${cols}:\n${lines.join("\n")}`);
     lines = at(() => onInput(Buffer.from("d")));
-    assert.ok(shows(lines, `Delete ${LONG_NAME}? y deletes it, any other key keeps it`), `${cols}:\n${lines.join("\n")}`);
+    assert.ok(shows(noBar(lines), `Delete ${LONG_NAME}? y deletes it, any other key keeps it`), `${cols}:\n${lines.join("\n")}`);
     assert.ok(lines.at(-1).trimEnd().endsWith("any other key keeps it"), `${cols}:\n${lines.join("\n")}`);
     lines = at(() => onInput(Buffer.from("y")));
     assert.ok(shows(lines, `Deleted ${LONG_NAME}`), `${cols}:\n${lines.join("\n")}`);
@@ -1676,18 +1701,18 @@ test("at 28 and 30 cells the notice of a started OpenCode keeps its note whole",
     setupGitHub("issues");
     fakeRex(agentHere());
     // The menu first: it fits too, and keeps the key hints last.
-    const menu = screenAt(cols, 24, () => onInput(Buffer.from("a")));
+    const menu = screenAt(cols, 26, () => onInput(Buffer.from("a")));
     assert.ok(ui.menu, `${cols}: a opened no menu`);
     for (const l of menu) assert.ok(width(l ?? "") <= cols, `${cols}: ${l}`);
     assert.ok(menu.some((l) => /│ ▸ P\b/.test(l ?? "")), `${cols}:\n${menu.join("\n")}`);
     // Too narrow for the full key hints: the short ones, esc and q still in view.
-    assert.equal(menu[23].trimEnd(), " ↑↓ · ⏎ start · esc/q cancel", `${cols}:\n${menu.join("\n")}`);
+    assert.equal(menu[FOOTER].trimEnd(), " ↑↓ · ⏎ start · esc/q cancel", `${cols}:\n${menu.join("\n")}`);
     const lines = await screenAsync(() => onInput(Buffer.from("\r")), cols);
     const whole = "Started OpenCode in a new pane: Use the issue-resolver skill on issue #12. " +
       "(OpenCode ignores this profile's thinking level: it has no flag for it when it starts)";
     assert.ok(shows(lines, whole), `${cols}:\n${lines.join("\n")}`);
     for (const l of lines) assert.ok(width(l ?? "") <= cols, `${cols}: ${l}`);
-    assert.match(lines[23], /^ a resolve #12 · \? keys · ↑/);
+    assert.match(lines[FOOTER], /^ a resolve #12 · \? keys · ↑/);
   }
 });
 
@@ -1706,22 +1731,22 @@ const aboveHints = (lines, first) => lines[lines.findIndex((l) => l?.startsWith(
 test("the profiles keep their key hints however much there is to say, and cut it with …", (t) => {
   const dir = home(t);
   const notSaved = "Not saved: Some profiles in the file can't be used (see below), so it is read only here: fix or remove them to save";
-  // Three profiles it can't use, Resolve on one: their warnings fill a 24-row pane.
+  // Three profiles it can't use, Resolve on one: their warnings fill a 26-row pane.
   const bad = [0, 1, 2].map((i) => ({ id: `bad${i}`, name: `Bad ${i}`, harness: "claude", model: "opus[1m]" }));
   for (const cols of [28, 30]) {
     useProfiles(dir, bad, { resolve: "bad0" });
     setupGitHub("issues");
-    let lines = screenAt(cols, 24, () => onInput(Buffer.from("s")));
-    fitsWithHints(lines, cols, 24, "↑↓ select", "esc back");
+    let lines = screenAt(cols, 26, () => onInput(Buffer.from("s")));
+    fitsWithHints(lines, cols, 26, "↑↓ select", "esc back");
     assert.ok(text(lines).includes('Skipped profile "bad0"'), lines.join("\n"));
     assert.ok(aboveHints(lines, "↑↓ select").endsWith("…"), lines.join("\n"));
     // Why R saved nothing comes first, whole; the warnings under it are cut.
-    lines = screenAt(cols, 24, () => onInput(Buffer.from("R")));
-    fitsWithHints(lines, cols, 24, "↑↓ select", "esc back");
+    lines = screenAt(cols, 26, () => onInput(Buffer.from("R")));
+    fitsWithHints(lines, cols, 26, "↑↓ select", "esc back");
     assert.ok(shows(lines, notSaved), `${cols}:\n${lines.join("\n")}`);
     assert.ok(text(lines).includes('Skipped profile "bad0"'), lines.join("\n"));
     assert.ok(aboveHints(lines, "↑↓ select").endsWith("…"), lines.join("\n"));
-    screenAt(cols, 24, () => onInput(Buffer.from("\x1b")));
+    screenAt(cols, 26, () => onInput(Buffer.from("\x1b")));
   }
   // One it can't use, on a short pane: the key hints whole, why R saved nothing
   // first, and the warnings after it cut where the room ends.
@@ -1901,12 +1926,13 @@ test("the profiles view sets, changes and clears each action's prompt, on the Bu
   assert.ok(!text(lines).includes("cc · Resolve · Review"), lines.join("\n"));
   assert.equal(lines[at("Review") + 2].trim(), "/issue-pr-review {number}");
   assert.equal(ui.settings.promptSel, "resolve");
-  assert.match(lines[at("Resolve")], /^▌ Resolve +default  Edit $/);
+  assert.match(lines[at("Resolve")], /^▌ Resolve +default$/);
+  assert.match(lines[at("Resolve") + 4], /^▌ +│ Edit │$/);
   assert.equal(lines[at("Resolve") + 2].replace(/^▌/, "").trim(), "/issue-resolver {number}");
   // e edits it, on the prompt, under the button's label.
   lines = screen(() => onInput(Buffer.from("e")));
   assert.equal(ui.settings.mode, "prompt");
-  assert.match(lines[0], /^ Resolve button +✕ $/);
+  assert.match(lines[0], /^ Resolve button +✕ Close $/);
   assert.ok(text(lines).includes("Sent as written to every harness, instead of the IDD skill. Empty sends the default."), lines.join("\n"));
   // The form's key hints, ↑↓ between the label and the prompt first.
   assert.equal(lines.at(-1).trim(), "↑↓ field · type to edit · ⏎ save · esc back");
@@ -1985,11 +2011,12 @@ test("the prompt rows work with the mouse: a click selects, Edit edits, Use defa
     assert.equal(ui.settings.mode, "list", `a click at ${cx} on the selected row opened its editor`);
   }
   [x, y] = find(lines, " Edit ");
-  assert.equal(lines[y].trim().replace(/ +/g, " "), "▌ Review custom Edit");
+  assert.match(lines[y], /^▌ +│ Edit │$/);
+  assert.match(lines[row("Review")[1]], /^▌ Review +custom$/);
   lines = screen(() => click(x + 1, y));
   assert.equal(ui.settings.mode, "prompt");
   assert.equal(ui.settings.prompt.prompt, "Review #{number}");
-  assert.match(lines.join("\n"), / Save {3}Use default {3}Cancel \n/);
+  assert.match(lines.join("\n"), / Cancel {2}Use default │ Save │\n/);
   [x, y] = find(lines, "Use default");
   lines = screen(() => click(x, y));
   assert.equal(ui.settings.mode, "list");
@@ -1999,10 +2026,10 @@ test("the prompt rows work with the mouse: a click selects, Edit edits, Use defa
   [x, y] = find(lines, "cc · Resolve");
   lines = screen(() => click(x, y));
   assert.equal(ui.settings.promptSel, null);
-  assert.match(lines.join("\n"), / Resolve ✓ {3}Review ✓ {3}Edit /);
+  assert.match(lines.join("\n"), / Resolve ✓ {2}Review ✓ {2}Delete │ Edit │/);
   // With no custom prompt there is no Use default; Cancel goes back.
   lines = screen(() => onInput(Buffer.from("2je")));
-  assert.match(lines.join("\n"), / Save {3}Cancel \n/);
+  assert.match(lines.join("\n"), / Cancel │ Save │\n/);
   [x, y] = find(lines, "Cancel");
   screen(() => click(x, y));
   assert.equal(ui.settings.mode, "list");
@@ -2036,15 +2063,15 @@ test("a prompt is not saved to a read-only or changed store, and fits a narrow p
   for (const cols of [28, 30, 40]) {
     useProfiles(dir, []);
     setupGitHub("issues");
-    lines = screenAt(cols, 24, () => onInput(Buffer.from("s2")));
-    fitsWithHints(lines, cols, 24, "↑↓ select", "esc back");
-    assert.ok(lines.some((l) => /^▌ Resolve +default  Edit $/.test(l)), `${cols}:\n${lines.join("\n")}`);
-    lines = screenAt(cols, 24, () => onInput(Buffer.from(`\r${"word ".repeat(30)}\\\r`)));
-    fitsWithHints(lines, cols, 24, "↑↓ field", "esc back");
+    lines = screenAt(cols, 26, () => onInput(Buffer.from("s2")));
+    fitsWithHints(lines, cols, 26, "↑↓ select", "esc back");
+    assert.ok(lines.some((l) => /^▌ Resolve +default$/.test(l)), `${cols}:\n${lines.join("\n")}`);
+    lines = screenAt(cols, 26, () => onInput(Buffer.from(`\r${"word ".repeat(30)}\\\r`)));
+    fitsWithHints(lines, cols, 26, "↑↓ field", "esc back");
     // The whole text, broken over lines that each start with the bar.
     assert.ok(shows(lines.map((l) => l.replace(/^▌/, "")), `${"word ".repeat(30)}\\`), `${cols}:\n${lines.join("\n")}`);
     assert.ok(shows(lines, "Resolve prompt: must contain {number}"), `${cols}:\n${lines.join("\n")}`);
-    screenAt(cols, 24, () => onInput(Buffer.from("\x1b\x1b")));
+    screenAt(cols, 26, () => onInput(Buffer.from("\x1b\x1b")));
   }
 });
 
@@ -2163,22 +2190,23 @@ test("a prompt saved with a click after the wheel shows its reason and the line 
   }
 });
 
-test("a selected prompt row keeps its default or custom tag before its Edit button, within the pane", (t) => {
+test("a selected prompt row keeps its default or custom tag at the end of its name's line, its Edit under it", (t) => {
   const dir = claudeHome(t);
   for (const cols of [28, 60]) {
     usePrompts(dir, { review: "Review #{number}" }, [], {});
     setupGitHub("issues");
     // 2 selects Resolve, then j Review and a second j Auto-pilot.
-    for (const [keys, row] of [["s2", /^▌ Resolve +default  Edit $/], ["s2j", /^▌ Review +custom  Edit $/], ["s2jj", /^▌ Auto-pilot +default  Edit $/]]) {
-      const lines = screenAt(cols, 24, () => { ui.settings = null; onInput(Buffer.from(keys)); });
+    for (const [keys, row] of [["s2", /^▌ Resolve +default$/], ["s2j", /^▌ Review +custom$/], ["s2jj", /^▌ Auto-pilot +default$/]]) {
+      const lines = screenAt(cols, 26, () => { ui.settings = null; onInput(Buffer.from(keys)); });
       const where = `${cols} ${keys}:\n${lines.join("\n")}`;
       const shown = lines.find((l) => row.test(l ?? ""));
       assert.ok(shown, where);
       // The row ends a cell short of the edge, as the unselected rows' tags do.
       assert.equal(width(shown), cols - 1, where);
+      assert.match(lines[lines.indexOf(shown) + 4], /^▌ +│ Edit │$/, where);
       for (const l of lines) assert.ok(width(l ?? "") <= cols, `${where}\n${l}`);
     }
-    screenAt(cols, 24, () => onInput(Buffer.from("\x1b")));
+    screenAt(cols, 26, () => onInput(Buffer.from("\x1b")));
   }
 });
 
@@ -2198,6 +2226,8 @@ test("a custom prompt from the profiles view is what Resolve then sends", async 
 // The rows a Settings tab lists, by their names: each row's first line starts
 // with its bar or a space, then its name.
 const tabRows = (lines) => lines.slice(4).filter((l) => /^[▌ ] \S/.test(l ?? "")).map((l) => l.slice(2).split(/ {2,}/)[0].trim());
+// Settings' tabs are under its header's rule.
+const stripAt = (lines) => lines.findIndex((l) => /^─+$/.test(l ?? "")) + 1;
 // The name of the tab showing: the strip's inverted cell.
 const activeTab = (raw) => strip(raw[2].match(/\x1b\[7m(.*?)\x1b\[0m/)?.[1] ?? "").trim();
 
@@ -2235,13 +2265,13 @@ test("the tab showing is inverted, and the strip fits from 24 to 60 cells with e
     const SHORT = { Merging: "Merge", Display: "View" }, named = (name, cols) => cols >= 32 && cols < 37 ? SHORT[name] ?? name : name;
     for (const cols of [24, 28, 31, 32, 36, 40, 60]) {
       setupGitHub("issues");
-      screenAt(cols, 24, () => key("s"));
+      screenAt(cols, 26, () => key("s"));
       for (const [k, name] of [["1", "Profiles"], ["2", "Buttons"], ["3", "Merging"], ["4", "Display"]]) {
         let raw;
-        const lines = screenAt(cols, 24, () => { key(k); raw = rawScreen(draw); });
+        const lines = screenAt(cols, 26, () => { key(k); raw = rawScreen(draw); });
         const where = `${cols} mcc=${withMcc} ${k}:\n${lines.join("\n")}`;
         for (const l of lines) assert.ok(width(l ?? "") <= cols, `${where}\n${l}`);
-        const strip2 = lines[2];
+        const strip2 = lines[stripAt(lines)];
         assert.ok(!strip2.includes("…"), where);
         // The tab showing, named in full, and the only one inverted.
         assert.equal(activeTab(raw), name, where);
@@ -2250,7 +2280,7 @@ test("the tab showing is inverted, and the strip fits from 24 to 60 cells with e
         const others = [["1", "Profiles"], ["2", "Buttons"], ["3", "Merging"], ["4", "Display"]].filter(([n]) => n !== k);
         for (const [n, other] of others) assert.ok(cols >= 32 ? strip2.includes(named(other, cols)) : strip2.includes(` ${n} `), `${other}\n${where}`);
       }
-      screenAt(cols, 24, () => key("\x1b"));
+      screenAt(cols, 26, () => key("\x1b"));
     }
   }
 });
@@ -2291,17 +2321,17 @@ test("1 to 4, ⇥, ⇧⇥, ← → h l and a click switch Settings' tabs, ⇥ go
   assert.equal(ui.settings.promptSel, null);
   assert.ok(lines[0].includes("+ New"), lines[0]);
   // At 32 cells every tab is named (#70); narrower, a click on a tab's number opens it too.
-  assert.match(screenAt(32, 24, draw)[2], /^ Profiles {2}Buttons {2}Merge {2}View $/);
-  lines = screenAt(24, 24, draw);
-  assert.match(lines[2], /^ +Profiles +2 {2}3 {2}4 $/, lines.join("\n"));
-  screenAt(24, 24, () => click(lines[2].lastIndexOf("2"), 2));
+  assert.match(screenAt(32, 26, draw)[2], /^ Profiles {2}Buttons {2}Merge {2}View $/);
+  lines = screenAt(24, 26, draw);
+  assert.match(lines[stripAt(lines)], /^ +Profiles +2 {2}3 {2}4 $/, lines.join("\n"));
+  screenAt(24, 26, () => click(lines[stripAt(lines)].lastIndexOf("2"), stripAt(lines)));
   assert.equal(ui.settings.promptSel, "resolve");
-  lines = screenAt(24, 24, draw);
-  assert.match(lines[2], /^ 1 +Buttons +3 {2}4 $/, lines.join("\n"));
-  screenAt(24, 24, () => click(1, 2));
+  lines = screenAt(24, 26, draw);
+  assert.match(lines[stripAt(lines)], /^ 1 +Buttons +3 {2}4 $/, lines.join("\n"));
+  screenAt(24, 26, () => click(1, stripAt(lines)));
   assert.equal(ui.settings.promptSel, null);
   // Even a pane far too narrow draws its tabs without failing, within the pane.
-  assert.ok(width(screenAt(8, 24, draw)[2]) <= 8);
+  assert.ok(width(screenAt(8, 26, draw)[2]) <= 8);
   // A delete still asking is taken back by a click on another tab: y then deletes nothing.
   screen(() => key("d"));
   assert.equal(ui.settings.mode, "confirm");
@@ -2387,7 +2417,7 @@ test("a change made in one tab is saved, and still applied after switching tabs 
   let lines = screen(draw);
   assert.ok(find(lines, "Fix it #12")[1] > 0 && find(lines, "Close #12")[1] > 0, lines.join("\n"));
   lines = screen(() => key("s2"));
-  assert.ok(lines.some((l) => /^▌ Resolve +custom  Edit $/.test(l ?? "")), lines.join("\n"));
+  assert.ok(lines.some((l) => /^▌ Resolve +custom$/.test(l ?? "")), lines.join("\n"));
   lines = screen(() => key("3"));
   assert.ok(lines.some((l) => l?.replace(/^▌/, "").trim() === "Keep the branch"), lines.join("\n"));
   screen(() => key("\x1b"));
@@ -2430,7 +2460,7 @@ test("with more profiles, a opens a menu of every one, the default first and the
   assert.ok(lines.some((l) => /│ {3}Claude Code via mcc run · default +│$/.test(l ?? "")), lines.join("\n"));
   assert.ok(lines.some((l) => /│ {3}Claude Code +│$/.test(l ?? "")), lines.join("\n"));
   assert.ok(lines.some((l) => /│ ▸ Codex quick · Codex +│$/.test(l ?? "")), lines.join("\n"));
-  assert.ok(lines.some((l) => l?.includes("┌ Resolve #12 with")), lines.join("\n"));
+  assert.ok(lines.some((l) => l?.includes("╭ Resolve #12 with")), lines.join("\n"));
   assert.match(lines[FOOTER], /^ ↑↓\/jk choose · ⏎ start · esc\/q cancel/);
   // ↑ and ↓ (and k and j) move, and stop at either end; a does nothing while it's open.
   screen(() => onInput(Buffer.from("kkkkk")));
@@ -2486,7 +2516,7 @@ test("esc, q, the wheel and a click elsewhere close the menu and start nothing, 
     const [x, y] = resolveButton(lines, 11);
     const open = screen(() => click(x, y));
     assert.ok(ui.menu, what);
-    assert.ok(open[y + 2].includes("┌ Resolve #11 with"), `${what}\n${open.join("\n")}`);
+    assert.ok(open[y + 2].includes("╭ Resolve #11 with"), `${what}\n${open.join("\n")}`);
     const exit = noExit(() => screen(() => close(open)));
     assert.equal(exit, null, `${what} closed the panel`);
     assert.equal(ui.menu, null, `${what} left the menu open`);
@@ -2507,14 +2537,14 @@ test("a opens the menu at the bottom, right above the key hints, and a row's but
   assert.equal(ui.menu?.anchor, "keys");
   assert.equal(ui.menu.number, 12);
   assert.doesNotMatch(lines[0], /Resolve/);
-  assert.match(lines[FOOTER - 1], /^ *└─*┘$/, lines.join("\n"));
-  const top = lines.findIndex((l) => l?.includes("┌ Resolve #12 with"));
+  assert.match(lines[FOOTER - 1], /^ *╰─*╯$/, lines.join("\n"));
+  const top = lines.findIndex((l) => l?.includes("╭ Resolve #12 with"));
   assert.equal(top, FOOTER - 1 - ui.menu.entries.length - 1, lines.join("\n"));
-  assert.equal(lines[top].indexOf("┌ Resolve #12 with"), Math.min(sx - 2, 60 - lines[top].trim().length), lines.join("\n"));
+  assert.equal(lines[top].indexOf("╭ Resolve #12 with"), Math.min(sx - 2, 60 - lines[top].trim().length), lines.join("\n"));
   // A pane too short for the whole selected row: still at the bottom, at the right edge.
   setupGitHub("issues");
   lines = screenAt(60, 8, () => onInput(Buffer.from("a")));
-  assert.match(lines[6], /^ *└─*↓?┘$/, lines.join("\n"));
+  assert.match(lines[6], /^ *╰─*↓?╯$/, lines.join("\n"));
   assert.equal(lines[6].length, 60, lines.join("\n"));
   assert.match(lines[7], /^ ↑↓\/jk choose/);
   for (const l of lines) assert.ok(width(l ?? "") <= 60, l);
@@ -2526,7 +2556,7 @@ test("a opens the menu at the bottom, right above the key hints, and a row's but
   assert.equal(ui.menu.number, 11);
   assert.match(lines[y], /^▌ +Close +Resolve/);
   // Under the last of the button's three lines, as far right as it fits.
-  assert.equal(lines[y + 2].indexOf("┌ Resolve #11 with"), Math.min(x - 2, 60 - lines[y + 2].trim().length), lines.join("\n"));
+  assert.equal(lines[y + 2].indexOf("╭ Resolve #11 with"), Math.min(x - 2, 60 - lines[y + 2].trim().length), lines.join("\n"));
   // The last row's button sits low: the menu goes above it.
   setupGitHub("issues");
   ui.sel.issues = 9;
@@ -2535,9 +2565,9 @@ test("a opens the menu at the bottom, right above the key hints, and a row's but
   const [lx, ly] = find(lines, "Resolve #19");
   lines = screen(() => click(lx, ly));
   // Above the button's first line, or its last when that is where it has the room.
-  const at = lines.findIndex((l) => l?.trimStart().startsWith("└"));
+  const at = lines.findIndex((l) => l?.trimStart().startsWith("╰"));
   assert.ok(at > LIST.from && at <= ly + 1, lines.join("\n"));
-  assert.ok(lines.slice(LIST.from, at).some((l) => l?.includes("┌ Resolve #19 with")), lines.join("\n"));
+  assert.ok(lines.slice(LIST.from, at).some((l) => l?.includes("╭ Resolve #19 with")), lines.join("\n"));
 });
 
 test("a profile deleted while the menu is open starts nothing and says so", (t) => {
@@ -2601,9 +2631,9 @@ test("at 28, 30, 40 and 60 cells the menu fits, with a 40-character name, and it
   for (const cols of [28, 30, 40, 60]) for (const how of ["a", "button"]) {
     let lines = setupGitHub("issues");
     fakeRex(agentHere());
-    lines = screenAt(cols, 24, draw);
+    lines = screenAt(cols, 26, draw);
     const [bx, by] = find(lines, "Resolve #12");
-    lines = screenAt(cols, 24, () => (how === "a" ? onInput(Buffer.from("a")) : click(bx, by)));
+    lines = screenAt(cols, 26, () => (how === "a" ? onInput(Buffer.from("a")) : click(bx, by)));
     const where = `${cols} ${how}:\n${lines.join("\n")}`;
     assert.equal(ui.menu?.anchor, how === "a" ? "keys" : "row", where);
     for (const l of lines) assert.ok(width(l ?? "") <= cols, `${where}\n${l}`);
@@ -2636,17 +2666,17 @@ test("a menu longer than the room shows a window of it that follows the highligh
   for (const [, y] of shown) assert.ok(y >= 1 && y <= lastList, lines.join("\n"));
   assert.match(lines[rows - 1], /^ ↑↓\/jk choose/);
   assert.ok(shown.some(([l]) => l.includes("▸ Profile 0")), lines.join("\n"));
-  assert.ok(lines.some((l) => /^ *└─*↓┘$/.test(l ?? "")), lines.join("\n"));
+  assert.ok(lines.some((l) => /^ *╰─*↓╯$/.test(l ?? "")), lines.join("\n"));
   // Opened by a, it sits at the bottom: its last line right above the key hints (#28).
   assert.equal(ui.menu.anchor, "keys");
-  assert.match(lines[lastList], /^ *└─*↓┘$/, lines.join("\n"));
+  assert.match(lines[lastList], /^ *╰─*↓╯$/, lines.join("\n"));
   // Down past the window: it scrolls, keeping the highlight in view.
   lines = at(() => onInput(Buffer.from("j".repeat(10))));
   shown = inBox(lines);
   assert.ok(shown.some(([l]) => l.includes("▸ Profile 9")), lines.join("\n"));
   assert.ok(!shown.some(([l]) => l.includes("Claude Code via mcc run")), lines.join("\n"));
-  assert.ok(lines.some((l) => /┌ Resolve #12 with ─*↑┐$/.test(l ?? "")), lines.join("\n"));
-  assert.match(lines[lastList], /^ *└─*┘$/, lines.join("\n"));
+  assert.ok(lines.some((l) => /╭ Resolve #12 with ─*↑╮$/.test(l ?? "")), lines.join("\n"));
+  assert.match(lines[lastList], /^ *╰─*╯$/, lines.join("\n"));
   // A click on a profile in view starts that one.
   const [l, y] = shown.find(([x]) => x.includes("│   Profile 8"));
   await screenAsync(() => click(l.indexOf("│") + 3, y));
@@ -2675,9 +2705,9 @@ test("in a tall pane with a short list, a opens the menu in the rows right above
     const lines = screenAt(cols, rows, () => onInput(Buffer.from("a")));
     const where = `${view} ${cols}:\n${lines.join("\n")}`;
     assert.equal(ui.menu?.anchor, "keys", where);
-    const n = ui.menu.entries.length, top = lines.findIndex((l) => l?.includes(`┌ ${title}`));
+    const n = ui.menu.entries.length, top = lines.findIndex((l) => l?.includes(`╭ ${title}`));
     // Its last line is the one above the key hints, and the whole box is in the last rows.
-    assert.match(lines[footer - 1], /^ *└─*┘$/, where);
+    assert.match(lines[footer - 1], /^ *╰─*╯$/, where);
     assert.equal(top, footer - n - 2, where);
     assert.ok(top > button + 1, where);
     for (let y = top + 1; y < footer - 1; y++) assert.match(lines[y], /│ [▸ ] /, where);
@@ -2713,13 +2743,13 @@ test("the key hints lead with a and the issue or pull request it acts on, howeve
   claudeHome(t);
   for (const cols of [20, 28, 36, 60]) {
     setupGitHub("issues");
-    let lines = screenAt(cols, 24, draw);
+    let lines = screenAt(cols, 26, draw);
     assert.match(lines[FOOTER], /^ a resolve #12 · /, `${cols}: ${lines[FOOTER]}`);
     // The selected row is what a acts on.
-    lines = screenAt(cols, 24, () => onInput(Buffer.from("j")));
+    lines = screenAt(cols, 26, () => onInput(Buffer.from("j")));
     assert.match(lines[FOOTER], /^ a resolve #13 · /, `${cols}: ${lines[FOOTER]}`);
     setupGitHub("prs");
-    lines = screenAt(cols, 24, draw);
+    lines = screenAt(cols, 26, draw);
     assert.match(lines[FOOTER], /^ a review #12 · /, `${cols}: ${lines[FOOTER]}`);
     for (const l of lines) assert.ok(width(l ?? "") <= cols, `${cols}: ${l}`);
   }
@@ -2738,9 +2768,9 @@ test("the menu's key hints name j/k and q, and keep a key that cancels at any wi
   const expect = { 20: " ⏎ start · q cancel", 28: " ↑↓ · ⏎ start · esc/q cancel", 36: " ↑↓ · ⏎ start · esc/q cancel", 60: " ↑↓/jk choose · ⏎ start · esc/q cancel" };
   for (const [cols, hint] of Object.entries(expect)) {
     setupGitHub("issues");
-    const lines = screenAt(Number(cols), 24, () => onInput(Buffer.from("a")));
+    const lines = screenAt(Number(cols), 26, () => onInput(Buffer.from("a")));
     assert.equal(lines[FOOTER].trimEnd(), hint, `${cols}:\n${lines.join("\n")}`);
-    screenAt(Number(cols), 24, () => onInput(Buffer.from("q")));
+    screenAt(Number(cols), 26, () => onInput(Buffer.from("q")));
   }
 });
 
@@ -3028,7 +3058,7 @@ async function quietly(fn) {
     if (typeof s === "string" && s.startsWith("\x1b[?2026h")) return true;
     return write.call(this, s, ...rest);
   };
-  process.stdout.columns = 60; process.stdout.rows = 24;
+  process.stdout.columns = 60; process.stdout.rows = 26;
   try { await fn(); } finally { Object.assign(process.stdout, { write, columns: cols, rows }); }
 }
 
@@ -3225,9 +3255,9 @@ test("a Merge press only asks: the button reads Confirm merge, the notice names 
     assert.equal(ui.notice?.tone, "info");
     // With the merge mode (#39): none saved deletes the branch.
     assert.equal(ui.notice.text, `Press Confirm merge ${ref} or y to merge it (${method}, then delete its branch). Any other key or click cancels.`);
-    // Filled, beside Cancel.
+    // Framed, beside Cancel.
     const raw = rawScreen(draw).find((l) => l?.includes(`Confirm merge ${ref}`));
-    assert.match(raw, /Cancel .*\x1b\[1;30;46m {2}Confirm merge/, raw);
+    assert.match(raw, /Cancel .*\x1b\[36m│ Confirm merge/, raw);
   }
 });
 
@@ -3237,14 +3267,14 @@ test("Confirm merge is drawn where Merge was pressed, so a second click on the s
   for (const [cols, sel] of [[36, 0], [60, 0], [60, 4]]) {
     const { lines } = await loadForge(t);
     ui.sel.prs = sel;
-    const [x, y] = find(screenAt(cols, 24, draw), "Merge #11");
+    const [x, y] = find(screenAt(cols, 26, draw), "Merge #11");
     assert.ok(y > LIST.from, lines.join("\n"));
     await quietly(async () => {
       process.stdout.columns = cols;
       onInput(Buffer.from(pressAt(x, y)));
       assert.equal(ui.confirm?.number, 11);
       // The asking button covers the cell that was pressed.
-      const asking = screenAt(cols, 24, draw);
+      const asking = screenAt(cols, 26, draw);
       assert.equal(find(asking, "Confirm merge #11")[1], y, asking.join("\n"));
       assert.ok(ui.buttons.some((b) => b.merge === 11 && b.row === y && x >= b.from && x < b.to), asking.join("\n"));
       later();
@@ -3645,10 +3675,10 @@ test("a merge under way marks its own repo's pull request, not one with the same
   lines = shown();
   assert.equal(mergeButtonOf(lines, 12).label, " Merging #12… ", lines.join("\n"));
   assert.equal(mergeButtonOf(lines, 11).label, " Merge #11 ", lines.join("\n"));
-  // Not drawn as a button to press: no fill and no brackets, a yellow spinner before it.
+  // Not drawn as a button to press: no frame, a yellow spinner before it.
   const raw = rawScreen(draw).find((l) => l?.includes("Merging #12"));
   assert.match(raw, /\x1b\[33m[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\x1b\[0m Merging #12…$/);
-  assert.doesNotMatch(raw, /\x1b\[1;30;46/);
+  assert.doesNotMatch(raw, /[│╭]/);
   ui.merging = null;
 });
 
@@ -4044,7 +4074,8 @@ test("the profiles view's Merge mode row shows the mode, and e, enter or Change 
   lines = screen(() => key("3"));
   assert.equal(ui.settings.promptSel, "merge");
   assert.equal(at("Auto-pilot"), -1, lines.join("\n"));
-  assert.match(lines[at("After a merge")], /^▌ After a merge +Change $/);
+  assert.match(lines[at("After a merge")], /^▌ After a merge$/);
+  assert.match(lines[at("After a merge") + 3], /^▌ +│ Change │$/);
   assert.equal(lines[at("After a merge") + 1].replace(/^▌/, "").trim(), "Delete the branch");
   assert.ok(shows(lines, "e change"), lines.join("\n"));
   // e switches it, and the file says so.
@@ -4325,7 +4356,7 @@ test("at 28, 30 and 40 cells the Model field, its key hints and a model being ad
     useProfiles(dir, []);
     setupGitHub("issues");
     const at = (keys) => {
-      const lines = screenAt(cols, 24, () => onInput(Buffer.from(keys)));
+      const lines = screenAt(cols, 26, () => onInput(Buffer.from(keys)));
       for (const l of lines) assert.ok(width(l ?? "") <= cols, `${cols}: ${l}`);
       return lines;
     };
@@ -4407,7 +4438,7 @@ test("every issue row shows a Close button, left of Resolve on GitHub, never ove
   assert.ok(!screen(draw).some((l) => /Close/.test(l ?? "")));
 });
 
-test("a Close press only asks: the button reads Confirm close, filled, the notice says so, and nothing is closed (#27)", async (t) => {
+test("a Close press only asks: the button reads Confirm close, framed, the notice says so, and nothing is closed (#27)", async (t) => {
   for (const [forge, cli] of [["github", "gh"], ["gitlab", "glab"]]) {
     const { lines } = await loadIssues(t, { forge });
     let after;
@@ -4420,7 +4451,7 @@ test("a Close press only asks: the button reads Confirm close, filled, the notic
     assert.equal(ui.notice?.tone, "info");
     assert.equal(ui.notice.text, "Press Confirm close #21 or y to close it. Any other key or click cancels.");
     const raw = rawScreen(draw).find((l) => l?.includes("Confirm close #21") && !l.includes("Press"));
-    assert.match(raw, /Cancel .*\x1b\[1;30;46m {2}Confirm close #21/, raw);
+    assert.match(raw, /Cancel .*\x1b\[36m│ Confirm close #21 │/, raw);
   }
 });
 
@@ -4636,7 +4667,7 @@ test("the CLIs' close arguments come from an integer only (#27)", () => {
 
 // Where things are in a frame: the header's ☑, an issue row's checkbox (its title
 // line, by the issue's title), and the Start bar's buttons.
-const toggleAt = (lines) => toolAt(lines, "↯");
+const toggleAt = (lines) => toolAt(lines, "☑");
 const rowAt = (lines, title) => { const y = lines.findIndex((l) => new RegExp(`[☐☑⊙] ${title}$`).test(l?.trimEnd() ?? "")); assert.ok(y > 0, `${title}\n${lines.join("\n")}`); return [10, y]; };
 // A click on a title's row, the wheel first scrolling down to it when it's out of view.
 function clickRow(lines, title) {
@@ -4682,7 +4713,7 @@ test("the header's ☑ enters Auto-pilot mode on GitHub's issues, and every issu
     if (where === "gitlab") ui.forge = FORGES.gitlab;
     screen(() => onInput(Buffer.from("p")));
     lines = screen(draw);
-    assert.ok(!lines.slice(0, 2).join("").includes("↯"), lines.slice(0, 2).join("\n"));
+    assert.ok(!lines.slice(0, 2).join("").includes("☑"), lines.slice(0, 2).join("\n"));
     assert.equal(ui.autopilot.on, false, where);
     assert.ok(!lines.some((l) => /[☐☑]/.test(l ?? "")), lines.join("\n"));
   }
@@ -4695,10 +4726,10 @@ test("Start is shown only in Auto-pilot mode, in place of the key hints (#31)", 
   assert.match(lines[FOOTER], /^ a resolve #12 · ↑↓ select · ⏎ open · \? keys · p auto-pilot/);
   assert.ok(!ui.buttons.some((b) => b.row === FOOTER), "no button on the key hints");
   lines = screen(() => onInput(mouse(...toggleAt(lines))));
-  assert.match(lines[FOOTER], /^ {2}▶ Start {3}✕ Cancel {2}⏎ start · ␣ check · q cancel · \? keys$/);
-  assert.deepEqual(startAt(lines), [2, FOOTER]);
+  assert.match(lines[BAR], /^ ⏎ start · ␣ check · q cancel · \? keys +Cancel +▶ Start +$/);
+  assert.equal(startAt(lines)[1], BAR);
   // Cancel leaves the mode, and Start goes with it.
-  lines = screen(() => onInput(mouse(...find(lines, "✕ Cancel"))));
+  lines = screen(() => onInput(mouse(...find(lines, "Cancel"))));
   assert.equal(ui.autopilot.on, false);
   assert.ok(!lines.some((l) => /Start/.test(l ?? "")), lines.join("\n"));
 });
@@ -4709,7 +4740,7 @@ test("Start stays disabled while no issue is checked, and is enabled once one is
   fakeRex(agentHere());
   lines = screen(() => onInput(mouse(...toggleAt(lines))));
   // Dimmed, with no count: a click on it, or enter, starts nothing and opens no menu.
-  assert.match(rawScreen(draw)[FOOTER], /^ \x1b\[90m ▶ Start \x1b\[0m/);
+  assert.match(rawScreen(draw)[BAR], /\x1b\[90m {2}▶ Start {2}\x1b\[0m$/);
   screen(() => onInput(mouse(...startAt(lines))));
   screen(() => onInput(Buffer.from("\r")));
   lines = screen(draw);
@@ -4723,12 +4754,12 @@ test("Start stays disabled while no issue is checked, and is enabled once one is
   assert.equal(boxOf(lines, "Title 3"), "☑");
   assert.deepEqual([...ui.autopilot.checked], [13], "checked by number, not by row");
   assert.deepEqual(opened, [], "a click on a row in the mode opens nothing");
-  assert.match(lines[FOOTER], /^ {2}▶ Start 1 {3}✕ Cancel/);
-  assert.match(rawScreen(draw)[FOOTER], /^ \x1b\[1;30;46m ▶ Start 1 /);
+  assert.match(lines[BAR], /Cancel │ ▶ Start 1 │$/);
+  assert.match(rawScreen(draw)[BAR], /\x1b\[36m│ ▶ Start 1 │/);
   // A second click unchecks it: disabled again.
   lines = screen(() => onInput(mouse(...rowAt(lines, "Title 3"))));
   assert.equal(boxOf(lines, "Title 3"), "☐");
-  assert.match(lines[FOOTER], /^ {2}▶ Start {3}✕/);
+  assert.match(lines[BAR], /Cancel +▶ Start +$/);
   screen(() => onInput(mouse(...startAt(lines))));
   assert.deepEqual(calls, []);
   assert.equal(ui.menu, null);
@@ -4736,7 +4767,7 @@ test("Start stays disabled while no issue is checked, and is enabled once one is
   lines = screen(() => onInput(mouse(...rowAt(lines, "Title 3"))));
   lines = screen(() => onInput(mouse(...startAt(lines))));
   assert.ok(ui.menu?.autopilot, lines.join("\n"));
-  assert.ok(lines.some((l) => /┌ Auto-pilot 1 issue with/.test(l ?? "")), lines.join("\n"));
+  assert.ok(lines.some((l) => /╭ Auto-pilot 1 issue with/.test(l ?? "")), lines.join("\n"));
   screen(() => onInput(Buffer.from("\x1b")));
   assert.equal(ui.menu, null);
 });
@@ -4816,7 +4847,7 @@ test("a custom Auto-pilot prompt saved in the profiles view is what Start then r
   assert.equal(ui.settings.promptSel, "autopilot");
   lines = screen(() => onInput(mouse(...find(lines, " Edit "))));
   assert.equal(ui.settings.mode, "prompt");
-  assert.match(lines[0], /^ Auto-pilot button +✕ $/);
+  assert.match(lines[0], /^ Auto-pilot button +✕ Close $/);
   assert.ok(text(lines).includes("{numbers} becomes the checked issues' numbers, as 12,15; nothing else from them goes in."), lines.join("\n"));
   // {number} alone isn't enough: it is refused, with the reason under it.
   lines = screen(() => onInput(Buffer.from("Fix {number}\r")));
@@ -4898,7 +4929,7 @@ test("esc and q leave Auto-pilot mode, clearing what was checked, and the panel 
     assert.match(after[FOOTER], /^ a resolve #14 · /, "the row clicked last is selected");
     assert.ok(lines.length);
     // Back in, nothing is checked.
-    assert.match(screen(() => onInput(Buffer.from("p")))[FOOTER], /^ {2}▶ Start {3}/);
+    assert.match(screen(() => onInput(Buffer.from("p")))[BAR], /Cancel +▶ Start +$/);
   }
   assert.equal(noExit(() => screen(() => onInput(Buffer.from("\x03")))), 0);
 });
@@ -4912,7 +4943,7 @@ test("what is checked follows the list: a refresh or close drops the issues gone
   await quietly(() => refresh());
   lines = screen(draw);
   assert.deepEqual(checkedNumbers(), [21, 24]);
-  assert.match(lines[FOOTER], /▶ Start 2 /);
+  assert.match(lines[BAR], /▶ Start 2 /);
   // An issue closed from the panel, its close begun before the mode, is dropped too.
   ui.autopilot.on = false;
   // Its buttons back, the selected row is kept in view, as after a key.
@@ -4988,7 +5019,7 @@ test("a refresh that can't read the repo at all keeps Auto-pilot and its checks,
   assert.equal(ui.notice, null, "no notice of issues unchecked");
   assert.deepEqual([...ui.autopilot.checked].sort((a, b) => a - b), [21, 23, 24]);
   assert.ok(lines.some((l) => /error connecting to api\.github\.com/.test(l ?? "")), lines.join("\n"));
-  assert.match(lines[FOOTER], /^ {2}▶ Start {3}✕ Cancel/, lines.join("\n"));
+  assert.match(lines[BAR], /Cancel +▶ Start +$/, lines.join("\n"));
   assert.ok(!lines.some((l) => /Resolve|Close/.test(l ?? "")), lines.join("\n"));
   await screenAsync(() => onInput(Buffer.from("\r")));
   assert.equal(ui.menu, null);
@@ -5005,7 +5036,7 @@ test("a refresh that can't read the repo at all keeps Auto-pilot and its checks,
   lines = screen(draw);
   assert.equal(ui.error, null);
   assert.deepEqual(checkedNumbers(), [21, 24]);
-  assert.match(lines[FOOTER], /▶ Start 2 /);
+  assert.match(lines[BAR], /▶ Start 2 /);
 });
 
 test("a refresh of the same folder that finds no GitHub remote, or a GitLab one, still leaves Auto-pilot and says what it unchecked (#31)", async (t) => {
@@ -5029,32 +5060,32 @@ test("a refresh of the same folder that finds no GitHub remote, or a GitLab one,
 test("at the panel's default 36 cells, the bar keeps the keys that start, check and cancel in view (#31)", (t) => {
   claudeHome(t);
   setupGitHub("issues");
-  screenAt(36, 24, () => onInput(Buffer.from("p")));
-  for (const [n, keys] of [[0, /✕ Cancel {2}⏎▶ · ␣☑ · q✕ \?$/], [2, /✕ Cancel {2}⏎▶ ␣☑ q✕ \?$/]]) {
+  screenAt(36, 26, () => onInput(Buffer.from("p")));
+  for (const [n, keys] of [[0, /^ ⏎▶ · ␣☑ · q✕ \? +Cancel/], [2, /^ ⏎▶ ␣☑ q✕ \? +Cancel/]]) {
     if (n) { ui.autopilot.checked.add(12); ui.autopilot.checked.add(15); }
-    const lines = screenAt(36, 24, draw);
-    assert.match(lines[FOOTER], keys, lines[FOOTER]);
+    const lines = screenAt(36, 26, draw);
+    assert.match(lines[BAR], keys, lines[BAR]);
   }
 });
 
 test("the bar's key hints name a key that checks and one that cancels at 36 and 40 cells, with 0, 1 or 10 issues checked, and every key in a wide pane (#31)", (t) => {
   claudeHome(t);
   setupGitHub("issues");
-  screenAt(36, 24, () => onInput(Buffer.from("p")));
+  screenAt(36, 26, () => onInput(Buffer.from("p")));
   for (const cols of [36, 40]) {
     for (const n of [0, 1, 10]) {
       ui.autopilot.checked.clear();
       for (const i of ui.issues.slice(0, n)) ui.autopilot.checked.add(i.number);
       assert.equal(ui.autopilot.checked.size, n);
-      const lines = screenAt(cols, 24, draw);
+      const lines = screenAt(cols, 26, draw);
       for (const l of lines) assert.ok(width(l ?? "") <= cols, `${cols} ${n}: ${l}`);
-      const keys = lines[FOOTER].slice(lines[FOOTER].indexOf("✕ Cancel") + 9);
-      for (const key of ["⏎", "␣", "q"]) assert.ok(keys.includes(key), `${cols} ${n}: ${lines[FOOTER]}`);
-      assert.match(lines[FOOTER], n ? new RegExp(`▶ Start ${n} {3}✕ Cancel`) : /▶ Start {3}✕ Cancel/, lines[FOOTER]);
+      const keys = lines[BAR].slice(0, lines[BAR].indexOf("Cancel"));
+      for (const key of ["⏎", "␣", "q"]) assert.ok(keys.includes(key), `${cols} ${n}: ${lines[BAR]}`);
+      assert.match(lines[BAR], n ? new RegExp(`Cancel │ ▶ Start ${n} │$`) : /Cancel +▶ Start +$/, lines[BAR]);
     }
   }
-  const lines = screenAt(90, 24, draw);
-  assert.match(lines[FOOTER], /✕ Cancel {2}⏎ start · ␣\/x check · ↑↓\/jk select · esc\/q cancel · \? keys$/, lines[FOOTER]);
+  const lines = screenAt(90, 26, draw);
+  assert.match(lines[BAR], /^ ⏎ start · ␣\/x check · ↑↓\/jk select · esc\/q cancel · \? keys +Cancel/, lines[BAR]);
 });
 
 test("a failed fetch of the issues unchecks nothing; the next one that answers unchecks only the issues gone (#31)", async (t) => {
@@ -5071,7 +5102,7 @@ test("a failed fetch of the issues unchecks nothing; the next one that answers u
   assert.equal(ui.autopilot.on, true);
   assert.deepEqual([...ui.autopilot.checked].sort((a, b) => a - b), [21, 23, 24]);
   // Start sends none of them then, so it is dimmed, without a count, and enter starts nothing.
-  assert.match(lines[FOOTER], /^ {2}▶ Start {3}✕ Cancel/, lines.join("\n"));
+  assert.match(lines[BAR], /Cancel +▶ Start +$/, lines.join("\n"));
   await screenAsync(() => onInput(Buffer.from("\r")));
   assert.equal(ui.menu, null);
   assert.deepEqual(splits(), []);
@@ -5082,7 +5113,7 @@ test("a failed fetch of the issues unchecks nothing; the next one that answers u
   await quietly(() => refresh());
   lines = screen(draw);
   assert.deepEqual(checkedNumbers(), [21, 24]);
-  assert.match(lines[FOOTER], /▶ Start 2 /);
+  assert.match(lines[BAR], /▶ Start 2 /);
 });
 
 test("at 28, 30, 40 and 60 cells, with the mode on or off, nothing is wider than the pane, no buttons overlap, and Start stays whole and clickable (#31)", (t) => {
@@ -5091,10 +5122,10 @@ test("at 28, 30, 40 and 60 cells, with the mode on or off, nothing is wider than
     for (const on of [false, true]) {
       setupGitHub("issues");
       if (on) {
-        screenAt(cols, 24, () => onInput(Buffer.from("p")));
+        screenAt(cols, 26, () => onInput(Buffer.from("p")));
         ui.autopilot.checked.add(12);
       }
-      const lines = screenAt(cols, 24, draw);
+      const lines = screenAt(cols, 26, draw);
       const where = `${cols} ${on ? "on" : "off"}:\n${lines.join("\n")}`;
       for (const l of lines) assert.ok(width(l ?? "") <= cols, `${where}\n${l}`);
       for (const row of new Set(ui.buttons.map((b) => b.row))) {
@@ -5102,17 +5133,17 @@ test("at 28, 30, 40 and 60 cells, with the mode on or off, nothing is wider than
         for (let k = 1; k < here.length; k++) assert.ok(here[k - 1].to <= here[k].from, `row ${row}\n${where}`);
         for (const b of here) assert.ok(b.to <= cols, `row ${row}\n${where}`);
       }
-      // Auto-pilot is a button at the end of the switch's line at every width here.
+      // Auto-pilot is the first of the header's buttons at every width here.
       const [tx, ty] = toggleAt(lines);
-      assert.ok(ui.buttons.some((b) => b.row === ty && b.from === tx - 1 && b.to === cols), where);
+      assert.ok(ui.buttons.some((b) => b.row === ty && b.from === tx - 1 && b.from === 0), where);
       if (!on) { assert.match(lines[FOOTER], /^ a resolve #12 · /, where); continue; }
-      const start = ui.buttons.find((b) => b.row === FOOTER && b.from === 1);
-      assert.equal(lines[FOOTER].slice(start.from, start.to), " ▶ Start 1 ", where);
-      assert.equal(lines[FOOTER].slice(start.to + 1, start.to + 11), " ✕ Cancel ", where);
+      const [start, cancel] = ["start", "bar:cancel"].map((id) => ui.buttons.find((b) => b.row === BAR && b.id === id));
+      assert.equal(lines[BAR].slice(start.from, start.to), "│ ▶ Start 1 │", where);
+      assert.equal(lines[BAR].slice(cancel.from, cancel.to), " Cancel ", where);
       // A click on it at this width starts: here, the profile menu opens.
-      screenAt(cols, 24, () => onInput(mouse(start.from + 1, FOOTER)));
+      screenAt(cols, 26, () => onInput(mouse(start.from + 1, BAR)));
       assert.ok(ui.menu?.autopilot, where);
-      screenAt(cols, 24, () => onInput(Buffer.from("\x1b")));
+      screenAt(cols, 26, () => onInput(Buffer.from("\x1b")));
     }
   }
 });
@@ -5146,7 +5177,7 @@ test("a profile deleted while Auto-pilot's menu is open starts nothing and says 
 // ── Keys for every button (#37) ─────────────────────────────────────────────
 
 const key = (k) => onInput(Buffer.from(k));
-const footerOf = (cols, view) => { setupGitHub(view); return screenAt(cols, 24, draw)[FOOTER]; };
+const footerOf = (cols, view) => { setupGitHub(view); return screenAt(cols, 26, draw)[FOOTER]; };
 
 test("m presses the selected pull request's Merge, which asks; y then merges it, as the second click does (#37)", async (t) => {
   for (const [forge, cli, ref, merged] of [
@@ -5361,51 +5392,51 @@ test("? keys is in view at the default 36 cells: on a selected row, with no row 
   for (const view of ["issues", "prs"]) {
     setupGitHub(view);
     ui[view] = [];
-    assert.match(screenAt(36, 24, draw)[FOOTER], /^ ↑↓ select · ⏎ open · \? keys · /, view);
+    assert.match(screenAt(36, 26, draw)[FOOTER], /^ ↑↓ select · ⏎ open · \? keys · /, view);
     // GitLab rows: no a, and still ? keys.
     setupGitHub(view);
     ui.forge = FORGES.gitlab;
-    assert.match(screenAt(36, 24, draw)[FOOTER], /^ ↑↓ select · ⏎ open · \? keys · /, view);
+    assert.match(screenAt(36, 26, draw)[FOOTER], /^ ↑↓ select · ⏎ open · \? keys · /, view);
   }
   // The profiles' hints, wrapped, name it at 36 cells and narrower.
   for (const cols of [28, 36]) {
     setupGitHub("issues");
-    const lines = screenAt(cols, 24, () => key("s"));
+    const lines = screenAt(cols, 26, () => key("s"));
     assert.ok(lines.slice(-3).some((l) => l.includes("? keys")), `${cols}:\n${lines.join("\n")}`);
-    screenAt(cols, 24, () => key("q"));
+    screenAt(cols, 26, () => key("q"));
   }
   // Auto-pilot's bar: a bare ? at 36 cells, where ⏎, ␣ and q fill the room; ? keys at 60.
   setupGitHub("issues");
-  screenAt(36, 24, () => key("p"));
+  screenAt(36, 26, () => key("p"));
   for (const n of [0, 1, 10]) {
     ui.autopilot.checked.clear();
     for (const i of ui.issues.slice(0, n)) ui.autopilot.checked.add(i.number);
-    const bar = screenAt(36, 24, draw)[FOOTER];
-    assert.match(bar, / \?$/, `${n}: ${bar}`);
+    const bar = screenAt(36, 26, draw)[BAR];
+    assert.match(bar, / \? +Cancel/, `${n}: ${bar}`);
     assert.ok(width(bar) <= 36, bar);
   }
   ui.autopilot.checked.clear();
-  assert.match(screenAt(60, 24, draw)[FOOTER], / · \? keys$/);
-  screenAt(36, 24, () => key("p"));
+  assert.match(screenAt(60, 26, draw)[BAR], / · \? keys +Cancel/);
+  screenAt(36, 26, () => key("p"));
   // A wide pane names m and c for the selected row's Merge and Close.
   assert.match(footerOf(120, "prs"), /⇥ switch · \? keys · m merge #12 · s profiles/);
   assert.match(footerOf(120, "issues"), /⇥ switch · \? keys · c close #12 · s profiles/);
   setupGitHub("prs");
   ui.forge = FORGES.gitlab;
-  assert.match(screenAt(120, 24, draw)[FOOTER], /\? keys · m merge !12 · /);
+  assert.match(screenAt(120, 26, draw)[FOOTER], /\? keys · m merge !12 · /);
 });
 
 // Each drawn button's label, and the key its mode's KEYMAP must have for it.
 const BUTTON_KEYS = {
-  main: [[/^o\/p$/, "o"], [/^Cancel$/, "esc"], [/^↯/, "p"], [/^⚙/, "s"], [/^↻/, "r"], [/^↗/, "o"], [/^((Pull|Merge) requests|Issues)/, "1"], [/^(Resolve|Review)$/, "a"],
+  main: [[/^o\/p$/, "o"], [/^Cancel$/, "esc"], [/^☑/, "p"], [/^⚙/, "s"], [/^↻/, "r"], [/^↗/, "o"], [/^((Pull|Merge) requests|Issues)/, "1"], [/^(Resolve|Review)$/, "a"],
     [/^Merg(e$|ing [#!]\d)/, "m"], [/^Clos(e$|ing #\d)/, "c"], [/^Confirm (merge|close) #/, "y"]],
-  autopilot: [[/^o\/p$/, "o"], [/^↯/, "p"], [/^⚙/, "s"], [/^↻/, "r"], [/^↗/, "o"], [/^((Pull|Merge) requests|Issues)/, "1"], [/^▶ Start/, "⏎"], [/^✕ Cancel$/, "esc"]],
+  autopilot: [[/^o\/p$/, "o"], [/^☑/, "p"], [/^⚙/, "s"], [/^↻/, "r"], [/^↗/, "o"], [/^((Pull|Merge) requests|Issues)/, "1"], [/^▶ Start/, "⏎"], [/^Cancel$/, "esc"]],
   menu: [[/^▸?\s*\S/, "⏎"]],
-  settings: [[/^\+ New$/, "n"], [/^\+ Import$/, "i"], [/^✕$/, "esc"], [/^(Use for Resolve|Resolve ✓)$/, "R"], [/^(Use for Review|Review ✓)$/, "V"], [/^Edit$/, "e"], [/^Delete$/, "d"], [/^Change$/, "e"],
+  settings: [[/^\+ New$/, "n"], [/^\+ Import$/, "i"], [/^✕ Close$/, "esc"], [/^(Use for Resolve|Resolve ✓)$/, "R"], [/^(Use for Review|Review ✓)$/, "V"], [/^Edit$/, "e"], [/^Delete$/, "d"], [/^Change$/, "e"],
     [/^(Profiles|Buttons|Merging|Display|\d)$/, "1"]],
-  import: [[/^(Import( \d+)?|Imported ✓)$/, "⏎"], [/^(Mark|Unmark)$/, "␣"], [/^✕$/, "esc"]],
-  form: [[/^Save$/, "⏎"], [/^Test$/, "^T"], [/^(Cancel|✕)$/, "esc"]],
-  prompt: [[/^Save$/, "⏎"], [/^Use default$/, "^R"], [/^(Cancel|✕)$/, "esc"]],
+  import: [[/^(Import( \d+)?|Imported ✓)$/, "⏎"], [/^(Mark|Unmark)$/, "␣"], [/^✕ Close$/, "esc"]],
+  form: [[/^Save$/, "⏎"], [/^Test$/, "^T"], [/^(Cancel|✕ Close)$/, "esc"]],
+  prompt: [[/^Save$/, "⏎"], [/^Use default$/, "^R"], [/^(Cancel|✕ Close)$/, "esc"]],
 };
 
 test("every view's key table names each key once, and every button drawn in it has a key there (#37)", async (t) => {
@@ -5454,7 +5485,7 @@ test("every view's key table names each key once, and every button drawn in it h
         // A whole line is a row, picked with ↑↓, not a button.
         if (b.from === 0 && b.to === 60) continue;
         // A tall button's words are on the middle one of its lines.
-        const label = lines[b.row].slice(b.from, b.to).replace(/[┌┐└┘─│[\]]/g, "").trim();
+        const label = lines[b.row].slice(b.from, b.to).replace(/[╭╮╰╯─│[\]]/g, "").trim();
         if (!label) continue;
         const k = BUTTON_KEYS[mode].find(([re]) => re.test(label))?.[1];
         assert.ok(k, `${where}: no key known for the button "${label}"\n${lines.join("\n")}`);
@@ -5490,7 +5521,7 @@ async function tested(fn) {
     if (typeof s === "string" && s.startsWith("\x1b[?2026h")) { frame = s; return true; }
     return write.call(this, s, ...rest);
   };
-  process.stdout.columns = 60; process.stdout.rows = 24;
+  process.stdout.columns = 60; process.stdout.rows = 26;
   try { fn(); for (let i = 0; i < 200 && ui.settings?.form?.testing; i++) await tick(); } finally { Object.assign(process.stdout, { write, columns: cols, rows }); }
   const lines = [];
   for (const m of frame.matchAll(/\x1b\[(\d+);1H(.*?)\x1b\[0m\x1b\[K/g)) lines[m[1] - 1] = strip(m[2]);
@@ -5514,7 +5545,7 @@ test("the new-profile form's Test checks that its agent starts with its model, s
   const before = storeText();
   let lines = screen(draw);
   assert.match(lines[0], /New profile/);
-  assert.match(lines.join("\n"), / Save {3}Test {3}Cancel \n/);
+  assert.match(lines.join("\n"), / Cancel {2}Test │ Save │\n/);
   assert.ok(text(lines).includes("^T test"), lines.join("\n"));
   calls.length = 0;
   callOpts.length = 0;
@@ -5817,7 +5848,7 @@ test("a button label set in Settings goes on the row's button and its menu, with
   // The Buttons tab (#67, #70), which 2 opens: one row per button, showing it as it reads.
   let lines = screen(() => key("2"));
   assert.equal(ui.settings.promptSel, "resolve");
-  const at = lines.findIndex((l) => /^▌ Resolve +default  Edit $/.test(l ?? ""));
+  const at = lines.findIndex((l) => /^▌ Resolve +default$/.test(l ?? ""));
   assert.ok(at > 0, lines.join("\n"));
   assert.equal(lines[at + 1].replace(/^▌/, "").trim(), "Resolve");
   // R, V and d act on profiles only, and change nothing.
@@ -5833,7 +5864,7 @@ test("a button label set in Settings goes on the row's button and its menu, with
   screen(() => key("e"));
   lines = screen(() => key("\x1b[A"));
   assert.deepEqual([ui.settings.mode, ui.settings.prompt.field], ["prompt", 0]);
-  assert.match(lines[0], /^ Resolve button +✕ $/);
+  assert.match(lines[0], /^ Resolve button +✕ Close $/);
   assert.ok(shows(lines, "default: Resolve"), lines.join("\n"));
   assert.ok(shows(lines, "The text of each issue's Resolve button, and of its profile menu."), lines.join("\n"));
   assert.equal(lines.at(-1).trim(), "↑↓ field · type to edit · ⏎ save · esc back");
@@ -5842,13 +5873,13 @@ test("a button label set in Settings goes on the row's button and its menu, with
   assert.deepEqual(stored().labels, { resolve: "Fix with tests", review: null, autopilot: null });
   assert.equal(stored().version, 6);
   assert.ok(shows(lines, "The Resolve button now reads Fix with tests"), lines.join("\n"));
-  assert.ok(lines.some((l) => /^▌ Resolve +custom  Edit $/.test(l ?? "")), lines.join("\n"));
+  assert.ok(lines.some((l) => /^▌ Resolve +custom$/.test(l ?? "")), lines.join("\n"));
   assert.ok(lines.some((l) => l?.replace(/^▌/, "").trim() === "Fix with tests"), lines.join("\n"));
   // The prompt it goes with, in the same editor; Settings names the action by its
   // label in what it says and on Profiles.
   lines = screen(() => key("\rFix #{number}, tests first\r"));
   assert.ok(shows(lines, "Fix with tests now sends: Fix #{number}, tests first"), lines.join("\n"));
-  assert.ok(lines.some((l) => /^▌ Resolve +custom  Edit $/.test(l ?? "")), lines.join("\n"));
+  assert.ok(lines.some((l) => /^▌ Resolve +custom$/.test(l ?? "")), lines.join("\n"));
   lines = screen(() => key("1"));
   assert.ok(shows(lines, "cc · Fix with tests · Review"), lines.join("\n"));
   // Back on the rows: the button reads the label, and so does its menu.
@@ -5856,7 +5887,7 @@ test("a button label set in Settings goes on the row's button and its menu, with
   assert.equal(ui.settings, null);
   assert.ok(find(lines, "Fix with tests #12")[1] > 0, lines.join("\n"));
   lines = screen(() => key("a"));
-  assert.ok(lines.some((l) => /┌ Fix with tests #12 with/.test(l ?? "")), lines.join("\n"));
+  assert.ok(lines.some((l) => /╭ Fix with tests #12 with/.test(l ?? "")), lines.join("\n"));
   // It starts what it did: the same profile and pane, with the prompt saved for it.
   fakeRex(agentHere());
   await screenAsync(() => key("\r"));
@@ -5890,12 +5921,12 @@ test("the Review and Auto-pilot labels go on the Review button and the header's 
   lines = screen(draw);
   assert.ok(find(lines, "Security review #12")[1] > 0, lines.join("\n"));
   lines = screen(() => key("2"));
-  assert.ok(lines[SWITCH].endsWith("  ↯ Fix all "), lines.join("\n"));
+  assert.ok(lines[TOOLS].startsWith(" ☑ Fix all  ⚙ Settings "), lines.join("\n"));
   // In the mode, Start's menu names it too; leaving with issues checked says so.
   lines = screen(() => key("px"));
   assert.ok(ui.autopilot.on);
   lines = screen(() => key("\r"));
-  assert.ok(lines.some((l) => /┌ Fix all 1 issue with/.test(l ?? "")), lines.join("\n"));
+  assert.ok(lines.some((l) => /╭ Fix all 1 issue with/.test(l ?? "")), lines.join("\n"));
   screen(() => key("\x1b"));
   lines = screen(() => key("1"));
   assert.ok(shows(lines, "Left Fix all: 1 checked issue unchecked."), lines.join("\n"));
@@ -5903,7 +5934,7 @@ test("the Review and Auto-pilot labels go on the Review button and the header's 
   lines = screen(() => key("s2jj"));
   assert.equal(ui.settings.promptSel, "autopilot");
   assert.ok(lines.some((l) => l?.trim() === "Security review"), lines.join("\n"));
-  assert.ok(lines.some((l) => l?.replace(/^▌/, "").trim() === "↯ Fix all"), lines.join("\n"));
+  assert.ok(lines.some((l) => l?.replace(/^▌/, "").trim() === "☑ Fix all"), lines.join("\n"));
   screen(() => key("\x1b"));
 });
 
@@ -5950,7 +5981,7 @@ test("a relabelled button is pressed where it's drawn: Resolve's opens its menu,
   assert.ok(y > 0, lines.join("\n"));
   lines = screen(() => click(x + 1, y));
   assert.ok(ui.menu, lines.join("\n"));
-  assert.ok(lines.some((l) => /┌ Fix with tests #12 with/.test(l ?? "")), lines.join("\n"));
+  assert.ok(lines.some((l) => /╭ Fix with tests #12 with/.test(l ?? "")), lines.join("\n"));
   screen(() => key("\x1b"));
   // A pull request: the Review label at its longest, Merge where it fits.
   setupGitHub("prs");
@@ -5970,7 +6001,7 @@ test("a relabelled button is pressed where it's drawn: Resolve's opens its menu,
   screen(() => key("\x1b"));
 });
 
-test("an Auto-pilot label at its longest stays at the end of the switch's line, cut to the room there (#52)", (t) => {
+test("an Auto-pilot label at its longest leaves Settings and Refresh their words, cut to the room there (#52)", (t) => {
   const dir = home(t);
   const label = "x".repeat(P.LABEL_MAX);
   fs.writeFileSync(useProfiles(dir, [CC, CX]), JSON.stringify({
@@ -5979,12 +6010,12 @@ test("an Auto-pilot label at its longest stays at the end of the switch's line, 
   }));
   setupGitHub("issues");
   readStore();
-  for (const [cols, shown] of [[36, `${"x".repeat(11)}…`], [60, label]]) {
-    const lines = screenAt(cols, 24, draw), was = ui.autopilot.on;
+  for (const [cols, shown] of [[36, `${"x".repeat(9)}…`], [60, label]]) {
+    const lines = screenAt(cols, 26, draw), was = ui.autopilot.on;
     for (const l of lines) assert.ok(width(l ?? "") <= cols, l);
-    assert.ok(lines[SWITCH].endsWith(` ↯ ${shown} `), lines.join("\n"));
+    assert.ok(lines[TOOLS].startsWith(` ☑ ${shown}  ⚙ Settings  ↻ Refresh`), lines.join("\n"));
     // A press on the label, cut or not, toggles the mode.
-    screenAt(cols, 24, () => click(lines[SWITCH].indexOf("x") + 3, SWITCH));
+    screenAt(cols, 26, () => click(lines[TOOLS].indexOf("x") + 3, TOOLS));
     assert.equal(ui.autopilot.on, !was);
   }
 });
@@ -6001,20 +6032,20 @@ test("a button label at its longest gives before the row's other button and the 
   readStore();
   // A 24-cell label is wider than the room Close leaves it: it is cut, Close stays whole.
   ui.issues[2].number = 123456;
-  const lines = screenAt(36, 24, draw);
+  const lines = screenAt(36, 26, draw);
   assert.ok(lines.some((l) => /Close │ x+… │/.test(l ?? "")), lines.join("\n"));
   // The row's menu title keeps its #N the same way, and a press still lands.
   const { from: bx, row: by } = lines.buttons.find((b) => b.id === "act:123456");
-  const menu = screenAt(36, 24, () => click(bx, by));
-  assert.ok(menu.some((l) => /┌ x{17}… #123456 with/.test(l ?? "")), menu.join("\n"));
-  screenAt(36, 24, () => key("\x1b"));
+  const menu = screenAt(36, 26, () => click(bx, by));
+  assert.ok(menu.some((l) => /╭ x{17}… #123456 with/.test(l ?? "")), menu.join("\n"));
+  screenAt(36, 26, () => key("\x1b"));
   // In Auto-pilot the menu title's "N issues with" keeps its count likewise.
   ui.autopilot.on = true;
   ui.autopilot.checked.add(123456);
-  const start = screenAt(36, 24, draw);
+  const start = screenAt(36, 26, draw);
   const [sx, sy] = find(start, "▶ Start");
-  const ap = screenAt(36, 24, () => click(sx + 1, sy));
-  assert.ok(ap.some((l) => /┌ x{17}… 1 issue with/.test(l ?? "")), ap.join("\n"));
+  const ap = screenAt(36, 26, () => click(sx + 1, sy));
+  assert.ok(ap.some((l) => /╭ x{17}… 1 issue with/.test(l ?? "")), ap.join("\n"));
 });
 
 // ── Importing mcc profiles (#63) ────────────────────────────────────────────
@@ -6024,7 +6055,7 @@ test("without mcc, Settings offers no import and is as before; with mcc it offer
   mccOnPath(t, false);
   setupGitHub("issues");
   let lines = screen(() => key("s"));
-  assert.match(lines[0], /^ ⚙ Settings +\+ New {2}✕ $/, lines.join("\n"));
+  assert.match(lines[0], /^ ⚙ Settings +\+ New {2}✕ Close $/, lines.join("\n"));
   assert.ok(!/Import|import/.test(text(lines)), lines.join("\n"));
   // i does nothing, and ? doesn't list it.
   lines = screen(() => key("i"));
@@ -6038,7 +6069,7 @@ test("without mcc, Settings offers no import and is as before; with mcc it offer
   mccOnPath(t);
   setupGitHub("issues");
   lines = screen(() => key("s"));
-  assert.match(lines[0], /^ ⚙ Settings +\+ Import {2}\+ New {2}✕ $/, lines.join("\n"));
+  assert.match(lines[0], /^ ⚙ Settings +\+ Import {2}\+ New {2}✕ Close $/, lines.join("\n"));
   assert.ok(text(lines.slice(-2)).includes("n new · i mcc"), lines.join("\n"));
   lines = screenAt(60, 40, () => key("?"));
   assert.ok(shows(lines, "i + Import a profile from mcc"), lines.join("\n"));
@@ -6098,17 +6129,17 @@ test("i lists mcc's Claude Code profiles to import, not Devin's, tagging mcc's d
   screen(() => key("s"));
   let lines = await picked(() => key("i"));
   assert.deepEqual(mccCalls(), ["usage --json-v2"]);
-  assert.match(lines[0], /^ Import from mcc +✕ $/, lines.join("\n"));
-  const row = (name) => lines.find((l) => new RegExp(`^[▌ ] (\\[[ x]\\]| ✓ ) ${name} `).test(l ?? ""))?.trimEnd();
-  assert.match(row("cskonal"), /^▌ \[ \] cskonal$/, lines.join("\n"));
-  assert.match(row("default"), /^ {2}\[ \] default +default$/, lines.join("\n"));
-  assert.match(row("work"), /^ {2} ✓ {2}work +imported$/, lines.join("\n"));
+  assert.match(lines[0], /^ Import from mcc +✕ Close $/, lines.join("\n"));
+  const row = (name) => lines.find((l) => new RegExp(`^[▌ ] [☐☑✓] ${name} `).test(l ?? ""))?.trimEnd();
+  assert.match(row("cskonal"), /^▌ ☐ cskonal$/, lines.join("\n"));
+  assert.match(row("default"), /^ {2}☐ default +default$/, lines.join("\n"));
+  assert.match(row("work"), /^ {2}✓ work +imported$/, lines.join("\n"));
   assert.equal(row("devin"), undefined, lines.join("\n"));
   // The selected one has its Import and Mark buttons; one imported already, Imported ✓.
-  assert.ok(lines.some((l) => /^▌ {4}Import {3}Mark\s*$/.test(l ?? "")), lines.join("\n"));
+  assert.ok(lines.some((l) => /^▌ +Mark │ Import │$/.test(l ?? "")), lines.join("\n"));
   assert.match(lines.at(-1), /↑↓ select · ⏎ import · \? keys · esc back · ␣ mark/);
   lines = screen(() => key("jj"));
-  assert.ok(lines.some((l) => /^▌ {4}Imported ✓\s*$/.test(l ?? "")), lines.join("\n"));
+  assert.ok(lines.some((l) => /^▌ +Imported ✓\s*$/.test(l ?? "")), lines.join("\n"));
   // Enter on it imports nothing more, and runs nothing.
   calls.length = 0;
   const before = storeText();
@@ -6183,7 +6214,7 @@ test("mcc's list of profiles, answering after the picker closed or opened again,
   lines = screen(draw);
   assert.equal(ui.settings.picker.loading, false);
   assert.equal(ui.settings.error, null);
-  assert.ok(lines.some((l) => (l ?? "").startsWith("▌ [ ] cskonal")), lines.join("\n"));
+  assert.ok(lines.some((l) => (l ?? "").startsWith("▌ ☐ cskonal")), lines.join("\n"));
   assert.equal(storeText(), before);
   screen(() => key("\x1b\x1b"));
 });
@@ -6313,7 +6344,7 @@ test("an imported profile keeps its mcc profile when edited, and leaves it behin
   assert.ok(text(lines).includes("mcc profile work · opus"), lines.join("\n"));
   assert.ok(!text(lines).includes("Claude Code via mcc run · mcc profile"), lines.join("\n"));
   // The mcc profile comes first, so a narrow Settings list still shows it whole.
-  lines = screenAt(32, 24, draw);
+  lines = screenAt(32, 26, draw);
   assert.ok(lines.some((l) => /^▌ {3}mcc profile work/.test(l ?? "")), lines.join("\n"));
   lines = screen(() => key("e"));
   assert.ok(text(lines).includes("Starts the mcc profile work, imported from mcc. Another harness leaves it behind."), lines.join("\n"));
@@ -6395,21 +6426,21 @@ test("in a narrow import picker, a profile's name stays readable and its tags gi
   screen(() => key("s"));
   await picked(() => key("i"));
   for (const cols of [28, 30]) {
-    const lines = screenAt(cols, 24, draw);
+    const lines = screenAt(cols, 26, draw);
     const row = lines.find((l) => (l ?? "").startsWith("▌ "));
     assert.ok(width(row) <= cols, `${cols}: ${row}`);
     // "default · imported" is cut, not the name.
-    assert.match(row, /^▌ {2}✓ {2}cus_konal +default.*…$/, `${cols}:\n${lines.join("\n")}`);
+    assert.match(row, /^▌ ✓ cus_konal +default.*…$/, `${cols}:\n${lines.join("\n")}`);
   }
   // Wide enough, both are whole.
-  const lines = screenAt(40, 24, draw);
-  assert.ok(lines.some((l) => /^▌ {2}✓ {2}cus_konal +default · imported$/.test(l ?? "")), lines.join("\n"));
+  const lines = screenAt(40, 26, draw);
+  assert.ok(lines.some((l) => /^▌ ✓ cus_konal +default · imported$/.test(l ?? "")), lines.join("\n"));
   screen(() => key("\x1b\x1b"));
 });
 
 // ── Importing several mcc profiles at once (#63) ──
 // A picker row, without its trailing spaces: the box, then the name.
-const pickRow = (lines, name) => lines.find((l) => new RegExp(`^[▌ ] (\\[[ x]\\]| ✓ ) ${name}( |$)`).test(l ?? ""))?.trimEnd();
+const pickRow = (lines, name) => lines.find((l) => new RegExp(`^[▌ ] [☐☑✓] ${name}( |$)`).test(l ?? ""))?.trimEnd();
 // The store's writes: each save renames its temporary file onto it once.
 const storeWrites = (t) => {
   const rename = t.mock.method(fs, "renameSync");
@@ -6426,21 +6457,21 @@ test("space marks and unmarks mcc profiles, a marks every one not imported or no
   await picked(() => key("i"));
   let lines = screen(() => key(" "));
   assert.deepEqual([...ui.settings.picker.marked], ["cskonal"]);
-  assert.match(pickRow(lines, "cskonal"), /^▌ \[x\] cskonal$/, lines.join("\n"));
-  assert.match(pickRow(lines, "default"), /^ {2}\[ \] default +default$/, lines.join("\n"));
-  assert.match(pickRow(lines, "work"), /^ {3}✓ {2}work +imported$/, lines.join("\n"));
+  assert.match(pickRow(lines, "cskonal"), /^▌ ☑ cskonal$/, lines.join("\n"));
+  assert.match(pickRow(lines, "default"), /^ {2}☐ default +default$/, lines.join("\n"));
+  assert.match(pickRow(lines, "work"), /^ {2}✓ work +imported$/, lines.join("\n"));
   // The button says how many enter imports, and the other one unmarks.
-  assert.ok(lines.some((l) => /^▌ {4}Import 1 {3}Unmark\s*$/.test(l ?? "")), lines.join("\n"));
+  assert.ok(lines.some((l) => /^▌ +Unmark │ Import 1 │$/.test(l ?? "")), lines.join("\n"));
   lines = screen(() => key(" "));
   assert.equal(ui.settings.picker.marked.size, 0);
-  assert.match(pickRow(lines, "cskonal"), /^▌ \[ \] cskonal$/, lines.join("\n"));
-  assert.ok(lines.some((l) => /^▌ {4}Import {3}Mark\s*$/.test(l ?? "")), lines.join("\n"));
+  assert.match(pickRow(lines, "cskonal"), /^▌ ☐ cskonal$/, lines.join("\n"));
+  assert.ok(lines.some((l) => /^▌ +Mark │ Import │$/.test(l ?? "")), lines.join("\n"));
   // a: every one not imported, from one marked too; then, all marked, none.
   screen(() => key(" "));
   lines = screen(() => key("a"));
   assert.deepEqual([...ui.settings.picker.marked].sort(), ["cskonal", "default"]);
-  assert.match(pickRow(lines, "default"), /^ {2}\[x\] default/, lines.join("\n"));
-  assert.ok(lines.some((l) => /^▌ {4}Import 2 {3}Unmark\s*$/.test(l ?? "")), lines.join("\n"));
+  assert.match(pickRow(lines, "default"), /^ {2}☑ default/, lines.join("\n"));
+  assert.ok(lines.some((l) => /^▌ +Unmark │ Import 2 │$/.test(l ?? "")), lines.join("\n"));
   screen(() => key("a"));
   assert.equal(ui.settings.picker.marked.size, 0);
   // One imported already: refused, as enter refuses it, and still Imported ✓ alone.
@@ -6448,7 +6479,7 @@ test("space marks and unmarks mcc profiles, a marks every one not imported or no
   lines = screen(() => key("jj "));
   assert.ok(text(lines).includes("work is imported already, as My work: edit that profile instead"), lines.join("\n"));
   assert.deepEqual([...ui.settings.picker.marked].sort(), ["cskonal", "default"]);
-  assert.ok(lines.some((l) => /^▌ {4}Imported ✓\s*$/.test(l ?? "")), lines.join("\n"));
+  assert.ok(lines.some((l) => /^▌ +Imported ✓\s*$/.test(l ?? "")), lines.join("\n"));
   // The key hints and ? name both keys.
   assert.ok(text(lines.slice(-2)).includes("␣ mark"), lines.join("\n"));
   lines = screenAt(60, 40, () => key("?"));
@@ -6472,9 +6503,9 @@ test("with profiles marked, no picker row is wider than the pane at 28, 30, 32 a
   for (const cols of [28, 30, 32, 40]) {
     const lines = screenAt(cols, 30, draw);
     for (const l of lines) assert.ok(width(l ?? "") <= cols, `${cols}: ${l}`);
-    assert.match(pickRow(lines, "cus_konal"), /^▌ {2}✓ {2}cus_konal +default/, `${cols}:\n${lines.join("\n")}`);
-    assert.match(pickRow(lines, "cskonal"), /^ {2}\[x\] cskonal$/, `${cols}:\n${lines.join("\n")}`);
-    assert.ok(lines.some((l) => /^ {2}\[x\] a-rather-l/.test(l ?? "")), `${cols}:\n${lines.join("\n")}`);
+    assert.match(pickRow(lines, "cus_konal"), /^▌ ✓ cus_konal +default/, `${cols}:\n${lines.join("\n")}`);
+    assert.match(pickRow(lines, "cskonal"), /^ {2}☑ cskonal$/, `${cols}:\n${lines.join("\n")}`);
+    assert.ok(lines.some((l) => /^ {2}☑ a-rather-l/.test(l ?? "")), `${cols}:\n${lines.join("\n")}`);
     assert.ok(text(lines.slice(-3)).includes("esc back"), `${cols}:\n${lines.join("\n")}`);
   }
   screen(() => key("\x1b\x1b"));
@@ -6535,9 +6566,9 @@ test("when some marked mcc profiles fail, the others are saved, and the failed o
   // The picker stays, with what's left marked and the others ✓.
   assert.equal(ui.settings.mode, "import");
   assert.deepEqual([...ui.settings.picker.marked], ["work"]);
-  assert.match(pickRow(lines, "cskonal"), /^▌ {2}✓ {2}cskonal +imported$/, lines.join("\n"));
-  assert.match(pickRow(lines, "work"), /^ {2}\[x\] work$/, lines.join("\n"));
-  assert.ok(lines.some((l) => /^▌ {4}Imported ✓\s*$/.test(l ?? "")), lines.join("\n"));
+  assert.match(pickRow(lines, "cskonal"), /^▌ ✓ cskonal +imported$/, lines.join("\n"));
+  assert.match(pickRow(lines, "work"), /^ {2}☑ work$/, lines.join("\n"));
+  assert.ok(lines.some((l) => /^▌ +Imported ✓\s*$/.test(l ?? "")), lines.join("\n"));
   // All failing: nothing written, each named.
   mccProfiles(MCC_USAGE, {});
   screen(() => key("jj"));
@@ -6609,16 +6640,23 @@ test("with mcc found, Settings and the import picker keep their title and key hi
   mccProfiles(MCC_USAGE);
   for (const cols of [28, 30, 31, 32, 40]) {
     const at = (fn) => {
-      const lines = screenAt(cols, 24, fn);
+      const lines = screenAt(cols, 26, fn);
       for (const l of lines) assert.ok(width(l ?? "") <= cols, `${cols}: ${l}`);
       return lines;
     };
     setupGitHub("issues");
     let lines = at(() => key("s"));
-    // ⚙ Settings stays whole: + Import shows from 32 cells, where it fits beside it;
-    // narrower, the header is as without mcc, and i still imports.
-    if (cols >= 32) assert.match(lines[0], /^ ⚙ Settings +\+ Import {2}\+ New {2}✕ $/, `${cols}:\n${lines.join("\n")}`);
-    else assert.match(lines[0], /^ ⚙ Settings +\+ New {2}✕ $/, `${cols}:\n${lines.join("\n")}`);
+    // ⚙ Settings and ✕ Close stay whole: + Import and + New get the line under them
+    // where they don't fit between, on every tab, so the strip stays put.
+    if (cols >= 40) assert.match(lines[0], /^ ⚙ Settings +\+ Import {2}\+ New {2}✕ Close $/, `${cols}:\n${lines.join("\n")}`);
+    else {
+      assert.match(lines[0], /^ ⚙ Settings +✕ Close $/, `${cols}:\n${lines.join("\n")}`);
+      assert.equal(lines[1], " + Import  + New ", `${cols}:\n${lines.join("\n")}`);
+      const strip2 = stripAt(lines);
+      lines = at(() => key("2"));
+      assert.equal(stripAt(lines), strip2);
+      lines = at(() => key("1"));
+    }
     let foot = text(lines.slice(-3));
     for (const hint of ["n new", "i mcc", "e edit", "d delete", "R/V assign", "esc back"]) assert.ok(foot.includes(hint), `${cols}: ${foot}`);
     assert.ok(!foot.includes("…"), `${cols}: ${foot}`);
@@ -6627,7 +6665,7 @@ test("with mcc found, Settings and the import picker keep their title and key hi
     foot = text(lines.slice(-2));
     for (const hint of ["↑↓ select", "⏎ import", "? keys", "esc back", "␣ mark"]) assert.ok(foot.includes(hint), `${cols}: ${foot}`);
     assert.ok(!foot.includes("…"), `${cols}: ${foot}`);
-    assert.ok(lines.some((l) => (l ?? "").startsWith("▌ [ ] cskonal")) && lines.some((l) => (l ?? "").startsWith("  [ ] work")), `${cols}:\n${lines.join("\n")}`);
+    assert.ok(lines.some((l) => (l ?? "").startsWith("▌ ☐ cskonal")) && lines.some((l) => (l ?? "").startsWith("  ☐ work")), `${cols}:\n${lines.join("\n")}`);
     screen(() => key("\x1b\x1b"));
   }
 });
@@ -6655,7 +6693,7 @@ test("a button's label and prompt are one row on Buttons and one editor, saved t
   const stored = () => JSON.parse(fs.readFileSync(storeFile(), "utf8"));
   // One row: its name, then the button as it reads, then the prompt it sends.
   let lines = screen(() => key("s2"));
-  assert.deepEqual(buttonRow(lines, "Resolve"), ["▌ Resolve                                    default  Edit", "Resolve", "/issue-resolver {number}"], lines.join("\n"));
+  assert.deepEqual(buttonRow(lines, "Resolve"), ["▌ Resolve                                           default", "Resolve", "/issue-resolver {number}"], lines.join("\n"));
   // Its editor: Label above Prompt, on the prompt, each with what it is when empty.
   lines = screen(() => key("e"));
   const label = lines.indexOf("  Label"), prompt = lines.indexOf("▌ Prompt");
@@ -6674,7 +6712,7 @@ test("a button's label and prompt are one row on Buttons and one editor, saved t
   assert.equal(writes(), 1);
   assert.deepEqual([stored().labels?.resolve, stored().prompts?.resolve], ["Fix it", "Fix #{number}, tests first"]);
   assert.ok(shows(lines, "The Resolve button now reads Fix it; Fix it now sends: Fix #{number}, tests first"), lines.join("\n"));
-  assert.deepEqual(buttonRow(lines, "Resolve"), ["▌ Resolve                                     custom  Edit", "Fix it", "Fix #{number}, tests first"], lines.join("\n"));
+  assert.deepEqual(buttonRow(lines, "Resolve"), ["▌ Resolve                                            custom", "Fix it", "Fix #{number}, tests first"], lines.join("\n"));
   // The button reads the label, and sends the prompt.
   lines = screen(() => key("\x1b"));
   assert.ok(find(lines, "Fix it #12")[1] > 0 && find(lines, "Close #12")[1] > 0, lines.join("\n"));
@@ -6795,9 +6833,9 @@ test("a profiles file from before, with custom prompts and labels, shows them on
   const before = fs.readFileSync(file, "utf8");
   setupGitHub("issues");
   const lines = screenAt(60, 40, () => key("s2"));
-  assert.deepEqual(buttonRow(lines, "Resolve"), ["▌ Resolve                                     custom  Edit", "Fix", "Fix #{number}"], lines.join("\n"));
+  assert.deepEqual(buttonRow(lines, "Resolve"), ["▌ Resolve                                            custom", "Fix", "Fix #{number}"], lines.join("\n"));
   assert.deepEqual(buttonRow(lines, "Review"), ["  Review                                            default", "Review", "/issue-pr-review {number}"], lines.join("\n"));
-  assert.deepEqual(buttonRow(lines, "Auto-pilot"), ["  Auto-pilot                                         custom", "↯ All", "Go {numbers}"], lines.join("\n"));
+  assert.deepEqual(buttonRow(lines, "Auto-pilot"), ["  Auto-pilot                                         custom", "☑ All", "Go {numbers}"], lines.join("\n"));
   // Each editor holds them as saved, to change; esc writes nothing. One key at a
   // time: a chunk that leaves the editor drops the text after it, as a paste's.
   for (const [keys, action, label, prompt] of [["e", "resolve", "Fix", "Fix #{number}"], ["\x1b je", "review", "", ""], ["\x1b je", "autopilot", "All", "Go {numbers}"]]) {
@@ -6842,14 +6880,13 @@ test("the header names GitHub's status from githubstatus.com, each state with it
   onGitHub(t);
   const page = statusPage(t);
   // Nothing before the first read.
-  assert.match(screenAt(60, 24, draw)[0], /^ o\/p +↻ {2}⚙ $/);
-  for (const [i, shown, color] of [["none", "●", "32"], ["minor", "▲ Degraded", "33"], ["major", "✕ Outage", "31"], ["critical", "✕ Outage", "31"], ["maintenance", "◆ Maintenance", "36"]]) {
+  assert.match(screenAt(60, 26, draw)[0], /^ o\/p *$/);
+  for (const [i, shown, color] of [["none", "● Operational", "32"], ["minor", "▲ Degraded", "33"], ["major", "✕ Outage", "31"], ["critical", "✕ Outage", "31"], ["maintenance", "◆ Maintenance", "36"]]) {
     page.reply = indicator(i);
     await quietly(() => fetchStatus());
-    const lines = screenAt(60, 24, draw);
-    // Named only when something is wrong.
-    assert.equal(lines[0], " o/p" + " ".repeat(60 - 10 - width(shown)) + shown + " ↻  ⚙ ", i);
-    assert.ok(rawScreen(draw)[0].includes(`\x1b[${color}m${shown[0]}\x1b[0m${shown.slice(1)}`), i);
+    const lines = screenAt(60, 26, draw);
+    assert.equal(lines[0], " o/p" + " ".repeat(55 - width(shown)) + shown, i);
+    assert.ok(rawScreen(draw)[0].includes(`\x1b[${color}m${shown}\x1b[0m`), i);
   }
   assert.deepEqual(page.asked.map((a) => a.url), Array(5).fill(STATUS_JSON));
   assert.ok(page.asked.every((a) => a.signal instanceof AbortSignal), "each read gives up after a while");
@@ -6874,8 +6911,8 @@ test("a status that can't be read shows as unknown, and the rest of the panel as
     await quietly(() => fetchStatus());
     Object.assign(page, { reply, status });
     await quietly(() => fetchStatus());
-    const lines = screenAt(60, 24, draw);
-    assert.match(lines[0], /^ o\/p +\? Status unknown ↻ {2}⚙ $/, what);
+    const lines = screenAt(60, 26, draw);
+    assert.match(lines[0], /^ o\/p +\? Status unknown$/, what);
     assert.ok(find(lines, "Resolve #12")[1] > LIST.from, what);
   }
 });
@@ -6886,8 +6923,8 @@ test("without fetch in this Node, the status is unknown and the panel carries on
   globalThis.fetch = undefined;
   t.after(() => { globalThis.fetch = saved; });
   await quietly(() => fetchStatus());
-  const lines = screenAt(60, 24, draw);
-  assert.match(lines[0], /^ o\/p +\? Status unknown ↻ {2}⚙ $/);
+  const lines = screenAt(60, 26, draw);
+  assert.match(lines[0], /^ o\/p +\? Status unknown$/);
   assert.ok(find(lines, "Resolve #12")[1] > LIST.from, lines.join("\n"));
 });
 
@@ -6898,7 +6935,7 @@ test("the status is read again once a minute old, while the tab shows a github.c
   // None yet: read at once.
   await quietly(() => pollStatus());
   assert.equal(page.asked.length, 1);
-  assert.match(screenAt(60, 24, draw)[0], / ● ↻ {2}⚙ $/);
+  assert.match(screenAt(60, 26, draw)[0], / ● Operational$/);
   // Under a minute old: not again.
   ui.status.at = Date.now() - STATUS_POLL + 1000;
   await quietly(() => pollStatus());
@@ -6908,7 +6945,7 @@ test("the status is read again once a minute old, while the tab shows a github.c
   page.reply = indicator("major");
   await quietly(() => pollStatus());
   assert.equal(page.asked.length, 2);
-  assert.match(screenAt(60, 24, draw)[0], /✕ Outage ↻ {2}⚙ $/);
+  assert.match(screenAt(60, 26, draw)[0], /✕ Outage$/);
   // While a read runs, no other starts.
   ui.status = null;
   let answer = null;
@@ -6921,7 +6958,7 @@ test("the status is read again once a minute old, while the tab shows a github.c
     answer(new Response(JSON.stringify(indicator("minor"))));
     await reading;
   });
-  assert.match(screenAt(60, 24, draw)[0], /▲ Degraded ↻ {2}⚙ $/);
+  assert.match(screenAt(60, 26, draw)[0], /▲ Degraded$/);
   // Not while the tab is hidden, nor for a repo that isn't on github.com.
   ui.status = null;
   page.reply = indicator("none");
@@ -6946,20 +6983,20 @@ test("the status shows for a github.com repo while gh can't read it, and not for
   await loadForge(t);
   ui.repo.url = "https://github.com/o/p";
   ui.status = { state: "major", at: Date.now() };
-  assert.match(screenAt(60, 24, draw)[0], /^ o\/p +✕ Outage ↻ {2}⚙ $/);
+  assert.match(screenAt(60, 26, draw)[0], /^ o\/p +✕ Outage$/);
   // gh can't read the repo (in an outage, say): the lists go, the status stays.
   gh = missing("gh");
   await quietly(() => refresh());
-  let lines = screenAt(60, 24, draw);
+  let lines = screenAt(60, 26, draw);
   assert.ok(text(lines).includes("no gh in tests"), lines.join("\n"));
-  assert.match(lines[0], /^ Pull requests and issues +✕ Outage ↻ {2}⚙ $/);
+  assert.match(lines[0], /^ Pull requests and issues +✕ Outage$/);
   // Another folder, on GitLab: no GitHub status there.
   await loadForge(t, { forge: "gitlab" });
-  lines = screenAt(60, 24, draw);
-  assert.match(lines[0], /^ g\/p +↻ {2}⚙ $/);
+  lines = screenAt(60, 26, draw);
+  assert.match(lines[0], /^ g\/p *$/);
   // Nor on GitHub Enterprise.
   Object.assign(ui, { host: "github.example.com", forge: FORGES.github, repo: { name: "o/p", url: "https://github.example.com/o/p" } });
-  assert.match(screenAt(60, 24, draw)[0], /^ o\/p +↻ {2}⚙ $/);
+  assert.match(screenAt(60, 26, draw)[0], /^ o\/p *$/);
 });
 
 test("with GitHub's status, the header fits at any width: the word while the repo's whole name fits beside it, else its mark (#86)", (t) => {
@@ -6975,8 +7012,8 @@ test("with GitHub's status, the header fits at any width: the word while the rep
     for (const [state, shown] of [["minor", "▲ Degraded"], ["unknown", "? Status unknown"]]) {
       ui.status = { state, at: Date.now() };
       for (const cols of [60, 47, 28, 22]) {
-        const said = 5 + width(shown) + 6 <= cols ? shown : shown[0];
-        assert.match(header(cols), new RegExp(`^ o/p +${said.replace("?", "\\?")} (↻|[${"⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"}]) {2}⚙ $`), `${state} ${cols}`);
+        const said = 6 + width(shown) <= cols ? shown : shown[0];
+        assert.match(header(cols), new RegExp(`^ o/p +${said.replace("?", "\\?")}$`), `${state} ${cols}`);
       }
     }
   }
@@ -6984,7 +7021,7 @@ test("with GitHub's status, the header fits at any width: the word while the rep
   ui.status = { state: "minor", at: Date.now() };
   // A repo's name too long to keep whole beside the word: the mark alone, still yellow.
   ui.repo.name = "luongnv89/rex-extensions";
-  assert.match(header(36), /^ luongnv89\/rex-extensions +▲ ↻ {2}⚙ $/);
+  assert.match(header(36), /^ luongnv89\/rex-extensions +▲$/);
   ui.repo.name = "an-organisation-with-a-long-name/and-a-long-repo-x";
   assert.ok(rawScreen(draw)[0].includes("\x1b[33m▲\x1b[0m"), rawScreen(draw)[0]);
   ui.repo.name = "o/p";
@@ -6997,7 +7034,7 @@ test("the status says the same while the spinner runs, and the repo's name stays
   ui.status = { state: "major", at: Date.now() };
   const drawn = [false, true].map((loading) => {
     ui.loading = loading;
-    const line = screenAt(36, 24, draw)[0];
+    const line = screenAt(36, 26, draw)[0];
     assert.ok(width(line) <= 36, line);
     assert.ok(line.includes("luongnv89/rex-extensions") && !line.includes("…"), `loading ${loading}: ${line}`);
     return line.trim().split(/\s+/)[1];
@@ -7008,23 +7045,24 @@ test("the status says the same while the spinner runs, and the repo's name stays
   ui.repo.name = "o/p";
   const wide = [false, true].map((loading) => {
     ui.loading = loading;
-    return screenAt(36, 24, draw)[0];
+    return screenAt(36, 26, draw)[0];
   });
   for (const l of wide) assert.ok(l.includes("✕ Outage") && l.includes("o/p"), l);
 });
 
 // ── Looks: one per state, and the touch layout ──────────────────────────────
 
-// Every button filled in a frame, by its words.
-const filled = (raw) => raw.flatMap((l, y) => y <= SWITCH ? [] : [...(l ?? "").matchAll(/\x1b\[1;30;46m(.*?)\x1b\[0m/g)].map((m) => m[1].trim()).filter(Boolean));
+// Every button a frame puts forward, by its words: in the accent, in a frame or brackets.
+const forward = (raw) => raw.flatMap((l, y) => y <= SWITCH ? [] : [...(l ?? "").matchAll(/\x1b\[36m(?:\x1b\[1m)?[│[] ?(.*?) ?[│\]]\x1b\[0m/g)].map((m) => m[1]));
 const FAILING = { checks: "fail", review: null, draft: false, conflicts: false };
 
 test("each state of a button has its own look, told apart without color, and takes the cells it says", () => {
-  const words = (state, max) => { const { w, s } = chip("Merge", state, max); assert.equal(width(plainText(s)), w, state); return plainText(s); };
-  assert.deepEqual(["plain", "off"].map((s) => words(s)), ["[Merge]", " Merge "]);
-  assert.match(words("busy"), /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Merge$/);
-  for (const s of ["primary", "ask"]) assert.match(chip("Merge", s).s, /^\x1b\[1;30;46m Merge \x1b\[0m$/);
-  assert.equal(words("plain", 6), "[Mer…]");
+  const look = (c, tall) => { const { w, lines } = rowButtons([{ label: "Merge", ...c }], 40, tall); for (const l of lines) assert.equal(width(plainText(l)), w); return lines; };
+  assert.deepEqual([{}, { off: true }, { state: "primary" }].map((c) => plainText(look(c, false)[0])), [" Merge ", " Merge ", "[Merge]"]);
+  assert.equal(look({ off: true }, false)[0], "\x1b[90m Merge \x1b[0m");
+  assert.match(plainText(look({ state: "busy" }, false)[0]), /^ [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Merge$/);
+  assert.deepEqual(look({ state: "primary" }, true).map(plainText), ["╭───────╮", "│ Merge │", "╰───────╯"]);
+  assert.equal(plainText(rowButtons([{ label: "Merge" }], 6, false).lines[0]), " Mer… ");
 });
 
 test("the terminal's own colors, once it says them, are made readable on every background, and none of its answer is a key", () => {
@@ -7040,7 +7078,6 @@ test("the terminal's own colors, once it says them, are made readable on every b
     for (const name of ["dim", "red", "green", "yellow", "accent"]) for (const on of ["bg", "row", "chip"]) {
       assert.ok(ratio(tone[name], tone[on]) >= 4.5 || String(tone[name]) === String(tone.fg), `${file}: ${name} on ${on} is ${ratio(tone[name], tone[on]).toFixed(2)}`);
     }
-    assert.ok(ratio(tone.onAccent, tone.accent) >= 4.5, file);
   }
   setup("prs");
   const reply = [["10", "e8e8", "ecec", "f2f2"], ["11", "1212", "1414", "1c1c"], ["4;1", "f0f0", "6060", "7878"], ["4;2", "5e5e", "ebeb", "8d8d"], ["4;3", "e8e8", "a8a8", "4c4c"], ["4;6", "6f6f", "d4d4", "e0e0"]]
@@ -7077,26 +7114,27 @@ test("readiness says what a merge would meet, the worst first", () => {
   assert.deepEqual(of({ conflicts: true, base: "main", checks: "fail" }), ["bad", "Conflicts with main"]);
 });
 
-test("Merge is filled once the pull request is ready, else Review is framed; the row says where it stands, and the question why not", async (t) => {
+test("Merge has the frame once the pull request is ready, else Review; no button has a background; the row says where it stands, and the question why not", async (t) => {
   await loadForge(t);
   Object.assign(ui.prs[0], FAILING);
   Object.assign(ui.prs[1], { checks: "pass" });
   let raw = rawScreen(draw), shown = raw.map((l) => plainText(l ?? ""));
-  assert.deepEqual(filled(raw), ["Merge"]);
+  assert.deepEqual(forward(raw).slice(0, 2), ["Review", "Merge"]);
+  assert.ok(raw.slice(LIST.from).every((l) => !/\x1b\[(?:[\d;]*;)?(?:4\d|7)(?:;[\d;]*)?m/.test(l ?? "")), "something under the header has a background");
   assert.ok(shown.some((l) => /Checks failed +│ Review │ Merge/.test(l)), shown.join("\n"));
-  assert.ok(shown.some((l) => /Checks passed +Review +Merge/.test(l)), shown.join("\n"));
+  assert.ok(shown.some((l) => /Checks passed +Review +│ Merge │/.test(l)), shown.join("\n"));
   assert.ok(raw.some((l) => l?.includes("\x1b[31m✗\x1b[0m") && l.includes("Title 10")) && raw.some((l) => l?.includes("\x1b[32m✓\x1b[0m") && l.includes("Title 11")));
   screen(() => key("m"));
   assert.match(ui.notice.text, /^Checks didn't pass\. Press Confirm merge #10 or y/);
   raw = rawScreen(draw);
   shown = raw.map((l) => plainText(l ?? ""));
-  assert.deepEqual(filled(raw), ["Confirm merge #10"]);
+  assert.deepEqual(forward(raw), ["Confirm merge #10"]);
   // The question is right under its two answers, and not at the bottom as well.
-  const y = shown.findIndex((l) => l.includes("Confirm merge #10  "));
+  const y = shown.findIndex((l) => l.includes("Confirm merge #10 │"));
   assert.match(shown[y], /Cancel/);
   assert.match(shown[y + 2], /\? Checks didn't pass\. Press Confirm merge #10/);
   assert.equal(shown.filter((l) => l.includes("Checks didn't pass")).length, 1);
-  assert.ok(!shown.some((l) => /[│┌]/.test(l)), "another button is still framed");
+  assert.equal(shown.filter((l) => /╭/.test(l)).length, 1, "another button is still framed");
   screen(() => key("q"));
 });
 
@@ -7115,8 +7153,8 @@ test("while an agent starts, its row's button says Starting, the others are off,
     const raw = rawScreen(draw), shown = raw.map((l) => plainText(l ?? ""));
     assert.ok(going, shown.join("\n"));
     assert.ok(shown.some((l) => /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Starting #12…/.test(l)), shown.join("\n"));
-    assert.deepEqual(filled(raw), []);
-    assert.ok(!shown.some((l) => /[│┌]/.test(l)), shown.join("\n"));
+    assert.deepEqual(forward(raw), []);
+    assert.ok(!shown.some((l) => /[│╭]/.test(l)), shown.join("\n"));
     hold = () => false;
     while (held.length) held.shift().answer({ code: 1, stderr: "Error: gone" });
     await going;
@@ -7152,7 +7190,7 @@ test("the first frame of a merge already has the other buttons off, also with mo
   // The last frame the press itself draws, with no tick after it.
   const raw = rawScreen(() => key("y")), shown = raw.map((l) => plainText(l ?? ""));
   assert.ok(shown.some((l) => l.includes("• Merging #10…")), shown.join("\n"));
-  assert.deepEqual(filled(raw), []);
+  assert.deepEqual(forward(raw), []);
   assert.ok(!shown.some((l) => /\[(Review|Merge)/.test(l)), shown.join("\n"));
   await quietly(async () => { hold = () => false; held.shift().answer({ code: 1, stderr: "no" }); await ui.acting; });
 });
@@ -7258,8 +7296,8 @@ test("in the touch layout a tap selects a row and the next opens it, and every r
   assert.equal(ui.sel.prs, 2);
   lines = tapOn(lines, "▲");
   assert.equal(ui.sel.prs, 1);
-  // ↻ and ⚙ have a line under them that counts as them.
-  screenAt(50, 22, () => click(lines[0].indexOf("⚙"), 1));
+  // The rule under the header's buttons counts as them.
+  screenAt(50, 22, () => click(lines[TOOLS].indexOf("⚙"), TOOLS + 1));
   assert.ok(ui.settings);
   phone(() => key("\x1b"));
 });
@@ -7283,7 +7321,7 @@ test("Merge asks on its own row: the question and both answers where it was pres
       // Selecting nothing else, so nothing above the button moves.
       assert.equal(ui.sel.prs, sel, where);
       const row = lines.buttons.filter((b) => b.merge === n), cy = row[1].row;
-      assert.match(lines[cy], new RegExp(`Cancel +Confirm merge #${n}`), where);
+      assert.match(lines[cy], new RegExp(`Cancel +│ Confirm merge #${n} │`), where);
       // The question is right under its answers, all of it, and nowhere else.
       const verb = touch ? "Tap Confirm to merge" : "Press Confirm merge";
       assert.ok(lines[cy + 2].includes(`? ${verb}`), where);
@@ -7312,12 +7350,12 @@ test("in the touch layout a profile menu opens under the row's own button, two l
     lines = screenAt(50, rows, () => onInput(Buffer.from(pressAt(bx, y))));
     assert.equal(ui.menu?.number, 13, lines.join("\n"));
     const b = lines.findIndex((l) => /Close +Resolve/.test(l ?? ""));
-    const top = lines.findIndex((l) => l?.startsWith("┌ Resolve #13 with"));
+    const top = lines.findIndex((l) => l?.startsWith("╭ Resolve #13 with"));
     assert.ok(top > 0 && lines[top - 2].includes("Resolve"), lines.join("\n"));
     assert.ok(b > 0 && lines.slice(0, top).some((l) => l?.includes("Title 3")), "the issue is out of view");
     assert.match(lines.at(-1), /▲.*▼.*Cancel/);
     const at = lines.findIndex((l) => l?.includes("Codex quick"));
-    return { lines, tall: ui.buttons.filter((x) => (x.row === at || x.row === at + 1) && x.to === 50 && x.from === 0).length === 2 && !lines[at + 1].startsWith("└") };
+    return { lines, tall: ui.buttons.filter((x) => (x.row === at || x.row === at + 1) && x.to === 50 && x.from === 0).length === 2 && !lines[at + 1].startsWith("╰") };
   };
   ui.sel.issues = 3; ui.follow = true;
   assert.equal(open(47).tall, true);
@@ -7360,7 +7398,7 @@ test("in the touch layout Settings works by taps: a field's choice steps, and Sa
   assert.notEqual(ui.settings.form.harness, before);
   lines = tapOn(lines, "‹ " + P.HARNESS_NAMES[ui.settings.form.harness]);
   assert.equal(ui.settings.form.harness, before);
-  assert.match(lines.at(-2), /▲.*▼.*Save.*Cancel/);
+  assert.match(lines.at(-2), /▲.*▼.*Cancel.*Save/);
   lines = tapOn(lines, "Cancel");
   assert.equal(ui.settings.mode, "list");
   tapOn(lines, "Back");
@@ -7372,7 +7410,7 @@ test("Settings' Display tab changes the touch layout and motion, keeps them, and
   home(t);
   setupGitHub("issues");
   let lines = screen(() => key("s4"));
-  assert.match(text(lines), /Touch layout +Change/);
+  assert.match(text(lines), /Touch layout .*Change/);
   assert.match(text(lines), /While a phone is attached[^]*No phone is attached now/);
   screen(() => key("e"));
   assert.equal(ui.prefs.touch, "on");
@@ -7385,9 +7423,42 @@ test("Settings' Display tab changes the touch layout and motion, keeps them, and
   readPrefs();
   assert.deepEqual(ui.prefs, { touch: "off", motion: "off" });
   // Off, a mark that doesn't move stands for the spinner.
-  assert.equal(plainText(chip("Merging #12…", "busy").s), "• Merging #12…");
+  const busy = () => plainText(rowButtons([{ label: "Merging #12…", state: "busy" }], 60, false).lines[0]).trim();
+  assert.equal(busy(), "• Merging #12…");
   savePref("motion", "on");
-  assert.match(plainText(chip("Merging #12…", "busy").s), /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/);
+  assert.match(busy(), /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/);
   process.env.REX_GITHUB_MOTION = "off";
-  assert.match(plainText(chip("Merging #12…", "busy").s), /^•/);
+  assert.match(busy(), /^•/);
+});
+
+test("every view fits its pane at every size, with and without the terminal's colors, and no two of its buttons overlap", (t) => {
+  const dir = claudeHome(t);
+  useProfiles(dir, [CC, CX, { id: "long", name: LONG_NAME, harness: "pi" }], { resolve: "cc" });
+  mccOnPath(t);
+  t.after(() => { ui.tone = null; ui.status = null; ui.host = null; });
+  const list = ["work", "home", LONG_NAME].map((name, i) => ({ name, isDefault: !i }));
+  const views = {
+    prs: ["prs"], issues: ["issues"], menu: ["issues", "a"], help: ["issues", "?"], autopilot: ["issues", "p", "x"], "autopilot menu": ["issues", "p", "x", "\r"],
+    profiles: ["issues", "s"], profile: ["issues", "s", "j"], "last profile": ["issues", "s", "jjj"], delete: ["issues", "s", "jjj", "d"], buttons: ["issues", "s", "2"], merging: ["issues", "s", "3"], display: ["issues", "s", "4"],
+    form: ["issues", "s", "j", "e"], editor: ["issues", "s", "2", "e"], import: ["issues", "s"],
+  };
+  const tone = toneFrom({ fg: [220, 220, 220], bg: [20, 20, 20], red: [200, 80, 80], green: [80, 200, 80], yellow: [200, 200, 80], accent: [80, 200, 200] });
+  for (const colors of [null, tone]) for (const touch of ["off", "on"]) for (const [name, [view, ...keys]] of Object.entries(views)) {
+    setupGitHub(view);
+    Object.assign(ui, { tone: colors, host: "github.com", status: { state: "minor", at: Date.now() }, prefs: { touch, motion: "on" }, autopilot: { on: false, checked: new Set() } });
+    ui.repo = { ...ui.repo, name: "luongnv89/rex-extensions" };
+    screen(() => { for (const k of keys) key(k); });
+    ui.prefs.touch = touch;
+    if (name === "import") Object.assign(ui.settings, { mode: "import", picker: { list, sel: 1, marked: new Set(["home"]), loading: false, importing: null } });
+    for (const cols of [8, 20, 24, 28, 36, 50, 64, 90]) for (const rows of [8, 12, 17, 18, 26, 50]) {
+      const lines = screenAt(cols, rows, draw), where = `${name} ${cols}x${rows} ${touch} ${colors ? "colors" : ""}\n${lines.join("\n")}`;
+      if (cols < 20) continue; // Only that it draws.
+      for (const l of lines) assert.ok(width(l ?? "") <= cols, `${where}\n${l}`);
+      const buttons = ui.buttons.filter((b) => b.row < rows && !(b.from === 0 && b.to === cols));
+      for (const b of buttons) assert.ok(b.from >= 0 && b.to <= cols && b.from < b.to, `${where}\n${JSON.stringify(b)}`);
+      for (const a of buttons) for (const b of buttons) assert.ok(a === b || a.row !== b.row || a.to <= b.from || b.to <= a.from, `${where}\n${JSON.stringify([a, b])}`);
+    }
+  }
+  Object.assign(ui, { settings: null, menu: null, help: null, autopilot: { on: false, checked: new Set() } });
+  readPrefs();
 });

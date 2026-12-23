@@ -51,8 +51,9 @@ const muted = role("dim", "2"), dim = role("dim", "90"), green = role("green", "
 const rule = role("line", "90");
 // Text over a background that lasts through the resets inside it.
 const over = (rgb, text) => { const on = `${ESC}48;2;${rgb.join(";")}m`; return on + text.replaceAll(`${ESC}0m`, `${ESC}0m${on}`) + `${ESC}0m`; };
-// What to press: black, or white, on the accent, whichever reads better.
-const filled = (text) => ui.tone ? `${ESC}1;48;2;${ui.tone.accent.join(";")};38;2;${ui.tone.onAccent.join(";")}m${text}${ESC}0m` : `${ESC}1;30;46m${text}${ESC}0m`;
+// A button while it is pressed: a grey behind it, or underlined where the colors aren't known.
+// Nothing else puts a background behind a button.
+const pressed = (text) => ui.tone ? over(ui.tone.chip, bold(text)) : `${ESC}1;4m${text}${ESC}0m`;
 
 // The colors a terminal answers OSC 10, 11 and 4 with, made into the panel's: the row
 // selected and a label's chip are its background a little nearer its text, and each
@@ -64,9 +65,7 @@ function toneFrom({ fg, bg, red: r, green: g, yellow: y, accent: a }) {
   if (![fg, bg, r, g, y, a].every(Boolean)) return null;
   const row = mix(bg, fg, 0.07), chip = mix(bg, fg, 0.15);
   const readable = (c) => { for (let t = 0; t < 1; t += 0.05) { const m = mix(c, fg, t); if ([bg, row, chip].every((b) => contrast(m, b) >= 4.5)) return m; } return fg; };
-  const accented = readable(a), [black, white] = [[0, 0, 0], [255, 255, 255]];
-  return { bg, fg, row, chip, line: mix(bg, fg, 0.25), dim: readable(mix(bg, fg, 0.55)), red: readable(r), green: readable(g), yellow: readable(y), accent: accented,
-    onAccent: contrast(white, accented) >= contrast(black, accented) ? white : black };
+  return { bg, fg, row, chip, line: mix(bg, fg, 0.25), dim: readable(mix(bg, fg, 0.55)), red: readable(r), green: readable(g), yellow: readable(y), accent: readable(a) };
 }
 const COLORS = { 10: "fg", 11: "bg", "4;1": "red", "4;2": "green", "4;3": "yellow", "4;6": "accent" };
 const ASK_COLORS = Object.keys(COLORS).map((c) => `\x1b]${c};?\x1b\\`).join("");
@@ -361,6 +360,8 @@ const ui = {
   loading: false, fetched: false, fetchedAt: 0, context: null,
   sel: { prs: 0, issues: 0 }, top: { prs: 0, issues: 0 }, frame: 0,
   rows: [], buttons: [], visible: true, notice: null,
+  // Whether the frame being drawn has room for three-line buttons (TALL_ROWS).
+  tall: true,
   root: null, tab: null, acting: null, settings: null,
   // The profile menu of a Resolve or Review press, while it's open: { view, number,
   // key, entries, sel, top, anchor }, anchor being "row": under that row's button, or
@@ -475,20 +476,34 @@ async function pollPhone() {
 
 // ── Buttons ─────────────────────────────────────────────────────────────────
 // Every button is drawn here, from its state, so one look means one thing everywhere.
-//   primary  what to press next: filled with the accent
-//   ask      Confirm…: filled, and everything else is off meanwhile
-//   outline  the usual next step: framed in the accent
-//   link     another step, in the accent
-//   plain    can be pressed; framed where it stands alone
+//   primary  what to press next, Confirm… too: a thin frame, or brackets, and its words
+//            in the accent, with nothing behind them
+//   plain    can be pressed: its words, in brackets where it could be taken for text
 //   busy     runs now: a spinner, takes no press
 //   off      takes no press, or is set already: dim
-const STATES = { plain: {}, primary: { fill: true }, ask: { fill: true }, off: {}, busy: { mark: spinner, style: yellow } };
-// { w, s }: its width and its text styled, at most `max` cells.
-function chip(label, state = "plain", max = Infinity, id = null) {
-  const text = fit(label, max - 2), w = width(text) + 2, down = isPressed(id);
-  if (state === "busy") return { w, s: `${yellow(spinner())} ${text}` };
-  if (state === "off") return { w, s: dim(` ${text} `) };
-  return { w, s: (STATES[state].fill ? !down : down) ? filled(` ${text} `) : `[${text}]` };
+const STATES = { plain: {}, primary: { style: accent }, off: {}, busy: { mark: spinner, style: yellow } };
+// A frame's top (0) and bottom (1) edge, `w` cells wide.
+const edgeOf = (k, w) => (k ? `╰${"─".repeat(w - 2)}╯` : `╭${"─".repeat(w - 2)}╮`);
+// The cells a button takes around its words, null being the gap between two answers.
+const around = (c, tall) => (!c ? 3 : c.state === "busy" ? 3 : c.state === "primary" && tall ? 4 : 2);
+
+// The buttons of a view's header, quiet, on the frame's `row`, the last one ending at `end`:
+// [{ text, id, action, mark, style }], `mark` standing in for the icon while it turns.
+function toolCells(tools, row, end) {
+  let x = end - tools.reduce((w, t) => w + width(t.text), 0), s = "";
+  for (const { text, id, action, mark, style = dim } of tools) {
+    const w = width(text), words = text.trim(), icon = words[0], i = text.indexOf(icon);
+    s += isPressed(id) ? pressed(text) : " ".repeat(i) + (mark ? mark + style(words.slice(icon.length)) : style(words)) + " ".repeat(w - i - width(words));
+    ui.buttons.push({ row, from: x, to: x + w, id, action });
+    x += w;
+  }
+  return s;
+}
+// One cell of a switch, the lists' or Settings' tabs (#67): the text centered in `w`
+// cells, inverted and bold when it is the one showing, muted otherwise.
+function tabCell(label, w, on) {
+  const text = fit(label, w - 2), l = Math.floor((w - width(text)) / 2), cell = " ".repeat(l) + text + " ".repeat(w - width(text) - l);
+  return on ? invert(bold(cell)) : muted(cell);
 }
 
 // A row's buttons, at its right edge, in `room` cells: three lines tall, or one in a
@@ -496,8 +511,7 @@ function chip(label, state = "plain", max = Infinity, id = null) {
 // several, shorter ones for less room; null is a gap. `off` keeps its width, so nothing
 // moves when it is. Returns { w, lines, hits }.
 function rowButtons(cells, room, tall) {
-  const framed = (c) => ["outline", "primary", "ask"].includes(c.state);
-  const extra = (c) => (!c ? 3 : c.state === "busy" ? 3 : framed(c) && tall ? 4 : 2);
+  const extra = (c) => around(c, tall);
   const total = (texts) => cells.reduce((n, c, i) => n + extra(c) + (c ? width(texts[i]) : 0), 0);
   let texts = [];
   for (let step = 0; step < 3; step++) {
@@ -518,13 +532,13 @@ function rowButtons(cells, room, tall) {
     if (!c) add(w, " ".repeat(w));
     else if (c.state === "busy") add(w, ` ${yellow(spinner())} ${t}`);
     else if (c.off) add(w, dim(`${" ".repeat((w - width(t)) / 2)}${t}${" ".repeat((w - width(t)) / 2)}`));
-    else if (["primary", "ask"].includes(c.state) ? !down : down) {
+    else if (down) {
       const pad = " ".repeat((w - width(t)) / 2);
-      add(w, filled(pad + t + pad), () => filled(" ".repeat(w)));
-    } else if (framed(c)) {
-      if (tall) add(w, accent(`│ ${t} │`), (k) => accent(k ? `└${"─".repeat(w - 2)}┘` : `┌${"─".repeat(w - 2)}┐`));
+      add(w, pressed(pad + t + pad), () => pressed(" ".repeat(w)));
+    } else if (c.state === "primary") {
+      if (tall) add(w, accent(`│ ${t} │`), (k) => accent(edgeOf(k, w)));
       else add(w, accent(`[${t}]`));
-    } else add(w, c.state === "link" ? accent(` ${t} `) : ` ${t} `);
+    } else add(w, ` ${t} `);
     if (c) hits.push({ from: x, to: x + w, id: c.id, action: c.action, ...c.about });
     x += w;
   });
@@ -544,7 +558,7 @@ function touchBar(cells, cols) {
     if (!c) { for (let i = 0; i < BAR_ROWS; i++) lines[i] += "   "; x += 3; continue; }
     let w = c.w;
     if (!w) { w = Math.floor(spare / left--); spare -= w; }
-    const state = c.state ?? "plain", { fill, mark, style } = STATES[state], inner = w - 2;
+    const state = c.state ?? "plain", { mark, style } = STATES[state], inner = w - 2;
     const texts = [c.label].flat(), m = mark ? `${mark()} ` : "";
     // The mark goes before the words do: the border has its color too.
     // A cell of air on each side, given up only when no text would fit otherwise.
@@ -552,14 +566,19 @@ function touchBar(cells, cols) {
     const marked = fits(inner - 2, m) ?? fits(inner, m), text = marked ?? fits(inner, "") ?? fit(texts.at(-1), inner);
     const lead = marked === undefined ? "" : m, pad = inner - width(lead + text), l = " ".repeat(Math.floor(pad / 2)), r = " ".repeat(Math.ceil(pad / 2));
     const down = state !== "busy" && state !== "off" && isPressed(c.id);
-    if (fill ? !down : down) {
-      const blank = filled(" ".repeat(w));
-      lines[0] += blank; lines[1] += filled(` ${l}${lead}${text}${r} `); lines[2] += blank;
+    if (down) {
+      const blank = pressed(" ".repeat(w));
+      lines[0] += blank; lines[1] += pressed(` ${l}${lead}${text}${r} `); lines[2] += blank;
+    } else if (state === "primary") {
+      lines[0] += accent(edgeOf(0, w));
+      lines[1] += accent(`│${l}${text}${r}│`);
+      lines[2] += accent(edgeOf(1, w));
     } else {
-      const edge = state === "off" || !style ? dim : style;
-      lines[0] += edge(`┌${"─".repeat(inner)}┐`);
-      lines[1] += `${edge("│")}${l}${lead ? style(lead) : ""}${state === "off" ? dim(text) : text}${r}${edge("│")}`;
-      lines[2] += edge(`└${"─".repeat(inner)}┘`);
+      // Plain words under a rule, a line between two of them: as the lists' foot.
+      const next = cells[cells.indexOf(c) + 1], bar = next && next.state !== "primary" ? rule("│") : " ";
+      lines[0] += rule("─".repeat(w));
+      lines[1] += ` ${l}${lead ? style(lead) : ""}${state === "off" ? dim(text) : text}${r}${bar}`;
+      lines[2] += " ".repeat(w);
     }
     if (c.action && state !== "off" && state !== "busy") hits.push({ from: x, to: x + w, id: c.id, action: c.action, ...c.about });
     x += w;
@@ -576,13 +595,13 @@ const FOOT_ROWS = 2;
 function touchFoot(cells, cols) {
   let x = 0;
   const hits = [], text = cells.map((c, i) => {
-    const w = Math.floor(((i + 1) * cols) / cells.length) - x, label = fit(c.label, w - 2), pad = w - 2 - width(label), l = Math.floor(pad / 2);
-    const b = chip(" ".repeat(l) + label + " ".repeat(pad - l), c.state, w, c.id);
+    const w = Math.floor(((i + 1) * cols) / cells.length) - x, last = i === cells.length - 1, room = last ? w : w - 1;
+    const label = fit(c.label, room), pad = room - width(label), l = Math.floor(pad / 2), s = " ".repeat(l) + label + " ".repeat(pad - l);
     hits.push({ from: x, to: x + w, id: c.id, action: c.action });
     x += w;
-    return b.s;
+    return (c.state === "off" ? dim(s) : isPressed(c.id) ? pressed(s) : s) + (last ? "" : rule("│"));
   }).join("");
-  return { lines: [dim("─".repeat(cols)), text], hits };
+  return { lines: [rule("─".repeat(cols)), text], hits };
 }
 // The bar's buttons, on the frame's rows from `row`.
 function barButtons(bar, row) {
@@ -840,7 +859,7 @@ function actionFor(view, index = ui.sel[view]) {
 }
 
 // ── Auto-pilot (#31) ────────────────────────────────────────────────────────
-// The header's ↯ (or p) turns the issue rows into checkboxes; Start runs one agent
+// The header's ☑ (or p) turns the issue rows into checkboxes; Start runs one agent
 // on every issue checked: with no custom prompt, the IDD auto-pilot skill with
 // --issues 12,15, in the list's order. It starts the profile Resolve would, so
 // profiles stay assigned to Resolve and Review only. Like Resolve, on GitHub's
@@ -882,7 +901,7 @@ function autopilotOn() {
 // none while the repo can't be read, as the list may then be an old one.
 const checkedNumbers = () => (autopilotOn() && !ui.error ? ui.issues.filter((i) => isNumber(i.number) && ui.autopilot.checked.has(i.number)).map((i) => i.number) : []);
 
-// The header's ↯ and p: into the mode, with nothing checked, or out of it.
+// The header's ☑ and p: into the mode, with nothing checked, or out of it.
 function toggleAutopilot() {
   if (autopilotOn()) leaveAutopilot();
   else if (autopilotOffered() && !ui.menu) ui.autopilot.on = true;
@@ -1791,7 +1810,7 @@ const marked = (mark, lines) => lines.map((l, i) => ` ${i ? " " : mark} ${l}`);
 // URL the message keeps at least a line.
 function noticeLines(notice, cols, room) {
   room = Math.max(0, room);
-  const { url } = notice, lines = [dim("─".repeat(cols))];
+  const { url } = notice, lines = [rule("─".repeat(cols))];
   const under = url ? urlLines(url, cols - 2).map((l) => " " + link(url, urlStyle(l))) : [];
   if (under.length >= room) return under.slice(0, room);
   const most = url ? room - 1 - under.length : Math.max(1, room - 1);
@@ -1827,11 +1846,11 @@ function menuLines(m, cols, shown, per = 1) {
   // A too-long label gives before the title's own ref does.
   const cut = fit(labelOf(key), Math.max(0, w - 6 - width(ref)));
   const head = cut ? `${cut} ${ref}` : fit(ref, w - 5);
-  const lines = [{ text: dim(`┌ ${head} ${"─".repeat(Math.max(0, w - 5 - width(head)))}${m.top > 0 ? "↑" : "─"}┐`), entry: null }];
+  const lines = [{ text: dim(`╭ ${head} ${"─".repeat(Math.max(0, w - 5 - width(head)))}${m.top > 0 ? "↑" : "─"}╮`), entry: null }];
   for (let i = m.top; i < Math.min(m.entries.length, m.top + shown); i++) {
-    const p = m.entries[i], on = i === m.sel, h = hint(p);
+    const p = m.entries[i], on = i === m.sel, h = hint(p), fill = (s) => (on && ui.tone ? over(ui.tone.row, s) : s);
     if (per === 2) {
-      const row = (text, w, lead) => lines.push({ text: `${dim("│")}${lead}${text}${" ".repeat(Math.max(0, tw - w))} ${dim("│")}`, entry: i });
+      const row = (text, w, lead) => lines.push({ text: `${dim("│")}${fill(`${lead}${text}${" ".repeat(Math.max(0, tw - w))} `)}${dim("│")}`, entry: i });
       const name = fit(p.name, tw), what = fit(h || "its own defaults", tw);
       row(on ? bold(name) : name, width(name), on ? accent(" ▸ ") : "   ");
       row(dim(what), width(what), on ? accent(" ▎ ") : "   ");
@@ -1840,9 +1859,9 @@ function menuLines(m, cols, shown, per = 1) {
     const name = full(p) <= tw ? p.name : fit(p.name, tw);
     const text = (on ? bold(name) : name) + (full(p) <= tw && h ? dim(` · ${h}`) : "");
     const pad = " ".repeat(Math.max(0, tw - (full(p) <= tw ? full(p) : width(name))));
-    lines.push({ text: `${dim("│")}${on ? accent(" ▸ ") : "   "}${text}${pad} ${dim("│")}`, entry: i });
+    lines.push({ text: `${dim("│")}${fill(`${on ? accent(" ▸ ") : "   "}${text}${pad} `)}${dim("│")}`, entry: i });
   }
-  lines.push({ text: dim(`└${"─".repeat(w - 3)}${m.top + shown < m.entries.length ? "↓" : "─"}┘`), entry: null });
+  lines.push({ text: dim(`╰${"─".repeat(w - 3)}${m.top + shown < m.entries.length ? "↓" : "─"}╯`), entry: null });
   return { width: w, lines };
 }
 
@@ -1870,7 +1889,7 @@ const KEYMAP = {
     binding("m", "Merge #N: it asks first"),
     binding("c", "Close #N: it asks first"),
     binding("y", "Confirm merge, Confirm close"),
-    binding("p", "↯ Auto-pilot"),
+    binding("p", "☑ Auto-pilot"),
     ...VIEW_KEYS,
     binding("1 2", "Pull requests, Issues"),
     binding("⇥ ← → h l", "the other list"),
@@ -1884,7 +1903,7 @@ const KEYMAP = {
     binding("⏎", "▶ Start"),
     binding("␣ x", "check or uncheck an issue"),
     binding("q esc", "✕ Cancel"),
-    binding("p", "↯ Auto-pilot: leave it"),
+    binding("p", "☑ Auto-pilot: leave it"),
     ...VIEW_KEYS,
     binding("1 2", "Pull requests, Issues"),
     binding("⇥ ← → h l", "the other list: leaves Auto-pilot"),
@@ -1928,14 +1947,14 @@ const KEYMAP = {
     binding("-", "remove a model you added", { hint: "- remove", model: true }),
     binding("⏎", "Save", { hint: "⏎ save" }),
     binding("^T", "Test: checks the agent can start, and saves nothing", { hint: "^T test" }),
-    binding("esc", "Cancel, or ✕", { hint: "esc back" }),
+    binding("esc", "Cancel, or ✕ Close", { hint: "esc back" }),
   ],
   prompt: [
     binding("↑ ↓ ⇥", "the label or the prompt", { hint: "↑↓ field" }),
     binding("", "type to edit", { hint: "type to edit" }),
     binding("⏎", "Save", { hint: "⏎ save" }),
     binding("^R", "Use default: for the field you are on", { hint: "^R default", custom: true }),
-    binding("esc", "Cancel, or ✕", { hint: "esc back" }),
+    binding("esc", "Cancel, or ✕ Close", { hint: "esc back" }),
   ],
 };
 // What ? is about, in the key list's title.
@@ -1947,7 +1966,9 @@ function helpLines(cols, rows) {
   ui.buttons = [];
   ui.rows = [];
   const h = ui.help, table = KEYMAP[h.mode].filter((e) => !e.mcc || ui.settings?.mcc);
-  const out = [` ${bold(fit(`Keys: ${HELP_TITLES[h.mode]}`, cols - 2))}`, dim("─".repeat(cols))];
+  const close = cols >= 24 ? [{ text: " ✕ Close ", id: "tool:✕", action: () => closeHelp() }] : [], right = close.length ? 9 : 0;
+  const title = fit(`Keys: ${HELP_TITLES[h.mode]}`, cols - 2 - right);
+  const out = [` ${bold(title)}${" ".repeat(Math.max(0, cols - 1 - right - width(title)))}${toolCells(close, 0, cols)}`, rule("─".repeat(cols))];
   const kw = Math.min(Math.max(...table.map((e) => width(e.keys.join(" ")))), Math.max(1, Math.floor((cols - 4) / 3)));
   const body = [];
   for (const e of table) {
@@ -1982,78 +2003,67 @@ function helpLines(cols, rows) {
 const AUTOPILOT_KEYS = [" ⏎ start · ␣/x check · ↑↓/jk select · esc/q cancel · ? keys", " ⏎ start · ␣ check · ↑↓ · q cancel · ? keys",
   " ⏎ start · ␣ check · q cancel · ? keys", " ⏎▶ · ␣☑ · q✕ ?", " ⏎▶ ␣☑ q✕ ?", " ␣☑ q✕ ?"];
 function autopilotBar(cols, count) {
-  const hits = [];
   const running = Boolean(ui.launching?.numbers);
-  const start = chip(running ? "Starting…" : count ? `▶ Start ${count}` : "▶ Start", running ? "busy" : count && !ui.acting ? "primary" : "off", Math.max(3, cols - 1), "start");
-  let text = " " + start.s, x = 1 + start.w;
-  hits.push({ from: 1, to: x, id: "start", action: () => startAutopilot() });
-  const cancel = chip("✕ Cancel");
-  if (x + 1 + cancel.w <= cols) {
-    hits.push({ from: x + 1, to: x + 1 + cancel.w, action: () => { leaveAutopilot(); draw(); } });
-    text += " " + cancel.s;
-    x += 1 + cancel.w;
-  }
-  const keys = AUTOPILOT_KEYS.find((k) => width(k) <= cols - x);
-  if (keys) text += dim(keys);
-  return { text, hits };
+  const start = { label: running ? "Starting…" : count ? `▶ Start ${count}` : "▶ Start", state: running ? "busy" : "primary", off: !running && !(count && !ui.acting), id: "start", action: () => startAutopilot() };
+  const cancel = { label: "Cancel", id: "bar:cancel", action: () => { leaveAutopilot(); draw(); } };
+  const wide = (cells) => cells.reduce((w, c) => w + around(c, ui.tall) + width(c.label), 0);
+  const room = cols - 2, b = rowButtons(wide([cancel, start]) <= room ? [cancel, start] : [start], room, ui.tall), x = Math.max(0, cols - 1 - b.w);
+  const keys = AUTOPILOT_KEYS.find((k) => width(k) <= x) ?? "", mid = ui.tall ? 1 : 0;
+  return { lines: b.lines.map((l, i) => (i === mid ? dim(keys) + " ".repeat(Math.max(0, x - width(keys))) : " ".repeat(x)) + l), hits: b.hits.map((h) => ({ ...h, from: h.from + x, to: h.to + x })) };
 }
 
-// The header: the repo, GitHub's status, ↻ and ⚙ on the first line; the switch, and
-// Auto-pilot at its right on GitHub's issues, on the next; a rule. The repo's name opens
-// it. In the touch layout ↻ and ⚙ are wider, with a line under them that counts as them.
-function headerLines(cols, autopilot) {
-  const out = [], touch = ui.touch;
-  const button = (row, from, w, id, action) => ui.buttons.push({ row, from, to: from + w, id, action });
-  // GitHub's status (#86), named only when something is wrong and the repo's whole name
-  // fits beside it; else its mark alone. ↻ turns while a refresh runs.
+// The header: the repo, whose name opens it, and GitHub's status at the right edge; its
+// buttons, on GitHub's issues ☑ Auto-pilot, then ⚙ Settings, ↻ Refresh and ↗ GitHub; a rule; the switch, half
+// the pane each; a rule. Without room for every label, ↗ gives its own, then its place (the
+// name and o open the repo too), then Auto-pilot's is cut. In a pane too narrow for Settings
+// and Refresh, or shorter than TOOLS_MIN_ROWS, bare icons sit on the repo's line instead.
+const TOOLS_MIN_ROWS = 12;
+function headerLines(cols, rows, autopilot) {
+  const out = [], button = (row, from, w, id, action) => ui.buttons.push({ row, from, to: from + w, id, action });
+  const wide = (list) => list.reduce((w, t) => w + width(t.text), 0);
+  const pilot = autopilotOffered() ? [{ text: ` ☑ ${labelOf(AUTOPILOT.key)} `, id: "tool:☑", style: autopilot ? switchedOn : dim, action: () => toggleAutopilot() }] : [];
+  // ↻ turns while a refresh runs. The line's last button ends at its last letter.
+  const base = [{ text: " ⚙ Settings ", id: "tool:⚙", action: () => openSettings() }, { text: " ↻ Refresh", id: "tool:↻", mark: ui.loading ? yellow(spinner()) : null, action: () => refresh() }];
+  const repo = ui.repo?.url ? [{ text: `  ↗ ${ui.forge?.name ?? "Open"}`, id: "tool:↗", action: () => openUrl(ui.repo.url) }] : [];
+  const icon = (t) => ({ ...t, text: ` ${t.text.trim()[0]} ` }), room = cols - wide(base);
+  const cut = pilot.map((t) => (room >= 8 ? { ...t, text: fit(t.text, room - 1) + " " } : icon(t)));
+  const tools = [[...pilot, ...base, ...repo], [...pilot, ...base, ...repo.map((t) => ({ ...t, text: "  ↗" }))], [...pilot, ...base], [...cut, ...base], base].find((l) => wide(l) <= cols) ?? base;
+  const row = rows >= TOOLS_MIN_ROWS && wide(tools) <= cols, right = row ? [] : [...pilot, ...base].map(icon), end = cols - (row ? 1 : wide(right));
+
   const status = ui.status && onGitHubCom() ? STATUS[ui.status.state] : null;
-  const name = ui.repo?.name ?? ui.forge?.name ?? "Pull requests and issues", air = touch ? "  " : " ";
-  const tools = [["↻", ui.loading ? yellow(spinner()) : "↻", () => refresh()], ["⚙", "⚙", () => openSettings()]], tw = 2 * (1 + 2 * air.length);
-  const named = status && ui.status.state !== "none" ? `${status.mark} ${status.word}` : "";
-  const said = !status ? "" : named && 1 + width(name) + 1 + width(named) + tw <= cols ? named : cols - tw - 5 >= width(status.mark) ? status.mark : "";
-  const title = fit(name, Math.max(1, cols - 2 - tw - width(said))), slash = title.lastIndexOf("/") + 1;
-  const shown = ui.repo?.url ? link(ui.repo.url, `${slash ? dim(title.slice(0, slash)) : ""}${bold(title.slice(slash))}`) : bold(title);
-  if (ui.repo?.url) button(0, 1, width(title), "tool:↗", () => openUrl(ui.repo.url));
-  let x = cols - tw, line = ` ${shown}${" ".repeat(Math.max(0, x - 1 - width(title) - width(said)))}${said ? status.style(status.mark) + said.slice(status.mark.length) : ""}`;
-  for (const [icon, s, action] of tools) {
-    const id = `tool:${icon}`, w = 1 + 2 * air.length;
-    line += isPressed(id) ? filled(air + icon + air) : air + s + air;
-    button(0, x, w, id, action);
-    x += w;
-  }
-  out.push(line);
-  if (touch) { ui.slack.add(out.length); out.push(""); }
+  const name = ui.repo?.name ?? ui.forge?.name ?? "Pull requests and issues";
+  // GitHub's status (#86), named while the repo's whole name fits beside it; else its
+  // mark alone.
+  const named = status ? `${status.mark} ${status.word}` : "";
+  const said = !status ? "" : named && 1 + width(name) + 1 + width(named) <= end ? named : end - 5 >= width(status.mark) ? status.mark : "";
+  const title = fit(name, Math.max(1, end - 1 - (said ? width(said) + 1 : 0)));
+  if (ui.repo?.url) button(0, 1, width(title), "tool:repo", () => openUrl(ui.repo.url));
+  out.push(` ${ui.repo?.url ? link(ui.repo.url, bold(title)) : bold(title)}${" ".repeat(Math.max(0, end - 1 - width(title) - width(said)))}${said ? status.style(said) : ""}${toolCells(right, 0, cols)}`);
+  if (row) out.push(toolCells(tools, 1, wide(tools)));
+  ui.slack.add(out.length);
+  out.push(rule("─".repeat(cols)));
 
   // Pull requests (or Merge requests) N and Issues N, … before the first answer, and ✗
-  // for a list that couldn't be read. The short names leave Auto-pilot its room, on both
-  // lists, so the switch stays put as you go between them.
-  const failed = ui.error && !NOTHING_HERE.includes(ui.error);
+  // for a list that couldn't be read; the short name where the long one doesn't fit.
+  const failed = ui.error && !NOTHING_HERE.includes(ui.error), half = Math.floor(cols / 2);
   const count = (view) => ui.errors[view] || failed ? " ✗" : ui.fetched ? ` ${ui[view].length}` : ui.loading ? " …" : "";
-  const pilot = ui.forge === FORGES.github ? ` ↯ ${labelOf(AUTOPILOT.key)} ` : "", long = ui.forge?.prs ?? "Pull requests", short = long === "Merge requests" ? "MRs" : "PRs";
-  const fits = (label) => 1 + width(` ${label}${count("prs")}  Issues${count("issues")} `) + Math.min(width(pilot), 14) <= cols;
-  const tabs = [["prs", fits(long) ? long : short], ["issues", "Issues"]].map(([view, label]) => [view, ` ${label}${count(view)} `]);
-  let at = 1, second = " ";
-  for (const [view, text] of tabs) {
-    second += ui.view === view ? invert(bold(text)) : ui.tone ? over(ui.tone.chip, text) : muted(text);
-    button(out.length, at, width(text), `tab:${view}`, () => pick(view));
-    at += width(text);
-  }
-  if (autopilotOffered() && cols - at >= 3) {
-    const label = fit(labelOf(AUTOPILOT.key), cols - at - 4), text = label.length > 1 ? ` ↯ ${label} ` : " ↯ ", w = width(text), from = cols - w;
-    second += " ".repeat(from - at) + (isPressed("tool:↯") ? filled(text) : autopilot ? ` ${switchedOn(text.trim())} ` : accent(text));
-    button(out.length, from, w, "tool:↯", () => toggleAutopilot());
-  }
-  out.push(second);
+  const long = ui.forge?.prs ?? "Pull requests", short = long === "Merge requests" ? "MRs" : "PRs";
+  const prs = width(long + count("prs")) + 2 <= half ? long : short;
+  button(out.length, 0, half, "tab:prs", () => pick("prs"));
+  button(out.length, half, cols - half, "tab:issues", () => pick("issues"));
+  out.push(tabCell(prs + count("prs"), half, ui.view === "prs") + tabCell("Issues" + count("issues"), cols - half, ui.view === "issues"));
   ui.slack.add(out.length);
   out.push(rule("─".repeat(cols)));
   return out;
 }
 
-// From this many lines on, a row's buttons are three lines tall.
+// From this many lines on, the buttons are three lines tall.
 const TALL_ROWS = 18;
 function draw() {
   const cols = process.stdout.columns || 60, rows = process.stdout.rows || 24;
-  const touch = ui.touch = wantsTouch(cols, rows), footRows = !touch ? 1 : autopilotOn() && !ui.menu ? BAR_ROWS : FOOT_ROWS;
+  const touch = ui.touch = wantsTouch(cols, rows);
+  ui.tall = rows >= TALL_ROWS;
+  const footRows = autopilotOn() && !ui.menu ? (ui.tall ? BAR_ROWS : 1) : touch ? FOOT_ROWS : 1;
   ui.slack = new Set();
   // The key list (#37) covers whichever view it was opened from.
   if (ui.help) return paint(helpLines(cols, rows), rows);
@@ -2063,7 +2073,7 @@ function draw() {
   const autopilot = autopilotOn();
 
   const action = actionFor(ui.view);
-  out.push(...headerLines(cols, autopilot));
+  out.push(...headerLines(cols, rows, autopilot));
 
   // The list, scrolled so the selected row is in full view, above any notice.
   // A question is on its own row, under the button that asks it, not down here.
@@ -2086,7 +2096,7 @@ function draw() {
     // In Auto-pilot mode an issue row is its checkbox: no Resolve or Close button (#31).
     const check = autopilot && isNumber(x.number) ? ui.autopilot.checked.has(x.number) : null;
     const on = i === ui.sel[view], running = isNumber(x.number) && (starting(x.number) || here(view === "prs" ? ui.merging : ui.closing, x.number));
-    const more = { running, tall: rows >= TALL_ROWS, ...(autopilot ? {} : rowCells(view, i, blocked)) };
+    const more = { running, tall: ui.tall, ...(autopilot ? {} : rowCells(view, i, blocked)) };
     let row = view === "prs" ? prRow(x, on, cols, more) : issueRow(x, on, cols, { ...more, check });
     if (row.buttons) {
       const { line, count, hits: found } = row.buttons, at = lines.length + line;
@@ -2102,7 +2112,7 @@ function draw() {
   if (!items.length) {
     const msg = ui.error || ui.errors[view] || (ui.loading && !ui.fetched ? "Loading…" : view === "prs" ? `No open ${ui.forge?.pr ?? "pull request"}s` : "No open issues");
     const failed = ui.error || ui.errors[view];
-    for (const l of failed ? marked(red("✗"), wrap(msg, cols - 4, height)) : wrap(msg, cols - 2, height).map((l) => " " + dim(l))) { lines.push(l); owner.push(-1); }
+    for (const l of failed ? marked(red("✗"), wrap(msg, cols - 4, height)) : marked(ui.loading ? yellow(spinner()) : dim("○"), wrap(msg, cols - 4, height).map(dim))) { lines.push(l); owner.push(-1); }
     if (unread && !ui.loading && lines.length + 2 <= height) { lines.push("", ...wrap(touch ? "Tap Refresh to try again" : "Press r to try again", cols - 4, 1).map((l) => "   " + dim(l))); owner.push(-1, -1); }
   } else if (items.length >= LIMIT) {
     lines.push("", " " + dim(`Showing the ${LIMIT} most recent`)); owner.push(-1, -1);
@@ -2194,9 +2204,8 @@ function draw() {
     // Start's count is of the checked issues it would send: none while the issues
     // can't be fetched, though what is checked is kept for the next fetch.
     const bar = autopilotBar(cols, checkedNumbers().length);
-    const row = out.length;
-    if (row < rows) for (const h of bar.hits) ui.buttons.push({ row, ...h });
-    out.push(bar.text);
+    if (out.length < rows) barButtons(bar, out.length);
+    out.push(...bar.lines);
     return paint(out, rows);
   }
   const pilot = action && autopilotOffered() ? "p auto-pilot · " : "";
@@ -2213,7 +2222,7 @@ function draw() {
 }
 
 // The buttons of row `i`, and the question one of them asks: { cells, asks }. What to do
-// next stands out: Merge, filled, once the pull request is ready, else Review, framed;
+// next has the frame: Merge once the pull request is ready, else Review;
 // on an issue, Resolve. While its Merge or Close asks, the row has the two answers
 // instead, Confirm where the button pressed was, with a gap between them.
 function rowCells(view, i, blocked) {
@@ -2222,18 +2231,18 @@ function rowCells(view, i, blocked) {
   const run = () => (isPr ? pressMerge : pressClose)(second.number), about = second && { [verb]: second.number };
   if (second?.armed) {
     return { asks: ui.notice && ui.notice === ui.confirm.notice ? ui.notice.text : null, cells: [{ label: "Cancel", id: "cancel", action: () => cancelMerge() }, null,
-      { label: [`Confirm ${verb} ${second.ref}`, `Confirm ${verb}`, "Confirm"], state: "ask", id: `${verb}:${second.number}`, about, action: run }] };
+      { label: [`Confirm ${verb} ${second.ref}`, `Confirm ${verb}`, "Confirm"], state: "primary", id: `${verb}:${second.number}`, about, action: run }] };
   }
   const state = isPr ? readiness(ui.prs[i]).state : null, cells = [];
   if (a) {
     const l = ui.launching, running = l?.view === view && l.root === ui.root && l.number === a.number;
-    cells.push({ label: running ? [`Starting #${a.number}…`, "Starting…"] : a.label, id: `act:${a.number}`, state: running ? "busy" : state === "ready" ? "link" : "outline", off: blocked && !running,
+    cells.push({ label: running ? [`Starting #${a.number}…`, "Starting…"] : a.label, id: `act:${a.number}`, state: running ? "busy" : state === "ready" ? "plain" : "primary", off: blocked && !running,
       action: () => { ui.sel[view] = i; draw(); return act(view, i, "row"); } });
   }
   if (second) {
     const running = second.merging || second.closing;
     const b = { label: running ? [`${doing} ${second.ref}…`, `${doing}…`] : name, id: `${verb}:${second.number}`, about, off: blocked && !running, action: run,
-      state: running ? "busy" : state === "ready" ? "primary" : isPr && !a ? "outline" : "plain" };
+      state: running ? "busy" : state === "ready" || (isPr && !a) ? "primary" : "plain" };
     if (isPr) cells.push(b); else cells.unshift(b);
   }
   return { cells, asks: null };
@@ -2244,8 +2253,8 @@ function rowCells(view, i, blocked) {
 function pilotCells() {
   const count = checkedNumbers().length, running = Boolean(ui.launching?.numbers), state = acting() ? "off" : "plain";
   return [...navCells(() => move(-1), () => move(1)),
-    { label: running ? "Starting…" : count ? `▶ Start ${count}` : "▶ Start", state: running ? "busy" : count && !acting() ? "primary" : "off", id: "start", action: () => startAutopilot() },
-    { label: "Cancel", id: "bar:cancel", state, action: () => { leaveAutopilot(); draw(); } }];
+    { label: "Cancel", id: "bar:cancel", state, action: () => { leaveAutopilot(); draw(); } },
+    { label: running ? "Starting…" : count ? `▶ Start ${count}` : "▶ Start", state: running ? "busy" : count && !acting() ? "primary" : "off", id: "start", action: () => startAutopilot() }];
 }
 
 // The foot: moving through the rows, or through the profile menu while it's open, with
@@ -2974,31 +2983,33 @@ function formKey(st, k) {
   draw();
 }
 
-// Buttons on a line after `prefix` (`at` cells wide), onto more lines when they
-// don't fit: [{ text, hits: [{ from, to, action }] }]. Each is [label, action, state],
-// the state one of STATES, plain when it isn't given. In the touch layout each has a
-// line of its own, as wide as the pane, with a blank one under it that counts as it.
-function buttonLines(buttons, cols, prefix, at) {
-  const out = [];
-  if (ui.touch) {
-    const w = cols - at - 1;
-    for (const [label, action, state] of buttons) {
-      const off = state === "off" || state === "busy", text = fit(label, w - 4), pad = w - 2 - width(text), l = Math.floor(pad / 2);
-      const b = off ? chip(label, state, w) : chip(" ".repeat(l) + text + " ".repeat(pad - l), state, w, `set:${label}`);
-      const hits = [{ from: at, to: at + w, id: `set:${label}`, action }];
-      out.push({ text: prefix + b.s, hits }, { text: prefix, hits });
+// Buttons after `prefix` (`at` cells wide), at the right edge as a row's in the lists:
+// `groups` of [label, action, state], the state one of STATES, plain when it isn't given,
+// and a label's shorter text after the full one. All on one line when they fit, else a group
+// to a line, with its shorter labels or onto more lines when it needs to. Returns
+// [{ text, hits: [{ from, to, action }] }]. Three lines tall where one has a frame, and
+// always in the touch layout, for a thumb.
+function buttonLines(groups, cols, prefix, at) {
+  const room = cols - at - 1, out = [];
+  const cells = groups.map((g) => g.map(([label, action, state]) => ({ label, action, off: state === "off", state: state === "off" ? "plain" : state ?? "plain", id: `set:${[label].flat()[0]}` })));
+  const wide = (g, step) => g.reduce((w, c) => { const l = [c.label].flat(); return w + around(c, ui.tall) + width(l[Math.min(step, l.length - 1)]); }, 0);
+  const rows = [];
+  if (wide(cells.flat(), 0) <= room) rows.push(cells.flat());
+  else for (const g of cells) {
+    if (wide(g, 1) <= room) { rows.push(g); continue; }
+    let line = [];
+    for (const c of g) {
+      if (line.length && wide([...line, c], 0) > room) { rows.push(line); line = []; }
+      line.push(c);
     }
-    return out;
+    rows.push(line);
   }
-  let text = prefix, x = at, hits = [];
-  for (const [label, action, state] of buttons) {
-    const { w, s } = chip(label, state, cols - at, `set:${label}`);
-    if (hits.length && x + 1 + w > cols) { out.push({ text, hits }); text = prefix; x = at; hits = []; }
-    if (hits.length) { text += " "; x += 1; }
-    hits.push({ from: x, to: x + w, id: `set:${label}`, action });
-    text += s; x += w;
+  for (const g of rows) {
+    if (!g.length) continue;
+    const b = rowButtons(g, room, ui.tall && (ui.touch || g.some((c) => c.state === "primary"))), pad = " ".repeat(Math.max(0, room - b.w));
+    const hits = b.hits.map((h) => ({ ...h, from: h.from + at + pad.length, to: h.to + at + pad.length }));
+    for (const l of b.lines) out.push({ text: prefix + pad + l, hits });
   }
-  out.push({ text, hits });
   return out;
 }
 
@@ -3012,15 +3023,6 @@ function hintLines(hints, cols) {
     else line.push(h);
   }
   return lines.map((l) => dim(fit(` ${l.join(" · ")}`, cols)));
-}
-
-// One cell of a switch, the lists' or Settings' tabs (#67): the text centered in `w`
-// cells, inverted and bold when it is the one showing, muted otherwise.
-function tabCell(label, w, on) {
-  const text = fit(label, w - 2);
-  const padL = Math.floor((w - width(text)) / 2), padR = w - width(text) - padL;
-  const cell = " ".repeat(padL) + text + " ".repeat(padR);
-  return on ? invert(bold(cell)) : muted(cell);
 }
 
 // Settings' tabs (#67), each name with a cell either side and the room left shared
@@ -3045,7 +3047,7 @@ function tabStrip(st, cols, row) {
     x += w;
     return tabCell(text, w, i === at);
   }).join("");
-  return [line, dim("─".repeat(cols))];
+  return [line, rule("─".repeat(cols))];
 }
 
 // The touch layout's bar in Settings: ▲ and ▼ through the rows or the fields, Save in
@@ -3054,8 +3056,8 @@ function settingsBar(st) {
   const back = (label) => ({ label, id: "bar:back", action: () => settingsBack() });
   const key = (k) => () => settingsKey([k]);
   const nav = navCells(key("\x1b[A"), key("\x1b[B"));
-  if (st.mode === "edit" && st.form.adding !== null) return [{ label: "Add", state: "primary", id: "bar:go", action: key("\r") }, { label: "Cancel", id: "bar:back", action: key("\x1b") }];
-  if (st.mode === "edit" || st.mode === "prompt") return [...nav, { label: "Save", state: "primary", id: "bar:go", action: key("\r") }, back("Cancel")];
+  if (st.mode === "edit" && st.form.adding !== null) return [{ label: "Cancel", id: "bar:back", action: key("\x1b") }, { label: "Add", state: "primary", id: "bar:go", action: key("\r") }];
+  if (st.mode === "edit" || st.mode === "prompt") return [...nav, back("Cancel"), { label: "Save", state: "primary", id: "bar:go", action: key("\r") }];
   // What acts on a profile, or a row, is on it, as in the lists.
   return [...nav, back(st.mode === "confirm" ? "Keep" : "Back")];
 }
@@ -3066,34 +3068,34 @@ function settingsLines(cols, rows) {
   ui.rows = [];
   ui.buttons = [];
   const editing = st.mode === "edit" || st.mode === "prompt", picking = st.mode === "import";
-  const p = editing ? null : selectedEntry(st), tab = editing || picking ? null : tabOf(st.promptSel);
+  const tab = editing || picking ? null : tabOf(st.promptSel);
   // Header: the view's name, + New on the Profiles tab, after + Import while mcc is
-  // found (#63), and ✕ (back) at the right edge. In a pane too narrow for the name to
-  // stay whole beside + Import, + Import gives way: i, in the key hints and ?, still
-  // imports. n and i work from every tab, and a profile saved shows on Profiles (#67).
+  // found (#63), and ✕ Close (back) at the right edge. Without room for all of that, + Import
+  // and + New get the line under it, or in a short pane + Import gives way, then Close's
+  // word: i, in the key hints and ?, still imports. On their own line they show
+  // on every tab, so the strip stays put. n and i work from every tab, and a profile saved shows on Profiles (#67).
   const title = st.mode === "edit" ? (st.form.prev ? `Edit profile ${st.form.prev}` : "New profile")
     : st.mode === "prompt" ? `${P.DEFAULT_LABELS[st.prompt.action]} button` : picking ? "Import from mcc" : "⚙ Settings";
-  const tools = tab === 0 ? [[" + Import ", () => openImport()], [" + New ", () => editProfile(null)]] : [];
-  tools.push([" ✕ ", () => settingsBack()]);
-  const toolsWidth = () => tools.reduce((w, [t]) => w + width(t), 0);
-  if (tab === 0 && (!st.mcc || width(title) + 2 + toolsWidth() > cols)) tools.shift();
-  const right = toolsWidth();
-  const heading = fit(title, cols - right - 2);
-  out.push(` ${bold(heading)}${" ".repeat(Math.max(0, cols - 1 - width(heading) - right))}${tools.map(([t]) => t).join("")}`);
-  ui.slack.add(1);
-  let x = cols - right;
-  for (const [t, action] of tools) { ui.buttons.push({ row: 0, from: x, to: x + width(t), action }); x += width(t); }
-  out.push(dim("─".repeat(cols)));
+  const wide = (list) => list.reduce((w, t) => w + width(t.text), 0);
+  const imports = { text: " + Import ", id: "tool:+i", action: () => openImport() }, adds = { text: " + New ", id: "tool:+n", action: () => editProfile(null) };
+  const close = { text: " ✕ Close ", id: "tool:✕", action: () => settingsBack() }, cross = { ...close, text: " ✕ " };
+  const mine = tab === null ? [] : st.mcc ? [imports, adds] : [adds], fits = (list) => width(title) + 2 + wide(list) <= cols;
+  const under = tab !== null && ui.tall && !fits([...mine, close]) && fits([close]) && wide(mine) <= cols;
+  const tools = under ? [close] : [[...mine, close], [...mine, cross], [...mine.slice(-1), cross]].find(fits) ?? [cross];
+  const shownTools = tab === 0 ? tools : tools.slice(-1), right = wide(shownTools), heading = fit(title, cols - right - 2);
+  out.push(` ${bold(heading)}${" ".repeat(Math.max(0, cols - 1 - width(heading) - right))}${toolCells(shownTools, 0, cols)}`);
+  if (under) out.push(toolCells(mine, 1, wide(mine)));
+  ui.slack.add(out.length);
+  out.push(rule("─".repeat(cols)));
   // The list's tabs under it (#67); the form, the prompt and the import show alone.
   if (tab !== null) { out.push(...tabStrip(st, cols, out.length)); ui.slack.add(out.length - 1); }
 
-  // What to know or do, most pressing first: the delete question, what a change did
+  // What to know or do, most pressing first: what a change did
   // or why it failed, then the store's warnings and the OpenCode note. The header,
   // the key hints and a line of the body come first; each message is whole while
   // the room left allows, and a status too long for it is cut there, ending in "…".
   // A warning that "Not saved: …" already shows isn't said again under it (#69).
   const notes = [];
-  if (st.mode === "confirm") notes.push([yellow, `Delete ${p.name}? y deletes it, any other key keeps it`]);
   if (st.error) notes.push([red, st.error]);
   if (st.info) notes.push([green, st.info]);
   for (const w of st.warnings) if (st.error !== `Not saved: ${w}`) notes.push([yellow, w]);
@@ -3118,8 +3120,8 @@ function settingsLines(cols, rows) {
         : [...(TABS[tab].rows.length > 1 ? ["↑↓ select"] : []), "⇥ tab", "? keys", st.promptSel === MERGE_ROW || DISPLAY[st.promptSel] ? "e change" : "e edit", "esc back"], cols);
   const room = Math.max(0, rows - out.length - footer.length - 1);
   // Each behind its mark, as the lists' notices: the words keep the text's own color.
-  const asks = st.mode === "confirm" ? notes[0] : null, runs = [st.form?.testing, st.picker?.importing, st.picker?.loading && "Reading mcc's profiles…"];
-  const markOf = (note) => note === asks ? MARKS.ask() : note[0] === red ? MARKS.error() : note[0] === green ? MARKS.ok()
+  const runs = [st.form?.testing, st.picker?.importing, st.picker?.loading && "Reading mcc's profiles…"];
+  const markOf = (note) => note[0] === red ? MARKS.error() : note[0] === green ? MARKS.ok()
     : note[0] === muted ? " " : runs.includes(note[1]) ? MARKS.busy() : yellow("!");
   const said = notes.flatMap((note) => wrap(note[1], cols - 4, Infinity).map((l, i) => [note[0] === muted ? muted : (t) => t, l, i ? " " : markOf(note)]));
   if (said.length > room) {
@@ -3132,8 +3134,12 @@ function settingsLines(cols, rows) {
   // Each line's click: the whole line's, and its buttons' first.
   const body = [], owner = [], hits = [];
   let selStart = 0, selEnd = 0;
-  const addButtons = (buttons, prefix, at, own) => {
-    for (const l of buttonLines(buttons, cols, prefix, at)) { hits[body.length] = l.hits; body.push(l.text); owner.push(own); }
+  // What is selected has the lists' look: a background, or, until the colors are known, a bar.
+  const barOf = (on) => (on && !ui.tone ? accent("▌") : " ");
+  // Between two entries, as in the lists. On a phone it counts as the one above it.
+  const divide = () => { if (body.length) { owner.push(touch ? owner.at(-1) : null); body.push(rule("─".repeat(cols))); } };
+  const addButtons = (groups, prefix, at, own) => {
+    for (const l of buttonLines(groups, cols, prefix, at)) { hits[body.length] = l.hits; body.push(l.text); owner.push(own); }
   };
   if (st.mode === "edit") {
     const valueW = cols - VALUE_AT;
@@ -3147,7 +3153,7 @@ function settingsLines(cols, rows) {
         Object.assign(st, { field: i, error: null });
         draw();
       };
-      const bar = on ? accent("▌") : " ";
+      const bar = barOf(on);
       // An empty field shows its hint, the id's rule even while you type in it.
       let shown, below = null;
       const adding = f.key === "model" ? st.form.adding : null;
@@ -3171,10 +3177,11 @@ function settingsLines(cols, rows) {
       const why = st.fieldErrors[f.key];
       if (why) for (const l of wrap(why, cols - 4, Infinity)) { body.push("    " + red(l)); owner.push(pick); }
       if (on) selEnd = body.length;
+      if (touch) { body.push(""); owner.push(pick); }
     });
-    body.push(""); owner.push(null);
+    if (!touch) { body.push(""); owner.push(null); }
     const test = [st.form.testing ? "Testing…" : "Test", () => pressTest(), st.form.testing ? "busy" : "plain"];
-    addButtons(touch ? [test] : [["Save", () => saveForm(), "primary"], test, ["Cancel", () => settingsBack()]], "  ", 2, null);
+    addButtons([touch ? [test] : [["Cancel", () => settingsBack()], test, ["Save", () => saveForm(), "primary"]]], "  ", 2, null);
   } else if (st.mode === "prompt") {
     // The button's two fields (#70), Label then Prompt, each under its name, as the
     // profile form's: the one you are on behind the bar, the cursor after its text.
@@ -3184,7 +3191,7 @@ function settingsLines(cols, rows) {
     // then what to know about the one you are on, and the buttons.
     const pr = st.prompt, { action } = pr, field = editTarget(pr), valueW = cols - 3;
     [0, 1].forEach((i) => {
-      const f = editTarget(pr, i), on = i === pr.field, text = pr[f.key], bar = on ? accent("▌") : " ";
+      const f = editTarget(pr, i), on = i === pr.field, text = pr[f.key], bar = barOf(on);
       const pick = () => { st.error = null; pr.field = i; draw(); };
       const lines = [""];
       if (!text) lines[0] = (on ? invert(" ") : "") + dim(fit(`default: ${f.empty}`, valueW - (on ? 1 : 0)));
@@ -3198,6 +3205,7 @@ function settingsLines(cols, rows) {
         else if (on) lines.push(invert(" "));
       }
       if (i) { body.push(""); owner.push(null); }
+      if (on) selStart = body.length;
       body.push(`${bar} ${(on ? bold : muted)(f.title)}`); owner.push(pick);
       for (const l of lines) { body.push(`${bar} ${l}`); owner.push(pick); }
       // Its reason under it: the focused field's whole while the pane has room for
@@ -3210,7 +3218,7 @@ function settingsLines(cols, rows) {
     const noun = Object.values(ACTIONS).find((a) => a.key === action)?.noun;
     const notes = field.key === "label" ? [
       action === AUTOPILOT.key
-        ? `The text of the header's ↯ ${field.empty} button, and of its profile menu.`
+        ? `The text of the header's ☑ ${field.empty} button, and of its profile menu.`
         : `The text of each ${noun}'s ${field.empty} button, and of its profile menu.`,
       `Name it after what your prompt does. Its prompt and profile stay the same. At most ${P.LABEL_MAX} characters; empty shows ${field.empty}.`,
     ] : [
@@ -3222,10 +3230,9 @@ function settingsLines(cols, rows) {
     for (const note of notes) for (const l of wrap(note, cols - 4, Infinity)) { body.push("  " + dim(l)); owner.push(null); }
     body.push(""); owner.push(null);
     const reset = hasCustom(st) ? [["Use default", () => useDefault()]] : [];
-    if (!touch) addButtons([["Save", () => saveButton(), "primary"], ...reset, ["Cancel", () => settingsBack()]], "  ", 2, null);
-    else if (reset.length) addButtons(reset, "  ", 2, null);
+    addButtons([touch ? reset : [["Cancel", () => settingsBack()], ...reset, ["Save", () => saveButton(), "primary"]]], "  ", 2, null);
   } else if (picking) {
-    // mcc's Claude Code profiles (#63), each after its box, [x] when marked and ✓
+    // mcc's Claude Code profiles (#63), each after its box, ☑ when marked and ✓
     // once imported, with its tags at the right edge: mcc's default, and imported
     // once a profile here starts it. The selected one has its Import and Mark
     // buttons on a line of their own, as a profile has its buttons.
@@ -3233,23 +3240,23 @@ function settingsLines(cols, rows) {
     const about = "Each becomes a profile here that starts it with mcc run --profile, with the model and thinking level of its own settings.";
     for (const l of wrap(about, cols - 4, Infinity)) { body.push("  " + dim(l)); owner.push(null); }
     picker.list.forEach((m, i) => {
-      body.push(""); owner.push(null);
-      const on = i === picker.sel, bar = on ? accent("▌") : " ", have = importedAs(st, m.name);
+      if (i) divide(); else { body.push(""); owner.push(null); }
+      const on = i === picker.sel, bar = barOf(on), have = importedAs(st, m.name);
       const select = () => { picker.sel = i; Object.assign(st, { error: null }); draw(); };
       // The name says which profile it is: it keeps up to 10 cells, and the tags give
-      // first. The box takes 4 cells before it.
-      const marked = picker.marked.has(m.name), box = have ? accent(" ✓ ") : marked ? accent("[x]") : dim("[ ]");
+      // first. The box is Auto-pilot's.
+      const marked = picker.marked.has(m.name), box = have ? accent("✓") : marked ? accent("☑") : "☐";
       const keep = Math.min(10, width(m.name));
-      const tag = fit([m.isDefault && "default", have && "imported"].filter(Boolean).join(" · "), Math.max(0, cols - 9 - keep));
-      const name = fit(m.name, Math.max(4, cols - width(tag) - 9));
+      const tag = fit([m.isDefault && "default", have && "imported"].filter(Boolean).join(" · "), Math.max(0, cols - 7 - keep));
+      const name = fit(m.name, Math.max(4, cols - width(tag) - 7));
       if (on) selStart = body.length;
-      body.push(`${bar} ${box} ${on ? bold(name) : name}${" ".repeat(Math.max(1, cols - 7 - width(name) - width(tag)))}${have ? accent(tag) : dim(tag)}`);
+      body.push(`${bar} ${box} ${on ? bold(name) : name}${" ".repeat(Math.max(1, cols - 5 - width(name) - width(tag)))}${have ? accent(tag) : dim(tag)}`);
       owner.push(select);
       if (on) {
         const n = picker.marked.size;
         const mark = () => { toggleMark(st); draw(); };
         const runs = picker.importing, go = [n ? `Import ${n}` : "Import", () => importSelected(), runs ? "off" : "primary"];
-        addButtons(have ? [["Imported ✓", () => {}, "off"]] : [go, [marked ? "Unmark" : "Mark", mark, runs ? "off" : "plain"]], `${bar}   `, 4, select);
+        addButtons([have ? [["Imported ✓", () => {}, "off"]] : [[marked ? "Unmark" : "Mark", mark, runs ? "off" : "plain"], go]], `${bar}   `, 4, select);
         selEnd = body.length;
       }
     });
@@ -3258,15 +3265,15 @@ function settingsLines(cols, rows) {
     // sends (#70), or what a merge does. The strip above names the area.
     const using = (id) => P.ACTION_KEYS.filter((a) => (st.store.assign[a] ?? P.DEFAULT_PROFILE.id) === id);
     if (tab === 0) entries().forEach((q, i) => {
-      if (i) { body.push(""); owner.push(null); }
-      const on = i === st.sel && !st.promptSel, bar = on ? accent("▌") : " ";
+      divide();
+      const on = i === st.sel && !st.promptSel, bar = barOf(on);
       const select = () => { Object.assign(st, { sel: i, promptSel: null, error: null, mode: "list" }); draw(); };
-      // The name keeps at least 12 cells: the Resolve and Review tags move down to
+      // The name stays whole while it can: the Resolve and Review tags move down to
       // the second line when they would squeeze it, and a long id is cut. The id is
       // dim and the actions it runs in the accent, so who does what reads at a glance;
       // an id that only repeats the name isn't shown again.
       const idTag = q.id === P.DEFAULT_PROFILE.id ? "default" : q.id === q.name ? "" : q.id, tags = using(q.id).map((a) => actionName(a)).join(" · ");
-      const keep = Math.min(12, width(q.name)), together = [idTag, tags].filter(Boolean).join(" · ");
+      const keep = Math.max(1, Math.min(width(q.name), cols - 5 - Math.min(width(idTag), 7))), together = [idTag, tags].filter(Boolean).join(" · ");
       const down = tags && cols - 5 - width(together) < keep;
       const tag = fit(down ? idTag : together, Math.max(1, cols - 5 - keep)), below = down ? fit(tags, cols - 4) : "";
       const shownTag = tag.length > idTag.length && tag.startsWith(idTag) ? dim(idTag) + accent(tag.slice(idTag.length)) : dim(tag);
@@ -3283,59 +3290,55 @@ function settingsLines(cols, rows) {
       // The selected profile's buttons, on a line of their own.
       if (on) {
         const fixed = q.id === P.DEFAULT_PROFILE.id, used = using(q.id);
-        const buttons = st.mode === "confirm"
-          ? [["Delete", () => confirmDelete(true), "ask"], ["Keep", () => confirmDelete(false)]]
+        addButtons(st.mode === "confirm"
+          ? [[["Keep", () => confirmDelete(false)], [["Confirm delete", "Delete"], () => confirmDelete(true), "primary"]]]
           : [
-            ...P.ACTION_KEYS.map((a) => used.includes(a) ? [`${actionName(a)} ✓`, () => {}, "off"] : [`Use for ${actionName(a)}`, () => assignTo(a)]),
-            ...(fixed ? [] : [["Edit", () => editSelected(), "primary"], ["Delete", () => askDelete()]]),
-          ];
-        addButtons(buttons, `${bar}   `, 4, select);
+            P.ACTION_KEYS.map((a) => used.includes(a) ? [`${actionName(a)} ✓`, () => {}, "off"] : [[`Use for ${actionName(a)}`, `For ${actionName(a)}`], () => assignTo(a)]),
+            fixed ? [] : [["Delete", () => askDelete()], ["Edit", () => editSelected(), "primary"]],
+          ], `${bar}   `, 4, select);
+        // The question is right under its answers, as in the lists.
+        if (st.mode === "confirm") wrap(touch ? `Delete ${q.name}?` : `Delete ${q.name}? y deletes it, any other key keeps it`, cols - 7, Infinity).forEach((l, k) => { body.push(`${bar}   ${k ? " " : MARKS.ask()} ${l}`); owner.push(select); });
         selEnd = body.length;
       }
     });
     // A row of the other tabs: on Buttons each action's button, then Auto-pilot's
     // (#31); on Merging the merge mode (#39), in plain words. Its name, then its
-    // `values`, a line each. A blank line sets each apart from the one above. A
+    // `values`, a line each, wrapped. A line sets each apart from the one above. A
     // row's state ("default" dim, "custom" in the accent) sits at the right edge.
-    // The selected row's button (Edit, or Change) goes there, the state just before
-    // it, so which prompt is in use still shows; a pane too narrow for the whole
-    // name, the state and the button drops the state. A click on the row only
+    // The selected row has its button (Edit, or Change) under them, or in a short pane,
+    // which has no line to spare, at the end of its name's. A click on the row only
     // selects it.
     const settingRow = (key, title, values, state, button, press) => {
-      if (body.length) { body.push(""); owner.push(null); }
-      const on = st.promptSel === key && st.mode === "list", bar = on ? accent("▌") : " ", b = ` ${button} `;
+      divide();
+      const on = st.promptSel === key && st.mode === "list", bar = barOf(on), b = on && !ui.tall ? `[${button}]` : "";
       const select = () => { Object.assign(st, { promptSel: key, error: null, mode: "list" }); draw(); };
-      const tag = state && (!on || 2 + width(title) + 1 + width(state[1]) + 1 + width(b) <= cols - 1) ? state : null;
-      const tagged = tag ? state[0](state[1]) : "";
-      const right = (on ? width(b) + 1 : 0) + (tag ? width(state[1]) + 1 : 0);
-      const label = fit(title, cols - 3 - right - (right && !(on && tag) ? 1 : 0));
-      const gap = " ".repeat(Math.max(1, cols - 2 - width(label) - right));
-      if (on) {
-        selStart = body.length;
-        const x = cols - 1 - width(b);
-        hits[body.length] = [{ from: x, to: x + width(b), id: `set:${button}`, action: press }];
-        body.push(`${bar} ${bold(label)}${gap}${tag ? tagged + " " : ""}${isPressed(`set:${button}`) ? `[${button}]` : invert(bold(b))}`);
-      } else body.push(`${bar} ${label}${tag ? gap + tagged : ""}`);
+      const end = cols - 1 - (b ? width(b) + 1 : 0), tag = state && width(title) + width(state[1]) + 3 <= end ? state : null, label = fit(title, end - 2);
+      if (on) selStart = body.length;
+      if (b) hits[body.length] = [{ from: end + 1, to: end + 1 + width(b), id: `set:${button}`, action: press }];
+      const pad = " ".repeat(Math.max(0, end - 2 - width(label) - (tag ? width(tag[1]) : 0)));
+      body.push(`${bar} ${on ? bold(label) : label}${tag || b ? pad : ""}${tag ? tag[0](tag[1]) : ""}${b ? " " + accent(b) : ""}`);
       owner.push(select);
       for (const value of values) { body.push(`${bar}   ${value}`); owner.push(select); }
+      if (on && !b) addButtons([[[button, press, "primary"]]], `${bar}   `, 4, select);
       if (on) selEnd = body.length;
     };
     // Each button (#70), by the action's own name: under it the button as it reads,
-    // Resolve or ↯ Auto-pilot, with your label or its name, then the prompt it
+    // Resolve or ☑ Auto-pilot, with your label or its name, then the prompt it
     // sends, your own or the default; custom while either is yours.
     if (tab === 1) for (const a of P.PROMPT_KEYS) {
       const label = P.resolveLabel(st.store, a), prompt = P.resolvePrompt(st.store, a), name = P.buttonLabel(st.store, a);
-      const reads = fit(a === AUTOPILOT.key ? `↯ ${name}` : name, cols - 4);
+      const reads = fit(a === AUTOPILOT.key ? `☑ ${name}` : name, cols - 4);
       settingRow(a, P.DEFAULT_LABELS[a], [label ? reads : dim(reads), prompt ? fit(prompt, cols - 4) : dim(fit(DEFAULT_PROMPTS[a], cols - 4))],
         label || prompt ? [accent, "custom"] : [dim, "default"], "Edit", () => editButton(a));
     }
-    if (tab === 2) settingRow(MERGE_ROW, "After a merge", [fit(MERGE_MODES[mergeMode()], cols - 4)], null, "Change", () => toggleMergeMode());
+    if (tab === 2) settingRow(MERGE_ROW, "After a merge", [fit(MERGE_MODES[mergeMode()], cols - 5)], null, "Change", () => toggleMergeMode());
     if (tab === 3) for (const [name, { title, says }] of Object.entries(DISPLAY)) {
       const forced = name === "motion" && motionForced(), value = forced ? "Off: REX_GITHUB_MOTION says so" : says[ui.prefs[name]];
-      const now = name === "touch" && ui.prefs.touch === "auto" ? [dim(fit(ui.phone ? "A phone is attached now" : "No phone is attached now", cols - 4))] : [];
-      settingRow(name, title, [fit(value, cols - 4), ...now], null, "Change", () => changeDisplay(name));
+      const now = name === "touch" && ui.prefs.touch === "auto" ? [dim(fit(ui.phone ? "A phone is attached now" : "No phone is attached now", cols - 5))] : [];
+      settingRow(name, title, [...wrap(value, cols - 5, 3), ...now], null, "Change", () => changeDisplay(name));
     }
   }
+  if (ui.tone) for (let r = selStart; r < Math.min(selEnd, body.length); r++) body[r] = over(ui.tone.row, body[r] + " ".repeat(Math.max(0, cols - width(bare(body[r])))));
   // Keep the selected entry (or field) in view. The button editor keeps the end of
   // the field you are on in view: the line you type on, and its reason, and as much
   // above it as fits. The wheel scrolls the form and the editor from there.
@@ -3803,7 +3806,7 @@ else {
     // Every button's key, by mode, as the key list shows them (#37).
     KEYMAP,
     // The buttons' looks, what a merge would meet, and the touch layout.
-    chip, readiness, pollPhone, toneFrom, askColors, readPrefs, savePref,
+    rowButtons, readiness, pollPhone, toneFrom, askColors, readPrefs, savePref,
     // Auto-pilot (#31): the mode's toggle, Start, the issues it sends, and the new pane's label.
     toggleAutopilot, startAutopilot, checkedNumbers, paneLabel,
     state: () => ({ cwd, target }),
