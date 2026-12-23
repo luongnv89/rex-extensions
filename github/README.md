@@ -60,15 +60,40 @@ Press the key in any pane. The panel opens on the right of the tab, 36 columns w
   - `s` opens the settings: the agent profiles, each button's label and prompt, the merge mode, and the touch layout and motion, each on a tab of its own (see [Agent profiles](#agent-profiles));
   - `p`, on GitHub's issues, turns Auto-pilot mode on or off. In it, space or `x` checks or unchecks the selected issue, enter is **Start** (it does nothing while no issue is checked), and esc or `q` leave the mode, unchecking everything, rather than close the panel (see [Auto-pilot several issues](#auto-pilot-several-issues));
   - `?` lists every key of the view you're in: the lists, Auto-pilot, the profile menu, the settings or the import from mcc, where space marks a profile and `a` marks them all, to import several at once (see [Import from mcc](#import-from-mcc)). `?`, esc, `q` or a click closes the list, and no other key reaches the view under it. The key hints say `? keys`, early enough to stay in view in a 36-column pane; in a wide pane they also name `m merge #N` or `c close #N` for the selected row;
-  - `q` or esc closes the panel.
+  - `/` searches the list, `t`, `w` and `u` filter it by tag, time and status, `b` sorts it, `0` goes back to the whole list, and `f` shows buttons for all of these (see [Search, filter and sort](#search-filter-and-sort));
+  - `q` closes the panel, and so does esc. While the list is searched, filtered or sorted, or the buttons for that show, the first esc clears that and the next closes the panel.
 
   Every button has a key, so the panel works without a mouse. On a phone, it has a layout for taps (see [On a phone](#on-a-phone)).
 - **Header:** the repo's name, which opens it on GitHub or GitLab. Under it, its buttons: **☑ Auto-pilot** (GitHub's issues only), **⚙ Settings**, **↻ Refresh** (a spinner turns while it runs) and **↗ GitHub** or **↗ GitLab**, which opens the repo too. Then the two tabs, half the pane each. In a narrower pane, **↗** loses its word, then its place, and then Auto-pilot's label is cut or leaves its icon; Settings and Refresh keep their words from 22 columns on. In a pane shorter than 12 lines, the buttons are bare icons on the repo's line, which leaves the list a line.
-- **Mouse:** click a row to open it (in Auto-pilot mode, to check or uncheck it), a tab to change lists, a button on a row or in the header to press it, a profile in the menu the Resolve, Review and Start buttons open, and scroll with the wheel. The line under a row's buttons, and the ones under the header's buttons and the tabs, count as them.
+- **Mouse:** click a row to open it (in Auto-pilot mode, to check or uncheck it), a tab to change lists, the tab you are on to show or hide the [search, filter and sort](#search-filter-and-sort) buttons, a button on a row or in the header to press it, a profile in the menu the Resolve, Review and Start buttons open, and scroll with the wheel. The line under a row's buttons, and the ones under the header's buttons and the tabs, count as them.
 - **When a row can't be opened:** the panel shows why behind a red `✗`, a hint to Cmd- or Ctrl-click the URL, and the whole URL above the key hints. The URL is a terminal hyperlink too. Any key, or the next open, clears it.
 - **Fetching:** when the repo changes, every 2 minutes while the panel's tab is the one its session shows, and on `r`.
 - **GitHub's status:** for a repo on github.com, the repo's line ends with GitHub's own status, from [githubstatus.com](https://www.githubstatus.com): **● Operational** in green while all is well, **▲ Degraded** in yellow, **✕ Outage** in red, **◆ Maintenance** in cyan, or a dim **? Status unknown** when it can't be read. When the repo's whole name doesn't fit beside the word, the status is its mark alone, and there is none in a pane too narrow to keep the repo's name beside it. It's read once the panel knows the repo is on github.com, then again once a minute old, only while the panel's tab is the one its session shows. It stays while `gh` can't read the repo, as in an outage, and there is none for GitHub Enterprise or GitLab.
 - **Lists:** the 50 most recently opened of each on GitHub, and the 50 most recently updated on GitLab. The panel remembers which list you chose.
+
+### Search, filter and sort
+
+Each list has its own search, filters and sort. They combine: a row shows when it matches the search and every filter.
+
+| Key | Does |
+| --- | --- |
+| `/` | Opens the search field. The list narrows as you type to the rows whose title has every word, in any order and in capitals or not. Enter keeps the search and closes the field; esc drops it |
+| `t`, `T` | Next or previous tag: each label the list has, A to Z, then `no tag` when some rows have none, then any |
+| `w` | Time since it was created: 24 hours, 7 days, 30 days, more than 30 days (`30d+`), then any |
+| `u` | Next status the list has, then any. For a pull request it's the state its row says, such as Approved or Checks failed, or `No status`; for an issue, `Has PR` when one of the open pull requests listed closes it, else `No PR` |
+| `b` | Next order: newest, oldest, A-Z, Z-A, by tag, by status, then the usual one |
+| `0` | Clears the search, the filters and the sort |
+| `f` | Shows or hides a button for each of these, under the tabs |
+
+To filter by name, search: the search looks at the titles only. While the field is open, keys such as `m` or `q` are text in it, and a paste goes into it; only enter, esc and ctrl-c still act.
+
+While something is on, a line under the tabs says what, after how many rows it leaves, such as `2 of 12 · "sidebar" · bug · 7 days`; what doesn't fit is counted, as in `+2`. A click on that line shows the buttons. The rows then show what they are filtered or sorted by: their age since they were created instead of since their last update, a pull request's labels, or the pull request that closes an issue (`PR #34`, or `PR !34` on GitLab).
+
+- **Only the rows fetched are searched:** the 50 the list holds at most. With 50, the end of the list says so. An issue closed by a pull request that isn't among those listed says `No PR`.
+- **Which issues a pull request closes** is GitHub's own word, from `gh` 2.72 or later. On GitLab it's read from the merge request's description, by GitLab's default pattern (`Closes #1, #2 and #3`), for issues of the same project. When the panel can't tell, `u` says so on the issues.
+- **Your selection stays on its row** while the list is searched, filtered or sorted, also when a refresh moves it. When a refresh takes away a row that asks to merge or close, the question goes with it.
+- **Nothing is saved:** all of it is cleared when the panel closes or shows another repo.
+- **In a small pane** the buttons don't show, below 28 columns or 12 lines, or where they would leave the list fewer than 3 lines. The keys work all the same.
 
 ### What the colors and buttons say
 
@@ -95,6 +120,7 @@ The buttons stay on their issue or pull request, large enough for a thumb. While
 
 - **A tap on a row selects it**, and a tap on the selected row opens it. The page opens on the machine the panel runs on, not on the phone, so the panel also shows its link.
 - **`▲` and `▼`** at the bottom, in place of the key hints, move through the rows.
+- **A tap on the tab you are on** shows or hides the [search, filter and sort](#search-filter-and-sort) buttons, two lines tall. While you type a search, **Done** and **Drop** are at the bottom, and when nothing matches, **Clear** is.
 - **The profile menu** opens under the button you tapped, as wide as the pane, with two lines for each profile while they fit.
 - **Settings** makes every button three lines tall and spaces out the form's fields, with **Cancel** and **Save** in a bar at the bottom. In the profile form, a tap on the choice you are on steps to the next one, and a tap on its `‹` goes back.
 
@@ -140,9 +166,9 @@ On GitHub, in the issues list, the header has a **☑ Auto-pilot** button before
 
 - **Check the issues.** Every issue row shows a checkbox, `☐`, in place of its icon, and its Resolve and Close buttons step aside. Click a row, or select it and press space or `x`, to check it (`☑`) or uncheck it. A click on a row opens nothing in this mode.
 - **Start.** The key hints give way to a bar with **Cancel** and **▶ Start**. Start is dimmed and does nothing until you check an issue; it then reads **▶ Start N**, N being how many are checked. Click it, or press enter, to run one agent on all of them; in this mode enter starts rather than opens, so the bar's key hints begin with `⏎ start`. In a narrow pane they shorten to each key by the glyph of what it presses, `⏎▶ · ␣☑ · q✕ ?`, so they still name the keys that start, check and cancel, and `?` for the list of keys. Start appears only in this mode.
-- **What it runs.** By default, the IDD `auto-pilot` skill on exactly the issues you checked, in the list's order, not the order you checked them in: for Claude Code (directly or through mcc) `/auto-pilot --issues 12,15`, or `/idd:auto-pilot --issues 12,15` when Claude Code has it from the idd plugin; other agents get "Use the auto-pilot skill with --issues 12,15." It starts the profile Resolve would: with profiles of your own, Start first opens the profile menu at the bottom of the panel, as `a` does, with Resolve's profile highlighted. The new pane is labelled `autopilot-12-15` (`autopilot-12+4` for more than three issues), and the rest goes as for Resolve (see [What it runs](#what-it-runs)). Without the skill, nothing starts and the panel points you to [luongnv.com/idd](https://luongnv.com/idd). You can send your own prompt instead (see [Custom prompts](#custom-prompts)).
+- **What it runs.** By default, the IDD `auto-pilot` skill on exactly the issues you checked, in the list's usual order, not the order you checked them in nor the one you sorted the list by: for Claude Code (directly or through mcc) `/auto-pilot --issues 12,15`, or `/idd:auto-pilot --issues 12,15` when Claude Code has it from the idd plugin; other agents get "Use the auto-pilot skill with --issues 12,15." It starts the profile Resolve would: with profiles of your own, Start first opens the profile menu at the bottom of the panel, as `a` does, with Resolve's profile highlighted. The new pane is labelled `autopilot-12-15` (`autopilot-12+4` for more than three issues), and the rest goes as for Resolve (see [What it runs](#what-it-runs)). Without the skill, nothing starts and the panel points you to [luongnv.com/idd](https://luongnv.com/idd). You can send your own prompt instead (see [Custom prompts](#custom-prompts)).
 - **Leaving the mode.** Once the agent runs, the panel leaves the mode and unchecks everything. **Cancel**, `☑` or `p` again, esc or `q` leave it too, unchecking everything; esc and `q` don't close the panel while it's on. Switching to the pull requests, or to another repo, leaves it as well; when that unchecks any issue, a notice says how many ("Left Auto-pilot: 2 checked issues unchecked."). When a start fails, the mode stays, with the issues still checked, so you can try again.
-- **The list moves on.** An issue that leaves the list, closed from the panel or elsewhere and gone in a refresh, is no longer checked; Start's count says how many are.
+- **The list moves on.** An issue that leaves the list, closed from the panel or elsewhere and gone in a refresh, is no longer checked; Start's count says how many are. One that a search or a filter hides stays checked and is sent: the line under the tabs says how many there are, as in `2 checked hidden`.
 
 ## Merge a pull request
 
@@ -365,7 +391,7 @@ The key runs the action from your own machine's `init.lua`, but the panel starts
 - Rex on macOS or Linux, with a server that speaks API revision 8 or later (`rex version` shows it).
 - Node 20 or later, as `node` on the `PATH` your login shell sets.
 - For Resolve and Review with the default profile, `mcc` on that `PATH` or where its installers put it (see [Import from mcc](#import-from-mcc)), with the skills installed for the Claude Code profile it starts. Other profiles need their own agent installed instead.
-- For GitHub repos, [`gh`](https://cli.github.com), logged in (`gh auth login`; add `--hostname` for GitHub Enterprise).
+- For GitHub repos, [`gh`](https://cli.github.com), logged in (`gh auth login`; add `--hostname` for GitHub Enterprise). To [filter issues by status](#search-filter-and-sort), version 2.72 or later.
 - For GitLab repos, [`glab`](https://gitlab.com/gitlab-org/cli), logged in (`glab auth login`; add `--hostname` for a self-hosted GitLab).
 - For GitHub's status, HTTPS access to `www.githubstatus.com` from the machine of the Rex server; without it, the status shows as unknown and the rest of the panel works as before.
 
@@ -434,7 +460,7 @@ node --test
 - `panel.js`: the panel itself. Plain Node, no npm packages.
 - `profiles.cjs`: the agent profiles and custom prompts: their rules, the file's format, and how a profile becomes a command line. A copy of herdr-github's, with Rex's file path.
 - `install.js`: adds the panel and a key to `init.lua`, or takes them out.
-- `test/`: unit tests for the text and row rendering, for reading GitHub and GitLab JSON, for which row a click opens, for what a failed open shows and how URLs and links are drawn, for following the focused pane and what Resolve and Review run with each profile and custom prompt, with stand-ins for `rex` and `mcc`, for the profile menu and the settings view, for the Merge button and what a merge runs, for the Close button and what a close runs, with stand-ins for `git`, `gh` and `glab`, for GitHub's status in the header, with a stand-in for githubstatus.com, for the profiles' rules and file, and for which key `install.js` picks and how it edits `init.lua`.
+- `test/`: unit tests for the text and row rendering, for reading GitHub and GitLab JSON, for which row a click opens, for what a search, each filter and each sort shows and which row a key or a click then acts on, for what a failed open shows and how URLs and links are drawn, for following the focused pane and what Resolve and Review run with each profile and custom prompt, with stand-ins for `rex` and `mcc`, for the profile menu and the settings view, for the Merge button and what a merge runs, for the Close button and what a close runs, with stand-ins for `git`, `gh` and `glab`, for GitHub's status in the header, with a stand-in for githubstatus.com, for the profiles' rules and file, and for which key `install.js` picks and how it edits `init.lua`.
 
 ## License
 

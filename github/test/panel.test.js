@@ -62,7 +62,7 @@ Object.assign(process.env, {
 });
 process.argv.push("--target", "block:agent", "--cwd", "/start");
 const P = require("../profiles.cjs");
-const { width, fit, wrap, ago, checks, clean, plain, prRow, issueRow, FORGES, remoteHost, pickHost, forgesFor, firstLine, ui, draw, click, onInput, MODES_ON, MODES_OFF, act, launch, findSkill, promptFor, readStore, IDD, agentOf, agentArgv, flags, locate, state, follow, splitLeft, ratioFor, fitWidth, COLUMNS, MAX_SHARE, settleResize, savedWidth, resetWidth, rowButtons, readiness, pollPhone, readPrefs, toneFrom, askColors, savePref, pressMerge, MERGE_GAP, mergeStrategy, mergeArgs, mergeGuard, refresh, pressClose, checkedNumbers, paneLabel, KEYMAP, branchDelete, fetchStatus, pollStatus, STATUS_POLL } = require("../panel.js");
+const { width, fit, wrap, ago, checks, clean, plain, prRow, issueRow, FORGES, remoteHost, pickHost, forgesFor, firstLine, ui, draw, click, onInput, MODES_ON, MODES_OFF, act, launch, findSkill, promptFor, readStore, IDD, agentOf, agentArgv, flags, locate, state, follow, splitLeft, ratioFor, fitWidth, COLUMNS, MAX_SHARE, settleResize, savedWidth, resetWidth, rowButtons, readiness, pollPhone, readPrefs, toneFrom, askColors, savePref, pressMerge, MERGE_GAP, mergeStrategy, mergeArgs, mergeGuard, refresh, pressClose, checkedNumbers, paneLabel, KEYMAP, shown, noQuery, STATUSES, branchDelete, fetchStatus, pollStatus, STATUS_POLL } = require("../panel.js");
 
 // Drops colors and OSC 8 hyperlinks, leaving the text a terminal shows.
 // Escape sequences out, and a button read by its words: [Merge #12], or ⠋ Merging #12…
@@ -218,7 +218,7 @@ test("GitHub JSON maps to the row shape", () => {
     number: 3, title: "Fix", body: "## Why\nBecause", author: { login: "ann" }, isDraft: true, headRefName: "fix", headRefOid: head,
     updatedAt: "2026-01-01T00:00:00Z", url: "u", reviewDecision: "CHANGES_REQUESTED", statusCheckRollup: [{ state: "PENDING" }],
   });
-  assert.deepEqual(p, { ref: "#3", number: 3, title: "Fix", body: "Because", author: "ann", branch: "fix", head, cross: null, base: null, draft: true, review: "changes", checks: "pending", conflicts: false, updatedAt: "2026-01-01T00:00:00Z", url: "u" });
+  assert.deepEqual(p, { ref: "#3", number: 3, title: "Fix", body: "Because", author: "ann", branch: "fix", head, cross: null, base: null, draft: true, review: "changes", checks: "pending", conflicts: false, labels: [], closes: null, createdAt: undefined, updatedAt: "2026-01-01T00:00:00Z", url: "u" });
   // Merge conflicts, when GitHub has worked them out: UNKNOWN isn't one.
   assert.ok(github.prArgs.at(-1).split(",").includes("mergeable"));
   assert.deepEqual(["CONFLICTING", "MERGEABLE", "UNKNOWN", undefined].map((mergeable) => github.toPr({ number: 1, mergeable }).conflicts), [true, false, false, false]);
@@ -226,6 +226,44 @@ test("GitHub JSON maps to the row shape", () => {
   assert.deepEqual(i.labels, [{ name: "bug", color: "d73a4a" }]);
   assert.equal(i.ref, "#4");
   assert.equal(i.number, 4);
+  // What the lists are filtered and sorted by (#147): labels and the creation date, on both.
+  for (const args of [github.prArgs, github.issueArgs]) for (const field of ["labels", "createdAt"]) assert.ok(args.at(-1).split(",").includes(field), `${args[0]} ${field}`);
+  const createdAt = "2026-02-03T04:05:06Z", labels = [{ name: "a\x1b[2J&amp;b", color: "d73a4a" }];
+  for (const row of [github.toPr({ number: 1, labels, createdAt }), github.toIssue({ number: 1, labels, createdAt })]) {
+    assert.deepEqual([row.labels, row.createdAt], [[{ name: "a [2J&b", color: "d73a4a" }], createdAt]);
+  }
+});
+
+test("a GitHub pull request closes the issues gh links to it in its own repo, and none that is another repo's (#147)", () => {
+  const { github } = FORGES;
+  assert.ok(github.prArgs.at(-1).split(",").includes("closingIssuesReferences"));
+  const ref = (number, owner, name) => ({ number, url: "u", repository: { name, owner: { login: owner } } });
+  const closes = (refs, url = "https://github.com/Octo/Panel/pull/9") => github.toPr({ number: 9, url, closingIssuesReferences: refs }).closes;
+  assert.deepEqual(closes([ref(3, "octo", "panel"), ref(4, "Octo", "Panel")]), [3, 4]);
+  assert.deepEqual(closes([ref(3, "octo", "other"), ref(4, "else", "panel"), { number: 5 }]), []);
+  assert.deepEqual(closes([ref("3", "octo", "panel"), ref(2 ** 53, "octo", "panel"), ref(0, "octo", "panel")]), []);
+  assert.deepEqual(closes([]), []);
+  // No URL to tell the repo by, and a gh that didn't say.
+  assert.deepEqual(closes([{ number: 5 }], undefined), []);
+  assert.deepEqual(closes([{ number: 5 }], "nonsense"), []);
+  assert.equal(closes(undefined), null);
+});
+
+test("a GitLab merge request closes the issues its description says it does, in GitLab's own words (#147)", { timeout: 10000 }, () => {
+  const closes = (description) => FORGES.gitlab.toPr({ iid: 1, description }).closes;
+  for (const verb of ["close", "closes", "closed", "closing", "fix", "fixes", "fixed", "fixing", "resolve", "resolves", "resolved", "resolving", "implement", "implements", "implemented", "implementing"]) {
+    assert.deepEqual(closes(`${verb} #12`), [12], verb);
+    assert.deepEqual(closes(`Text.\n\n${verb[0].toUpperCase()}${verb.slice(1)}: #12.`), [12], verb);
+  }
+  assert.deepEqual(closes("Closes #1, #2 and #3"), [1, 2, 3]);
+  assert.deepEqual(closes("Closes #1, #2, and #3. Fixes issue #4 and resolves #1"), [1, 2, 3, 4]);
+  // Its body as the row shows it has no code, and is cut: the description is read whole.
+  assert.deepEqual(closes(`${"word ".repeat(400)}\nCloses #7`), [7]);
+  // Another project's issue, a mention, and what only looks like either.
+  for (const other of ["Closes group/project#3", "Closes https://gitlab.com/g/p/-/issues/3", "See #3", "Discloses #3", "Closes#3", "Closes #", "Closes #3abc", "Closes !3", `Closes #${"9".repeat(30)}`, "", null]) assert.deepEqual(closes(other), [], String(other));
+  assert.deepEqual(closes("Closes #1, group/project#2 and #3"), [1]);
+  // Text made to stall a pattern: each is a minute or more for one that backtracks.
+  for (const hostile of [`Closes${" ".repeat(300000)}`, `Closes #1${" ".repeat(300000)}x`, `Closes #1 ,${" ".repeat(300000)}x`, "closes ".repeat(100000), `Closes #${"1".repeat(300000)}x`]) assert.ok(closes(hostile).length <= 1);
 });
 
 test("GitLab JSON maps to the row shape", () => {
@@ -235,18 +273,20 @@ test("GitLab JSON maps to the row shape", () => {
     iid: 4270, title: "fix(release): keep notes", description: "## Description\n\nKeeps the <b>notes</b>.", draft: false,
     source_branch: "8703-keep", author: { username: "amegahed12" }, detailed_merge_status: "requested_changes",
     updated_at: "2026-10-31T22:26:56.631Z", web_url: "https://gitlab.com/g/p/-/merge_requests/4270", sha: "b".repeat(40),
+    created_at: "2026-10-30T10:00:00.000Z", labels: ["bug", "constructor"],
   };
   // The head commit, for its Merge button (#13).
-  assert.deepEqual(gitlab.toPr(mr), {
+  assert.deepEqual(gitlab.toPr(mr, { bug: "#d9534f" }), {
     ref: "!4270", number: 4270, title: "fix(release): keep notes", body: "Keeps the notes .", author: "amegahed12", branch: "8703-keep", head: "b".repeat(40),
-    draft: false, review: "changes", checks: null, conflicts: false, clear: false, updatedAt: mr.updated_at, url: mr.web_url,
+    draft: false, review: "changes", checks: null, conflicts: false, clear: false,
+    labels: [{ name: "bug", color: "d9534f" }, { name: "constructor", color: "" }], closes: [], createdAt: mr.created_at, updatedAt: mr.updated_at, url: mr.web_url,
   });
   const status = (detailed_merge_status) => { const { review, checks, conflicts, clear } = gitlab.toPr({ ...mr, detailed_merge_status }); return [review, checks, conflicts, clear]; };
   assert.deepEqual(["mergeable", "conflict", "ci_still_running"].map(status), [[null, null, false, true], [null, null, true, false], [null, "pending", false, false]]);
   assert.equal(gitlab.toPr({ ...mr, draft: undefined, work_in_progress: true }).draft, true);
-  const issue = { iid: 9, title: "Crash", description: null, author: { username: "bob" }, labels: ["bug", "type::feature"], updated_at: "t", web_url: "u" };
+  const issue = { iid: 9, title: "Crash", description: null, author: { username: "bob" }, labels: ["bug", "type::feature"], created_at: "c", updated_at: "t", web_url: "u" };
   const i = gitlab.toIssue(issue, { bug: "#d9534f" });
-  assert.deepEqual(i, { ref: "#9", number: 9, title: "Crash", body: "", author: "bob", labels: [{ name: "bug", color: "d9534f" }, { name: "type::feature", color: "" }], updatedAt: "t", url: "u" });
+  assert.deepEqual(i, { ref: "#9", number: 9, title: "Crash", body: "", author: "bob", labels: [{ name: "bug", color: "d9534f" }, { name: "type::feature", color: "" }], createdAt: "c", updatedAt: "t", url: "u" });
   const row = issueRow({ ...i, updatedAt: iso(60) }, false, 80).map(strip);
   assert.match(row.at(-2), /#9 · bob · 1m$/);
   assert.match(row.at(-1), /● bug +● type::feature/);
@@ -291,6 +331,7 @@ function setup(view) {
     view, prs: items("pull"), issues: items("issues"), errors: {}, error: null, repo: { name: "o/p", url: "https://x/o/p" },
     loading: false, fetched: true, follow: false, sel: { prs: 0, issues: 0 }, top: { prs: 0, issues: 0 }, notice: null,
     forge: null, root: null, settings: null, acting: null, menu: null, confirm: null, merging: null, closing: null, pasting: false, pasteCR: false, help: null, labels: {},
+    query: { prs: noQuery(), issues: noQuery() }, find: false, typing: false,
   });
   follow("block:agent");
   opened.length = 0;
@@ -3091,10 +3132,11 @@ async function followFolder(t) {
 // detached HEAD), with uncommitted changes when `dirty`, and local branches
 // `tips`, { name: commit }. `gitFail` answers a git step instead, by its name:
 // head (branch --show-current), status, switch, pull, fetch or delete (branch -D).
-// Restored when the test ends.
+// `prJson` and `issueJson` give, for a number, the fields of its JSON that a test wants
+// otherwise (#147). Restored when the test ends.
 function fakeForge(t, { forge = "github", open = [10, 11, 12, 13, 14], merges = ALL_MERGES, reply = { code: 0, stdout: "" }, queued = false, view = null, issues = [], closeReply = { code: 0, stdout: "" },
   cross = false, autoDelete = false, deleteReply = { code: 0, stdout: "" }, branch = (n) => `b${n}`,
-  current = "work", dirty = false, tips = {}, gitFail = {} } = {}) {
+  current = "work", dirty = false, tips = {}, gitFail = {}, prJson = () => ({}), issueJson = () => ({}) } = {}) {
   t.after(() => { git = missing("git"); gh = missing("gh"); glab = missing("glab"); hold = () => false; held.length = 0; });
   const state = { open: open.slice(), issues: issues.slice(), deleted: [], local: { current, tips: { ...tips } } };
   const host = forge === "gitlab" ? "gitlab.com" : "github.com";
@@ -3134,11 +3176,12 @@ function fakeForge(t, { forge = "github", open = [10, 11, 12, 13, 14], merges = 
       }
       if (args[0] === "issue" && args[1] === "close") return close(args);
       if (args[0] === "issue") return { code: 0, stdout: JSON.stringify(state.issues.map((n) => ({
-        number: n, title: `Issue ${n}`, body: `About ${n}`, author: { login: "a" }, labels: [], updatedAt: iso(60), url: `https://x/issues/${n}`,
+        number: n, title: `Issue ${n}`, body: `About ${n}`, author: { login: "a" }, labels: [], createdAt: iso(60), updatedAt: iso(60), url: `https://x/issues/${n}`, ...issueJson(n),
       }))) };
       if (args[1] === "list") return { code: 0, stdout: JSON.stringify(state.open.map((n) => ({
         number: n, title: `Title ${n}`, body: `Body ${n}`, author: { login: "a" }, isDraft: false, headRefName: branch(n), headRefOid: headOf(n),
         ...(cross === null ? {} : { isCrossRepository: cross }), baseRefName: "main", updatedAt: iso(60), url: `https://x/pull/${n}`, reviewDecision: "", statusCheckRollup: [],
+        labels: [], createdAt: iso(60), closingIssuesReferences: [], ...prJson(n),
       }))) };
       if (args[1] === "merge") return merge(args);
       if (args[1] === "view") return view ?? { code: 0, stdout: JSON.stringify({ state: isOpen(args) ? "OPEN" : "MERGED" }) };
@@ -3149,12 +3192,12 @@ function fakeForge(t, { forge = "github", open = [10, 11, 12, 13, 14], merges = 
       if (args[0] === "repo") return { code: 0, stdout: JSON.stringify({ path_with_namespace: "g/p", web_url: "https://x/g/p" }) };
       if (args[0] === "issue" && args[1] === "close") return close(args);
       if (args[0] === "issue") return { code: 0, stdout: JSON.stringify(state.issues.map((n) => ({
-        iid: n, title: `Issue ${n}`, description: `About ${n}`, author: { username: "a" }, labels: [], updated_at: iso(60), web_url: `https://x/issues/${n}`,
+        iid: n, title: `Issue ${n}`, description: `About ${n}`, author: { username: "a" }, labels: [], created_at: iso(60), updated_at: iso(60), web_url: `https://x/issues/${n}`, ...issueJson(n),
       }))) };
       if (args[0] === "label") return { code: 0, stdout: "[]" };
       if (args[1] === "list") return { code: 0, stdout: JSON.stringify(state.open.map((n) => ({
         iid: n, title: `Title ${n}`, description: `Body ${n}`, author: { username: "a" }, draft: false, source_branch: `b${n}`, sha: headOf(n),
-        updated_at: iso(60), web_url: `https://x/merge_requests/${n}`,
+        labels: [], created_at: iso(60), updated_at: iso(60), web_url: `https://x/merge_requests/${n}`, ...prJson(n),
       }))) };
       if (args[1] === "merge") return merge(args);
       if (args[1] === "view") return view ?? { code: 0, stdout: JSON.stringify({ iid: Number(args[2]), state: isOpen(args) ? "opened" : "merged" }) };
@@ -3189,6 +3232,26 @@ async function mergeVia(lines, ref) {
   pressButton(screen(draw), `Confirm merge ${ref}`);
   await ui.acting;
 }
+
+test("a gh too old to say what a pull request closes still lists them, asked again without that (#147)", async (t) => {
+  await followFolder(t);
+  fakeForge(t, { prJson: () => ({ labels: [{ name: "bug", color: "" }], closingIssuesReferences: undefined }) });
+  const answers = gh;
+  gh = (args) => (args[0] === "pr" && args[1] === "list" && args.at(-1).includes("closingIssuesReferences")
+    ? { code: 1, stderr: 'Unknown JSON field: "closingIssuesReferences"\nAvailable fields:\n  additions\n' } : answers(args));
+  setup("prs");
+  calls.length = 0;
+  await quietly(() => refresh());
+  assert.deepEqual(ui.errors, {});
+  assert.deepEqual(ui.prs.map((p) => [p.number, p.closes, p.labels[0].name]), [10, 11, 12, 13, 14].map((n) => [n, null, "bug"]));
+  assert.equal(cliCalls("gh").filter((c) => c[0] === "pr" && c[1] === "list").length, 2);
+  // Any other refusal is the list's error, and isn't asked again.
+  gh = (args) => (args[0] === "pr" ? { code: 1, stderr: "gh: rate limited" } : answers(args));
+  calls.length = 0;
+  await quietly(() => refresh());
+  assert.deepEqual(ui.errors, { prs: "gh: rate limited" });
+  assert.equal(cliCalls("gh").filter((c) => c[0] === "pr").length, 1);
+});
 
 test("every GitHub pull request row has a Merge button at its right edge, Review beside it, at any width; issues have none (#13)", async (t) => {
   await loadForge(t, { open: [10, 11, 12, 13, 14, 15, 16, 17, 18, 19] });
@@ -5429,8 +5492,11 @@ test("? keys is in view at the default 36 cells: on a selected row, with no row 
 // Each drawn button's label, and the key its mode's KEYMAP must have for it.
 const BUTTON_KEYS = {
   main: [[/^o\/p$/, "o"], [/^Cancel$/, "esc"], [/^☑/, "p"], [/^⚙/, "s"], [/^↻/, "r"], [/^↗/, "o"], [/^((Pull|Merge) requests|Issues)/, "1"], [/^(Resolve|Review)$/, "a"],
-    [/^Merg(e$|ing [#!]\d)/, "m"], [/^Clos(e$|ing #\d)/, "c"], [/^Confirm (merge|close) #/, "y"]],
-  autopilot: [[/^o\/p$/, "o"], [/^☑/, "p"], [/^⚙/, "s"], [/^↻/, "r"], [/^↗/, "o"], [/^((Pull|Merge) requests|Issues)/, "1"], [/^▶ Start/, "⏎"], [/^Cancel$/, "esc"]],
+    [/^Merg(e$|ing [#!]\d)/, "m"], [/^Clos(e$|ing #\d)/, "c"], [/^Confirm (merge|close) #/, "y"],
+    [/^\/ Search$/, "/"], [/^t Tag$/, "t"], [/^w Time$/, "w"], [/^u Status$/, "u"], [/^b Sort$/, "b"], [/^(0 )?Clear$/, "0"], [/^Refresh$/, "r"]],
+  search: [[/^Done$/, "⏎"], [/^Drop$/, "esc"]],
+  autopilot: [[/^o\/p$/, "o"], [/^☑/, "p"], [/^⚙/, "s"], [/^↻/, "r"], [/^↗/, "o"], [/^((Pull|Merge) requests|Issues)/, "1"], [/^▶ Start/, "⏎"], [/^Cancel$/, "esc"],
+    [/^\/ Search$/, "/"], [/^t Tag$/, "t"], [/^w Time$/, "w"], [/^u Status$/, "u"], [/^b Sort$/, "b"], [/^0 Clear$/, "0"]],
   menu: [[/^▸?\s*\S/, "⏎"]],
   settings: [[/^\+ New$/, "n"], [/^\+ Import$/, "i"], [/^✕ Close$/, "esc"], [/^(Use for Resolve|Resolve ✓)$/, "R"], [/^(Use for Review|Review ✓)$/, "V"], [/^Edit$/, "e"], [/^Delete$/, "d"], [/^Change$/, "e"],
     [/^(Profiles|Buttons|Merging|Display|\d)$/, "1"]],
@@ -5454,8 +5520,13 @@ test("every view's key table names each key once, and every button drawn in it h
       () => { setupGitHub("issues"); ui.confirm = { kind: "close", number: 12, notice: null, at: 0 }; },
       () => { setupGitHub("prs"); ui.merging = { root: "/repo", number: 12 }; },
       () => { setupGitHub("prs"); ui.forge = FORGES.gitlab; },
+      // The find buttons, and the touch layout's foot with every row filtered out (#147).
+      () => { setupGitHub("prs"); screen(() => key("f")); },
+      () => { setupGitHub("prs"); ui.prefs.touch = "on"; screen(() => { key("/"); key("zzz"); key("\r"); }); },
     ],
-    autopilot: [() => { setupGitHub("issues"); screen(() => key("p")); ui.autopilot.checked.add(12); }],
+    // The search field's own buttons are the touch layout's; pressing another closes it first.
+    search: [() => { setupGitHub("prs"); screen(() => key("/")); }],
+    autopilot: [() => { ui.prefs.touch = "auto"; setupGitHub("issues"); screen(() => key("p")); ui.autopilot.checked.add(12); }, () => screen(() => key("f"))],
     menu: [() => { setupGitHub("issues"); screen(() => key("a")); }],
     // Each tab (#67), its strip's names among the buttons; the last, the merge mode's row (#39).
     settings: [() => { setupGitHub("issues"); screen(() => key("s")); }, () => screen(() => key("2")), () => screen(() => key("2j")), () => screen(() => key("3")), () => screen(() => key("4")),
@@ -5487,9 +5558,10 @@ test("every view's key table names each key once, and every button drawn in it h
         // A tall button's words are on the middle one of its lines.
         const label = lines[b.row].slice(b.from, b.to).replace(/[╭╮╰╯─│[\]]/g, "").trim();
         if (!label) continue;
-        const k = BUTTON_KEYS[mode].find(([re]) => re.test(label))?.[1];
+        const own = mode === "search" && !BUTTON_KEYS.search.some(([re]) => re.test(label)) ? "main" : mode;
+        const k = BUTTON_KEYS[own].find(([re]) => re.test(label))?.[1];
         assert.ok(k, `${where}: no key known for the button "${label}"\n${lines.join("\n")}`);
-        assert.ok(KEYMAP[mode].some((e) => e.keys.includes(k)), `${where}: ${k} for "${label}" isn't in KEYMAP.${mode}`);
+        assert.ok(KEYMAP[own].some((e) => e.keys.includes(k)), `${where}: ${k} for "${label}" isn't in KEYMAP.${own}`);
         seen++;
       }
       assert.ok(seen > 0, where);
@@ -7370,7 +7442,7 @@ test("in the touch layout every view fits the pane, no two buttons overlap, and 
   useProfiles(claudeHome(t), [CC, CX]);
   touching(t, "issues");
   const views = {
-    prs: () => key("1"), issues: () => key("2"), autopilot: () => key("p"), menu: () => { key("p"); key("a"); }, help: () => { key("\x1b"); key("?"); },
+    prs: () => key("1"), issues: () => key("2"), find: () => key("f"), search: () => key("/"), "no match": () => { key("zzz"); key("\r"); }, autopilot: () => { key("0"); key("f"); key("p"); }, menu: () => { key("p"); key("a"); }, help: () => { key("\x1b"); key("?"); },
     settings: () => { key("q"); key("s"); }, buttons: () => key("2"), merging: () => key("3"), display: () => key("4"), form: () => key("n"), editor: () => { key("\x1b"); key("2"); key("e"); }, confirm: () => { key("\x1b"); key("1"); key("j"); key("d"); },
   };
   for (const [name, go] of Object.entries(views)) {
@@ -7431,6 +7503,844 @@ test("Settings' Display tab changes the touch layout and motion, keeps them, and
   assert.match(busy(), /^•/);
 });
 
+// ── Search, filter and sort (#147) ──────────────────────────────────────────
+
+const tag = (name) => ({ name, color: "d73a4a" });
+// Both lists of a GitHub repo, each row with something to find it by. #10 closes #21, and #11
+// closes #23 and another repo's #22. The last two of each were created at no known time, or
+// have a number in their name.
+const FOUND_PRS = {
+  10: { title: "Fix the sidebar", labels: [tag("bug")], days: 0.1, isDraft: true, closes: [["o/p", 21]] },
+  11: { title: "Add a sidebar toggle", labels: [tag("UI"), tag("bug")], days: 3, reviewDecision: "APPROVED", closes: [["O/P", 23], ["o/other", 22]] },
+  12: { title: "Écrire la barre", labels: [], days: 20, mergeable: "CONFLICTING" },
+  13: { title: "update the docs", labels: [tag("docs")], days: 100, reviewDecision: "REVIEW_REQUIRED" },
+  14: { title: "Bump deps to 10", labels: [], days: null },
+  15: { title: "Bump deps to 9", labels: [tag("area 10")], days: 5 },
+};
+const FOUND_ISSUES = {
+  20: { title: "Crash in the sidebar", labels: [tag("bug")], days: 0.1 },
+  21: { title: "Slow sidebar", labels: [], days: 3 },
+  22: { title: "docs typo", labels: [tag("docs")], days: 20 },
+  23: { title: "Crash on start", labels: [tag("UI"), tag("bug")], days: 100 },
+  24: { title: "Écran noir", labels: [], days: null },
+  25: { title: "Crash 9", labels: [tag("area 9")], days: 5 },
+};
+const jsonOf = (rows, path) => (n) => {
+  const { days, closes = [], ...rest } = rows[n];
+  return { ...rest, createdAt: days === null ? undefined : iso(days * 86400), url: `https://x/o/p/${path}/${n}`,
+    ...(path === "pull" ? { closingIssuesReferences: closes.map(([repo, number]) => ({ number, repository: { owner: { login: repo.split("/")[0] }, name: repo.split("/")[1] } })) } : {}) };
+};
+async function loadFound(t, view, options = {}) {
+  const prs = structuredClone(FOUND_PRS), issues = structuredClone(FOUND_ISSUES);
+  const { state } = await loadForge(t, { open: Object.keys(prs).map(Number), issues: Object.keys(issues).map(Number), prJson: jsonOf(prs, "pull"), issueJson: jsonOf(issues, "issues"), ...options });
+  ui.view = view;
+  screen(draw);
+  return { state, prs, issues };
+}
+// The numbers of the rows a frame shows, top to bottom, in a pane tall enough for them all.
+const allRows = (fn = draw) => screenAt(60, 200, fn);
+const numbersIn = (lines) => lines.map((l) => /^[▌ ] {3}[#!](\d+) · /.exec(l ?? "")).filter(Boolean).map((m) => Number(m[1]));
+// The keys, one at a time as they are typed, and the rows then shown.
+const after = (keys) => numbersIn(allRows(() => { for (const k of [].concat(keys)) key(k); draw(); }));
+const typed = (text) => ["/", ...text, "\r"];
+const USUAL = { prs: [10, 11, 12, 13, 14, 15], issues: [20, 21, 22, 23, 24, 25] };
+
+test("a search shows only the rows whose name has every word typed, in both lists, as it is typed (#147)", async (t) => {
+  for (const [view, searches] of Object.entries({
+    prs: { sidebar: [10, 11], SIDEBAR: [10, 11], "sidebar fix": [10], "écrire": [12], "ÉCRIRE": [12], "to 1": [14], zzz: [] },
+    issues: { sidebar: [20, 21], "start CRASH": [23], "écran": [24], bug: [], "9": [25] },
+  })) {
+    await loadFound(t, view);
+    assert.deepEqual(after([]), USUAL[view]);
+    for (const [text, rows] of Object.entries(searches)) {
+      // Narrowed while the field is open, and still once enter has closed it.
+      assert.deepEqual(after(["/", ...text]), rows, `${view} ${text}, typing`);
+      assert.deepEqual(after("\r"), rows, `${view} ${text}`);
+      assert.equal(ui.typing, false);
+      assert.deepEqual(after("0"), USUAL[view], `${view} ${text}, cleared`);
+    }
+    // Each letter taken back widens it again.
+    assert.deepEqual(after(["/", ..."sidebarx"]), []);
+    assert.deepEqual(after("\x7f"), searches.sidebar);
+    assert.deepEqual(after("\x1b"), USUAL[view]);
+  }
+});
+
+test("a name with markup, quotes or wide text is found as it reads, and drawn whole (#147)", async (t) => {
+  const { issues } = await loadFound(t, "issues");
+  issues[22].title = '<b>"日本語"</b> &amp; co';
+  await quietly(() => refresh());
+  for (const text of ['<b>"日', "& co", "日本語"]) {
+    assert.deepEqual(after(typed(text)), [22], text);
+    after("0");
+  }
+  const lines = screenAt(36, 26, () => { for (const k of typed("日本語")) key(k); });
+  assert.equal(lines[5], ' 1 of 6 · "日本語"');
+  assert.ok(lines.some((l) => l?.includes('<b>"日本語"</b> & co')), lines.join("\n"));
+});
+
+test("t and T filter by each tag the list has and by none, w by age, u by status, in both lists (#147)", async (t) => {
+  const stops = {
+    prs: {
+      t: [[15], [10, 11], [13], [11], [12, 14]], w: [[10], [10, 11, 15], [10, 11, 12, 15], [13]], u: [[11], [13], [12], [10], [14, 15]],
+    },
+    issues: {
+      t: [[25], [20, 23], [22], [23], [21, 24]], w: [[20], [20, 21, 25], [20, 21, 22, 25], [23]], u: [[21, 23], [20, 22, 24, 25]],
+    },
+  };
+  const words = {
+    prs: { t: ["area 10", "bug", "docs", "UI", "no tag"], w: ["24h", "7 days", "30 days", "30d+"], u: ["Approved", "Needs review", "Conflicts", "Draft", "No status"] },
+    issues: { t: ["area 9", "bug", "docs", "UI", "no tag"], w: ["24h", "7 days", "30 days", "30d+"], u: ["Has PR", "No PR"] },
+  };
+  for (const view of ["prs", "issues"]) {
+    await loadFound(t, view);
+    for (const [k, lists] of Object.entries(stops[view])) {
+      lists.forEach((rows, i) => {
+        assert.deepEqual(after(k), rows, `${view} ${k} ${i}`);
+        assert.equal(allRows()[5], ` ${rows.length} of 6 · ${words[view][k][i]}`);
+      });
+      // The stop after the last is any again: the whole list, as it was.
+      assert.deepEqual(after(k), USUAL[view], `${view} ${k}, round`);
+    }
+    for (const rows of stops[view].t.toReversed()) assert.deepEqual(after("T"), rows, `${view} T`);
+    assert.deepEqual(after("T"), USUAL[view]);
+  }
+});
+
+test("filters combine with each other, with a search and with a sort, and each can be taken off alone (#147)", async (t) => {
+  await loadFound(t, "prs");
+  assert.deepEqual(after(["t", "t"]), [10, 11]);
+  assert.deepEqual(after(["w", "w"]), [10, 11]);
+  assert.deepEqual(after(["b", "b"]), [11, 10]);
+  assert.deepEqual(after(typed("fix")), [10]);
+  assert.deepEqual(after("u"), [], "Approved, and no fix is");
+  assert.deepEqual(after(["u", "u", "u"]), [10], "Draft");
+  assert.deepEqual(after(["/", "\x1b", "u", "u"]), [11, 10], "no search, any status");
+  // The other list has its own.
+  assert.deepEqual(after("2"), USUAL.issues);
+  assert.deepEqual(after([...typed("crash"), "t", "t", "w", "w", "w", "w", "u"]), [23]);
+  assert.deepEqual(after("1"), [11, 10]);
+});
+
+test("b sorts both lists by date, name, tag and status, both ways where it can, then as they were (#147)", async (t) => {
+  const orders = {
+    prs: { newest: [10, 11, 15, 12, 13, 14], oldest: [13, 12, 15, 11, 10, 14], "A-Z": [11, 15, 14, 12, 10, 13], "Z-A": [13, 10, 12, 14, 15, 11], tag: [15, 10, 11, 13, 12, 14], status: [11, 13, 12, 10, 14, 15] },
+    issues: { newest: [20, 21, 25, 22, 23, 24], oldest: [23, 22, 25, 21, 20, 24], "A-Z": [25, 20, 23, 22, 24, 21], "Z-A": [21, 24, 22, 23, 20, 25], tag: [25, 20, 23, 22, 21, 24], status: [21, 23, 20, 22, 24, 25] },
+  };
+  for (const view of ["prs", "issues"]) {
+    await loadFound(t, view);
+    const fetched = ui[view].slice();
+    for (const [name, rows] of Object.entries(orders[view])) {
+      assert.deepEqual(after("b"), rows, `${view} ${name}`);
+      assert.equal(allRows()[5], ` 6 of 6 · by ${name}`);
+    }
+    assert.deepEqual(after("b"), USUAL[view]);
+    assert.deepEqual(ui[view], fetched, "sorting moved the fetched rows");
+  }
+});
+
+test("a time filter counts from when it was set, its edges on the near side, and leaves out what has no date (#147)", () => {
+  setup("prs");
+  const at = Date.parse("2026-06-15T12:00:00Z"), H = 3600000, D = 24 * H;
+  const ages = { fresh: 0, "24h": D, "24h+": D + 1, "7d": 7 * D, "7d+": 7 * D + 1, "30d": 30 * D, "30d+": 30 * D + 1, year: 365 * D };
+  ui.prs = [...Object.entries(ages).map(([title, age]) => ({ title, labels: [], createdAt: new Date(at - age).toISOString() })), { title: "none", labels: [] }, { title: "bad", labels: [], createdAt: "yesterday" }];
+  const names = (query) => { ui.query.prs = { ...noQuery(), at, ...query }; return shown("prs").map((p) => p.title); };
+  assert.deepEqual(names({ time: "24h" }), ["fresh", "24h"]);
+  assert.deepEqual(names({ time: "7 days" }), ["fresh", "24h", "24h+", "7d"]);
+  assert.deepEqual(names({ time: "30 days" }), ["fresh", "24h", "24h+", "7d", "7d+", "30d"]);
+  assert.deepEqual(names({ time: "30d+" }), ["30d+", "year"]);
+  assert.deepEqual(names({ sort: "newest" }).slice(-3), ["year", "none", "bad"]);
+  assert.deepEqual(names({ sort: "oldest" }).slice(-3), ["fresh", "none", "bad"]);
+});
+
+test("every word a pull request's row can say is a status u knows, in the order ready, waiting, bad, held, none (#147)", () => {
+  const states = new Map();
+  for (const conflicts of [true, false]) for (const checks of ["fail", "pending", "pass", null]) for (const review of ["changes", "review", "approved", null]) for (const draft of [true, false]) for (const clear of [true, false]) {
+    const { word, state } = readiness({ conflicts, checks, review, draft, clear });
+    states.set(word || "No status", state);
+  }
+  assert.deepEqual([...states.keys()].sort(), STATUSES.prs.toSorted());
+  const order = ["ready", "wait", "bad", "held", "plain"], at = STATUSES.prs.map((s) => order.indexOf(states.get(s)));
+  assert.deepEqual(at, at.toSorted((a, b) => a - b));
+});
+
+test("with nothing asked for a list is the very one fetched, and its frame and hints as ever; 0 and esc bring both back (#147)", async (t) => {
+  for (const view of ["prs", "issues"]) {
+    await loadFound(t, view);
+    const idle = screenAt(36, 26, draw);
+    assert.equal(shown(view), ui[view]);
+    assert.doesNotMatch(idle.at(-1), /clear/);
+    for (const back of ["0", "\x1b"]) {
+      const asked = screenAt(36, 26, () => { for (const k of ["g", ...typed("s"), "t", "w", "u", "b"]) key(k); });
+      assert.notEqual(shown(view), ui[view]);
+      assert.match(asked.at(-1), /\? keys · 0 clear · /);
+      assert.equal(noExit(() => screen(() => key(back))), null, "the panel closed");
+      assert.equal(shown(view), ui[view]);
+      assert.deepEqual(screenAt(36, 26, () => key("g")), idle);
+    }
+  }
+});
+
+test("? lists the keys that search, filter, sort, clear and show their buttons, in both modes of the lists (#147)", (t) => {
+  claudeHome(t);
+  for (const enter of ["", "p"]) {
+    setupGitHub("issues");
+    if (enter) screen(() => key(enter));
+    const lines = screenAt(60, 40, () => key("?"));
+    for (const [k, what] of [["/", /Search.*⏎ keeps it, esc drops it/], ["t T", /Tag/], ["w", /Time/], ["u", /Status/], ["b", /Sort/], ["0", /Clear/], ["f", /buttons/]]) {
+      assert.ok(lines.some((l) => l?.startsWith(`  ${k}  `) && what.test(l)), `${k}\n${lines.join("\n")}`);
+    }
+    screen(() => key("?"));
+  }
+  Object.assign(ui, { autopilot: { on: false, checked: new Set() } });
+});
+
+test("at 36 cells the panel shows the find buttons, what is on, and what to do when nothing matches (#147)", () => {
+  setupGitHub("issues");
+  ui.prs = [];
+  ui.issues = Array.from({ length: 12 }, (_, i) => ({ ref: `#${20 + i}`, number: 20 + i, title: i < 2 ? "The sidebar" : "Other", body: "", author: "a", labels: [tag("bug")], createdAt: iso(3600), updatedAt: iso(60), url: "https://x/i" }));
+  const frame = (...keys) => screenAt(36, 26, () => { for (const k of keys) key(k); });
+  const line = "─".repeat(36);
+  let lines = frame("f");
+  assert.deepEqual(lines.slice(5, 8).map((l) => l.trimEnd()), [" / Search    t Tag       w Time", " u Status    b Sort      0 Clear", line]);
+  lines = frame("f", ...typed("sidebar"), "t", "w", "w");
+  assert.deepEqual(lines.slice(4, 7), [line, ' 2 of 12 · "sidebar" · bug · 7 days', line]);
+  lines = frame("u", "b");
+  assert.deepEqual(lines.slice(4, 8), [line, ' 2 of 12 · "sidebar" · bug · 7 days', " · No PR · by newest", line]);
+  lines = frame("0", ...typed("zzz"));
+  assert.deepEqual(lines.slice(4, 9), [line, ' 0 of 12 · "zzz"', line, " ○ No issue matches", "   0 clears the search and filters"]);
+  // The search field, in the search's place.
+  lines = frame("0", "/", ..."side");
+  assert.deepEqual(lines.slice(5, 8), [" / side ", " 2 of 12", line]);
+  assert.equal(lines.at(-1), " ⏎ keep · esc drop");
+  // A list with nothing open says so still, whatever is asked for.
+  ui.issues = [];
+  assert.ok(frame("\r").includes(" ○ No open issues"));
+});
+
+test("in the search field with nothing matching, the hint is what works there, and promises no more (#147)", async (t) => {
+  t.after(() => { ui.prefs.touch = "auto"; });
+  for (const [touch, drop, then, clear] of [["off", "esc drops the search", "⏎, then 0 clears the filters", "0 clears the search and filters"], ["on", "Tap Drop to clear the search", "Tap Done, then Clear", "Tap Clear to see all"]]) {
+    await loadFound(t, "issues");
+    ui.prefs.touch = touch;
+    const hint = (...keys) => {
+      const lines = screenAt(36, 26, () => { for (const k of keys) key(k); draw(); });
+      return lines[lines.indexOf(" ○ No issue matches") + 1];
+    };
+    assert.equal(hint("/", ..."zzz"), `   ${drop}`);
+    // With a filter on too, that is still all it does.
+    assert.equal(hint("\r", "t", "/"), `   ${drop}`);
+    // No search to drop: the filters alone hide every row.
+    assert.equal(hint("\x1b", "w", "/"), `   ${then}`);
+    assert.equal(hint("\r"), `   ${clear}`);
+  }
+});
+
+test("where the find buttons don't fit, f and the tab you are on say so, and esc closes the panel at once (#147)", async (t) => {
+  await loadFound(t, "issues");
+  const said = "No room for the buttons in this pane. Their keys still work: ? lists them.";
+  const tab = (cols, rows) => () => onInput(Buffer.from(pressAt(cols - 3, screenAt(cols, rows, draw).findIndex((l) => l?.includes("Issues")))));
+  for (const [cols, rows] of [[36, 11], [27, 26]]) for (const open of [() => key("f"), tab(cols, rows)]) {
+    for (let i = 0; i < 2; i++) {
+      ui.notice = null;
+      const lines = screenAt(cols, rows, open);
+      assert.equal(ui.notice?.text, said);
+      assert.ok(lines.some((l) => l?.includes("No room for the")) && !lines.some((l) => l?.includes("/ Search")), lines.join("\n"));
+    }
+    // Nor do they turn up later, in a pane with room.
+    assert.ok(!screenAt(36, 26, draw).some((l) => l?.includes("/ Search")));
+    assert.equal(noExit(() => screenAt(cols, rows, () => key("\x1b"))), 0);
+  }
+  // Shown, then hidden as the pane shrinks: esc has nothing in sight to put away.
+  ui.notice = null;
+  assert.ok(screenAt(36, 26, () => key("f")).some((l) => l?.includes("/ Search")));
+  assert.equal(ui.notice, null);
+  assert.equal(noExit(() => screenAt(36, 11, () => { draw(); key("\x1b"); })), 0);
+  // The progress of a merge isn't covered.
+  ui.find = false;
+  const merging = { tone: "info", text: "Merging #10…", url: null };
+  Object.assign(ui, { acting: Promise.resolve(), notice: merging });
+  screenAt(36, 11, () => key("f"));
+  assert.equal(ui.notice, merging);
+  Object.assign(ui, { acting: null, notice: null });
+});
+
+test("a long search, tag and status are cut, and what doesn't fit a short pane is counted (#147)", async (t) => {
+  const { prs } = await loadFound(t, "prs");
+  prs[10].labels = [tag("a very long label name")];
+  Object.assign(prs[10], { isDraft: false, statusCheckRollup: [{ status: "IN_PROGRESS" }] });
+  await quietly(() => refresh());
+  after([...typed("fix the sidebar"), "t", "w", "u", "u", "b"]);
+  assert.deepEqual(screenAt(36, 26, draw).slice(5, 9), [' 1 of 6 · "fix the s…"', " · a very long… · 24h", " · Checks runni… · by newest", "─".repeat(36)]);
+  assert.equal(screenAt(36, 17, draw)[5], ' 1 of 6 · "fix the s…" +4');
+  assert.equal(screenAt(60, 17, draw)[5], ' 1 of 6 · "fix the s…" · a very long… · 24h +2');
+});
+
+test("however much is asked for, the pane is exactly filled, its keys last and room left for the list (#147)", async (t) => {
+  t.after(() => { ui.prefs.touch = "auto"; });
+  for (const touch of ["off", "on"]) for (const keys of [["f"], ["/"], ["f", "/", "s"], ["f", ...typed("s"), "t", "w", "u", "b"], ["p", "x", "f", ...typed("zzz"), "t", "w", "b"], ["p", "f", "/", "s", "t"]]) {
+    await loadFound(t, "issues");
+    ui.prefs.touch = touch;
+    screen(() => { for (const k of keys) key(k); });
+    for (const cols of [28, 36, 60]) for (const rows of [8, 12, 13, 14, 17, 18, 20, 26]) {
+      const lines = screenAt(cols, rows, draw), where = `${touch} ${keys} ${cols}x${rows}\n${lines.join("\n")}`;
+      assert.equal(lines.length, rows, where);
+      assert.ok(ui.rows.length >= 1 && lines.slice(5).filter((l) => !/^─+$/.test(l)).length > 1, where);
+      if (rows >= 12) assert.ok(ui.rows.filter((r) => r !== undefined).length >= 3, where);
+      assert.match(lines.slice(-3).join(" "), /keys|keep|cancel|Done|▲|Refresh|Start/, where);
+    }
+    Object.assign(ui, { autopilot: { on: false, checked: new Set() } });
+  }
+});
+
+test("a row shows what its list is filtered or sorted by: its creation date, tags, or pull request (#147)", async (t) => {
+  await loadFound(t, "issues");
+  const meta = (n) => allRows().find((l) => new RegExp(`#${n} · `).test(l ?? "")).slice(4);
+  assert.equal(meta(23), "#23 · a · 1m");
+  after("b");
+  assert.equal(meta(23), "#23 · a · 3mo");
+  assert.equal(meta(24), "#24 · a · ?");
+  after(["0", "w", "w"]);
+  assert.equal(meta(21), "#21 · a · 3d");
+  after(["0", "u"]);
+  assert.equal(meta(23), "#23 · PR #11 · a · 1m");
+  after("u");
+  assert.equal(meta(20), "#20 · No PR · a · 1m");
+  after("0");
+  assert.equal(meta(20), "#20 · a · 1m");
+  // Pull requests show their tags only while those matter.
+  const chips = () => allRows().filter((l) => l?.includes("● "));
+  assert.deepEqual(after("1"), USUAL.prs);
+  assert.equal(chips().length, 0);
+  after(["t", "t"]);
+  assert.deepEqual(chips().map((l) => l.replace(/^[▌ ]+/, "").trimEnd()), ["● bug", "● UI   ● bug"]);
+  after(["0", ..."bbbbb"]);
+  assert.equal(chips().length, 4);
+});
+
+// ── No action reaches another row than the one drawn (#147) ──
+
+// Oldest first and tagged bug: the reverse of the fetched order, with rows missing.
+const REVERSED = ["t", "t", "b", "b", "g"];
+
+test("with a reversing sort and a filter on, m, c and the rows' buttons merge and close the row they are on (#147)", async (t) => {
+  for (const byKey of [true, false]) {
+    for (const [view, first, second, press, name, called] of [["prs", 11, 10, "m", "Merge", () => mergeCalls().map((c) => c[2])], ["issues", 23, 20, "c", "Close", () => closeCalls().map((c) => c[2])]]) {
+      for (const [index, number] of [first, second].entries()) {
+        const { state } = await loadFound(t, view);
+        assert.deepEqual(after(REVERSED), [first, second]);
+        if (index) after("j");
+        await quietly(async () => {
+          if (byKey) { key(press); key("y"); await ui.acting; } else await (view === "prs" ? mergeVia : closeVia)(screen(draw), `#${number}`);
+          await idle();
+        });
+        assert.deepEqual(called(), [String(number)], `${view} ${name} ${number} ${byKey}`);
+        assert.ok(!(view === "prs" ? state.open : state.issues).includes(number));
+        // It left the list shown, which is still filtered, the other row selected.
+        assert.deepEqual(after([]), [first, second].filter((n) => n !== number));
+        assert.equal(shown(view)[ui.sel[view]].number, [first, second].find((n) => n !== number));
+      }
+    }
+  }
+});
+
+test("with a reversing sort and a filter on, a, the rows' buttons and the profile menu start an agent on the row they are on (#147)", async (t) => {
+  claudeHome(t, { ".claude/skills/issue-resolver/SKILL.md": "x", ".claude/skills/issue-pr-review/SKILL.md": "x" });
+  for (const [view, first, second, name, skill] of [["prs", 11, 10, "Review", "issue-pr-review"], ["issues", 23, 20, "Resolve", "issue-resolver"]]) {
+    for (const byKey of [true, false]) {
+      await loadFound(t, view);
+      assert.deepEqual(after(REVERSED), [first, second]);
+      fakeRex(agentHere());
+      // The menu names the row it is for, and starts that one.
+      const pressed = byKey ? first : second, open = screen(() => (byKey ? key("a") : pressButton(screen(draw), `${name} #${pressed}`)));
+      assert.ok(text(open).includes(`${name} #${pressed} with`), open.join("\n"));
+      await screenAsync(() => key("\r"));
+      assert.deepEqual(splitCommand(), ["claude", `/${skill} ${pressed}`]);
+    }
+  }
+});
+
+test("with a reversing sort and a filter on, enter, a click and Auto-pilot's checkbox take the row drawn (#147)", async (t) => {
+  claudeHome(t);
+  await loadFound(t, "issues");
+  after(REVERSED);
+  opened.length = 0;
+  screen(() => key("\r"));
+  let lines = screen(draw);
+  screen(() => click(6, lines.findIndex((l) => l?.includes("Crash in the sidebar"))));
+  assert.deepEqual(opened, ["https://x/o/p/issues/23", "https://x/o/p/issues/20"]);
+  screen(() => { key("p"); key("g"); key("x"); });
+  assert.deepEqual(checkedNumbers(), [23]);
+  lines = screen(draw);
+  screen(() => click(6, lines.findIndex((l) => l?.includes("Crash in the sidebar"))));
+  assert.deepEqual(checkedNumbers(), [20, 23]);
+  ui.autopilot = { on: false, checked: new Set() };
+});
+
+// ── The selection, and what is open on a row (#147) ──
+
+test("the selection stays on its item when what is asked for changes, else goes to the first row, in view (#147)", async (t) => {
+  await loadFound(t, "issues");
+  const on = () => shown("issues")[ui.sel.issues]?.number;
+  after(["j", "j", "j"]);
+  assert.equal(on(), 23);
+  after(typed("crash"));
+  assert.deepEqual([on(), ui.sel.issues], [23, 1]);
+  after(["b", "b"]);
+  assert.deepEqual([on(), ui.sel.issues], [23, 0]);
+  after("0");
+  assert.deepEqual([on(), ui.sel.issues], [23, 3]);
+  after(typed("sidebar"));
+  assert.deepEqual([on(), ui.sel.issues], [20, 0]);
+  // Scrolled far down, the row selected is in view after every change.
+  after(["0", "G"]);
+  for (const k of ["b", "b", "u", "0", "t", "0"]) {
+    screenAt(36, 26, () => onInput(Buffer.from(wheelDown.repeat(9))));
+    const lines = screenAt(36, 26, () => key(k));
+    assert.ok(lines.some((l) => l?.includes(shown("issues")[ui.sel.issues].title)), `${k}\n${lines.join("\n")}`);
+  }
+});
+
+test("a refresh that reorders a sorted list keeps the item selected; an unsorted list keeps the line, as ever (#147)", async (t) => {
+  const { state, prs } = await loadFound(t, "prs");
+  after(["j", "j", "b"]);
+  assert.equal(shown("prs")[ui.sel.prs].number, 12);
+  prs[12].days = 0;
+  await quietly(() => refresh());
+  assert.deepEqual([numbersIn(allRows())[0], ui.sel.prs, shown("prs")[0].number], [12, 0, 12]);
+  // Gone from what is shown: the selection stays inside the list.
+  after([..."0tt", "G"]);
+  assert.equal(shown("prs")[ui.sel.prs].number, 11);
+  prs[11].labels = [];
+  await quietly(() => refresh());
+  assert.deepEqual([after([]), ui.sel.prs], [[10], 0]);
+  after(["0", "g", "j"]);
+  state.open.reverse();
+  await quietly(() => refresh());
+  assert.deepEqual([ui.sel.prs, shown("prs")[1].number], [1, 14]);
+});
+
+test("a refresh that moves the selected row of a sorted list out of view scrolls to it (#147)", async (t) => {
+  const { prs } = await loadFound(t, "prs");
+  screen(() => { key("b"); key("g"); });
+  assert.equal(shown("prs")[ui.sel.prs].number, 10);
+  prs[10].days = 200;
+  await quietly(() => refresh());
+  const lines = screen(draw);
+  assert.equal(shown("prs")[ui.sel.prs].number, 10);
+  assert.ok(ui.sel.prs > 3 && lines.some((l) => l?.includes("Fix the sidebar")), lines.join("\n"));
+});
+
+test("a refresh counts a time filter's ages again, and nothing moves before it (#147)", async (t) => {
+  const born = iso(3600), now = Date.now(), json = jsonOf(FOUND_PRS, "pull");
+  await loadFound(t, "prs", { prJson: (n) => ({ ...json(n), createdAt: n === 10 ? born : "2020-01-01T00:00:00Z" }) });
+  assert.deepEqual(after("w"), [10]);
+  t.mock.method(Date, "now", () => now + 86400000);
+  assert.deepEqual(after([]), [10]);
+  await quietly(() => refresh());
+  assert.deepEqual(after([]), []);
+});
+
+test("a merged pull request leaves the frame before the checkout is tidied, so a press lands on the row drawn (#147)", async (t) => {
+  // From a fork, so no notice about deleting its branch redraws the list first.
+  await loadFound(t, "prs", { cross: true });
+  hold = (name, args) => name === "git" && args[0] === "branch" && args[1] === "--show-current";
+  opened.length = 0;
+  let merging, lines;
+  await quietly(async () => {
+    const { write } = process.stdout;
+    let frame = "";
+    process.stdout.write = function (s, ...rest) { if (typeof s === "string" && s.startsWith("\x1b[?2026h")) frame = s; return write.call(this, s, ...rest); };
+    try {
+      for (const k of ["g", "m", "y"]) key(k);
+      merging = ui.acting;
+      for (let i = 0; i < 50 && !held.length; i++) await tick();
+      assert.equal(held.length, 1);
+      lines = [...frame.matchAll(/\x1b\[\d+;1H(.*?)\x1b\[0m\x1b\[K/g)].map((m) => strip(m[1]));
+      click(6, lines.findIndex((l) => l.includes("Écrire la barre")));
+    } finally { process.stdout.write = write; }
+    hold = () => false;
+    held[0].answer({ code: 0, stdout: "work\n" });
+    await merging;
+    await idle();
+  });
+  assert.ok(!lines.some((l) => l.includes("Fix the sidebar")), lines.join("\n"));
+  assert.deepEqual(opened, ["https://x/o/p/pull/12"]);
+});
+
+test("merging a pull request keeps the selection of an issues list filtered by whether one is open (#147)", async (t) => {
+  await loadFound(t, "issues");
+  assert.deepEqual(after(["u", "u", "j"]), [20, 22, 24, 25]);
+  await quietly(async () => { for (const k of ["1", "g", "m", "y"]) key(k); await ui.acting; await idle(); });
+  assert.deepEqual(mergeCalls().map((c) => c[2]), ["10"]);
+  // #21's pull request merged, so #21 has none open now, and #22 is still the one selected.
+  assert.deepEqual(after("2"), [20, 21, 22, 24, 25]);
+  assert.equal(shown("issues")[ui.sel.issues].number, 22);
+});
+
+test("a merge or a close that is refused leaves its own row selected, under a reversing sort and a filter (#147)", async (t) => {
+  const no = { code: 1, stderr: "refused" };
+  for (const [view, number, via] of [["prs", 10, mergeVia], ["issues", 20, closeVia]]) {
+    await loadFound(t, view, { reply: no, closeReply: no });
+    after(REVERSED);
+    await quietly(() => via(screen(draw), `#${number}`));
+    assert.match(ui.notice.text, /refused/);
+    assert.deepEqual([ui.sel[view], shown(view)[ui.sel[view]].number], [1, number]);
+  }
+});
+
+test("a Merge or Close question goes when a refresh hides its row, and y then does nothing (#147)", async (t) => {
+  for (const view of ["prs", "issues"]) {
+    const { prs } = await loadFound(t, view);
+    // Drafts, or issues with no pull request.
+    after(view === "prs" ? ["u", "u", "u", "u"] : ["u", "u"]);
+    screen(() => key(view === "prs" ? "m" : "c"));
+    assert.equal(ui.confirm?.number, view === "prs" ? 10 : 20);
+    // A refresh that keeps the row keeps the question.
+    await quietly(() => refresh());
+    assert.equal(ui.confirm?.number, view === "prs" ? 10 : 20);
+    if (view === "prs") prs[10].isDraft = false; else prs[15].closes = [["o/p", 20]];
+    await quietly(() => refresh());
+    assert.deepEqual([ui.confirm, ui.notice], [null, null]);
+    await quietly(async () => { key("y"); await ui.acting; });
+    assert.deepEqual([...mergeCalls(), ...closeCalls()], []);
+  }
+});
+
+test("the profile menu closes when a refresh hides its row, and nothing starts (#147)", async (t) => {
+  claudeHome(t);
+  const { issues } = await loadFound(t, "issues");
+  after(["t", "t", "a"]);
+  assert.equal(ui.menu?.number, 20);
+  issues[20].labels = [];
+  await quietly(() => refresh());
+  assert.equal(ui.menu, null);
+  assert.match(ui.notice.text, /#20 isn't in the list any more, so nothing started/);
+  assert.equal(splitCall(), undefined);
+});
+
+// ── The search field (#147) ──
+
+test("in the search field letters that are commands are text, and only enter, esc and ctrl-c are keys (#147)", async (t) => {
+  await loadFound(t, "issues");
+  const field = () => screenAt(60, 26, draw)[5];
+  assert.equal(noExit(() => screen(() => { for (const k of "/yqcm?0 a/f🐛é") key(k); })), null);
+  assert.equal(field(), " / yqcm?0 a/f🐛é ");
+  assert.deepEqual([ui.help, ui.confirm, ui.menu, ui.settings, ui.view, ui.find], [null, null, null, null, "issues", false]);
+  screen(() => { key("\x7f"); key("\b"); });
+  assert.equal(field(), " / yqcm?0 a/f ");
+  // Arrows, paging, Home, End and delete, in their several spellings, and other control keys.
+  for (const k of ["\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1bOA", "\x1bOH", "\x1b[5~", "\x1b[6~", "\x1b[H", "\x1b[F", "\x1b[1~", "\x1b[3~", "\x1b[1;5C", "\x1b[Z", "\t", "\x12"]) {
+    screen(() => key(k));
+    assert.deepEqual([field(), ui.typing], [" / yqcm?0 a/f ", true], JSON.stringify(k));
+  }
+  assert.equal(noExit(() => screen(() => key("\x03"))), 0);
+  // Open again, it goes on from what was kept; esc drops the search, not the filters.
+  after(["\x1b", "t", "t", ...typed("crash")]);
+  assert.deepEqual(after(["/", ..." on"]), [23]);
+  assert.deepEqual(after("\x1b"), [20, 23]);
+  assert.equal(ui.typing, false);
+  // Only spaces are no search.
+  assert.deepEqual(after(["0", ...typed("   ")]), USUAL.issues);
+  assert.equal(shown("issues"), ui.issues);
+});
+
+test("a search takes 60 characters, typed or pasted, an emoji being one (#147)", async (t) => {
+  await loadFound(t, "issues");
+  screen(() => { key("/"); key(`\x1b[200~one\r\ntwo\tthree\x1b[A\x07${"x".repeat(200)}\x1b[201~`); });
+  assert.equal(ui.query.issues.text, `one two three${"x".repeat(47)}`);
+  assert.equal(screenAt(36, 26, draw)[5], ` / …${"x".repeat(31)} `);
+  screen(() => { key("\x7f"); key("🐛"); key("y"); key("🐛"); });
+  assert.equal(ui.query.issues.text, `one two three${"x".repeat(46)}🐛`);
+  // Pasted over several chunks, and on the rows, where a paste still does nothing.
+  screen(() => { key("\x1b"); key("/"); key("\x1b[200~cra"); key("sh\x1b[201~"); });
+  assert.equal(ui.query.issues.text, "crash");
+  screen(() => { key("\r"); key("\x1b[200~ q t 0\x1b[201~"); });
+  assert.deepEqual([after([]), ui.typing], [[20, 23, 25], false]);
+});
+
+test("a paste sent as keys ends the search at its line break and presses none of the rest (#147)", async (t) => {
+  for (const [view, rest] of [["prs", "\rm y"], ["issues", "\rc y"], ["issues", "\r\nq"], ["prs", "\x1bq"]]) {
+    await loadFound(t, view);
+    const exit = noExit(() => screen(() => { key("/"); key(`abc${rest}`); }));
+    assert.deepEqual([exit, ui.typing, ui.confirm, ui.acting, ui.view], [null, false, null, null, view], JSON.stringify(rest));
+    assert.equal(ui.query[view].text, rest.startsWith("\r") ? "abc" : "");
+    assert.deepEqual([...mergeCalls(), ...closeCalls()], []);
+  }
+});
+
+test("a click closes the search field, keeps the search, and does what it was on; the wheel leaves it (#147)", async (t) => {
+  claudeHome(t);
+  await loadFound(t, "issues");
+  const typing = () => { ui.settings = null; ui.view = "issues"; return screen(() => { for (const k of ["0", "/", ..."sidebar"]) key(k); }); };
+  let lines = typing();
+  screen(() => onInput(Buffer.from(wheelDown)));
+  assert.equal(ui.typing, true);
+  opened.length = 0;
+  lines = screen(draw);
+  screen(() => click(6, lines.findIndex((l) => l?.includes("Slow sidebar"))));
+  assert.deepEqual([ui.typing, ui.query.issues.text, opened], [false, "sidebar", ["https://x/o/p/issues/21"]]);
+  for (const [what, done] of [["Pull requests", () => ui.view === "prs"], ["⚙", () => ui.settings !== null], ["Close #21", () => ui.confirm?.number === 21]]) {
+    lines = typing();
+    screen(() => (what === "⚙" ? click(...toolAt(lines, "⚙")) : pressButton(lines, what)));
+    assert.ok(done(), what);
+    assert.deepEqual([ui.typing, ui.query.issues.text], [false, "sidebar"], what);
+    // So a paste goes nowhere near it.
+    screen(() => key("\x1b[200~more\x1b[201~"));
+    assert.equal(ui.query.issues.text, "sidebar", what);
+  }
+});
+
+test("another repo closes the search field and the find buttons, and clears both lists' queries (#147)", async (t) => {
+  await loadFound(t, "prs");
+  after(["t", "2", "w", "b", "f", "/", "x"]);
+  assert.equal(ui.typing, true);
+  await followFolder(t);
+  await quietly(() => refresh());
+  assert.deepEqual([ui.typing, ui.find, shown("prs") === ui.prs, shown("issues") === ui.issues], [false, false, true, true]);
+  assert.deepEqual(after([]), USUAL.issues);
+});
+
+test("esc clears what is asked for and puts the find buttons away before it closes the panel; q and ctrl-c close it at once (#147)", async (t) => {
+  await loadFound(t, "prs");
+  for (const asked of [["f"], ["t"], typed("x"), ["b"], ["f", "w"]]) {
+    for (const k of ["q", "\x03"]) {
+      after(asked);
+      assert.equal(noExit(() => screen(() => key(k))), 0, `${asked} ${JSON.stringify(k)}`);
+      after("0");
+      ui.find = false;
+    }
+    after(asked);
+    assert.equal(noExit(() => screen(() => key("\x1b"))), null, String(asked));
+    assert.deepEqual([shown("prs") === ui.prs, ui.find], [true, false]);
+    assert.equal(noExit(() => screen(() => key("\x1b"))), 0, String(asked));
+  }
+  // A question comes before it, and Auto-pilot: each esc takes one step back.
+  after(["2", "t", "t"]);
+  screen(() => key("c"));
+  screen(() => key("\x1b"));
+  assert.deepEqual([ui.confirm, after([])], [null, [20, 23]]);
+  after("p");
+  after("\x1b");
+  assert.deepEqual([ui.autopilot.on, after([])], [false, [20, 23]]);
+  assert.deepEqual(after("\x1b"), USUAL.issues);
+});
+
+// ── Around the lists (#147) ──
+
+test("Auto-pilot keeps and sends the checked issues a filter hides, in the fetched order, and says how many (#147)", async (t) => {
+  claudeHome(t, { ".claude/skills/auto-pilot/SKILL.md": "x" });
+  await loadFound(t, "issues");
+  after(["p", "j", "x", "j", "j", "x", "G", "x"]);
+  assert.deepEqual(checkedNumbers(), [21, 23, 25]);
+  // Has PR, by name from Z: #21, #23.
+  assert.deepEqual(after(["u", "b", "b", "b", "b"]), [21, 23]);
+  assert.equal(screenAt(60, 26, draw)[5], " 2 of 6 · 1 checked hidden · Has PR · by Z-A");
+  assert.deepEqual(after("u"), [24, 22, 20, 25]);
+  const lines = screenAt(60, 26, draw);
+  assert.equal(lines[5], " 4 of 6 · 2 checked hidden · No PR · by Z-A");
+  assert.match(lines[BAR], /▶ Start 3/);
+  // While a search is typed enter keeps it, so the bar that says it starts gives way.
+  const typing = screenAt(60, 26, () => key("/"));
+  assert.equal(typing.at(-1), " ⏎ keep · esc drop");
+  screen(() => key("\r"));
+  assert.equal(splitCall(), undefined);
+  await quietly(() => refresh());
+  assert.deepEqual(checkedNumbers(), [21, 23, 25]);
+  fakeRex(agentHere());
+  await screenAsync(() => { key("\r"); key("\r"); });
+  assert.deepEqual(splitCommand(), ["claude", "/auto-pilot --issues 21,23,25"]);
+});
+
+test("a tag or status a refresh takes away stays on, matching nothing, and one press steps off it (#147)", async (t) => {
+  const { prs } = await loadFound(t, "prs");
+  after(["t", "u"]);
+  Object.assign(prs[15], { labels: [] });
+  Object.assign(prs[11], { reviewDecision: "" });
+  await quietly(() => refresh());
+  assert.deepEqual(after([]), []);
+  assert.equal(screen(draw)[5], " 0 of 6 · area 10 · Approved");
+  assert.deepEqual(after("T"), []);
+  assert.equal(screen(draw)[5], " 0 of 6 · Approved");
+  assert.deepEqual(after("u"), [13]);
+});
+
+test("with nothing to step through, t and u say so and change nothing (#147)", async (t) => {
+  const { prs, issues } = await loadFound(t, "issues");
+  for (const row of [...Object.values(prs), ...Object.values(issues)]) row.labels = [];
+  await quietly(() => refresh());
+  assert.deepEqual(after("t"), USUAL.issues);
+  assert.match(ui.notice.text, /^No tags in this list/);
+  // gh didn't say which issues are closed, or the pull requests couldn't be read.
+  const answers = gh;
+  for (const list of [{ code: 1, stderr: "gh: rate limited" }, null]) {
+    gh = (args) => (args[0] !== "pr" || args[1] !== "list" ? answers(args) : list ?? { code: 0, stdout: JSON.stringify(JSON.parse(answers(args).stdout).map((p) => ({ ...p, closingIssuesReferences: undefined }))) });
+    await quietly(() => refresh());
+    assert.deepEqual(after(["0", "u"]), USUAL.issues);
+    assert.match(ui.notice.text, /^Can't tell which issues have a pull request/);
+    // Nor are they sorted, or said to have none.
+    const lines = allRows(() => { for (const k of "bbbbbb") key(k); });
+    assert.deepEqual(numbersIn(lines), USUAL.issues);
+    assert.ok(lines[5].endsWith("by status") && !lines.some((l) => l?.includes("No PR")), lines.join("\n"));
+  }
+  screen(() => key("0"));
+});
+
+test("b's status stop says why it leaves the issues as they are while their status isn't known (#147)", async (t) => {
+  await loadFound(t, "issues");
+  const byStatus = (view) => { ui.view = view; after(["0", ..."bbbbb"]); assert.equal(ui.notice, null); after("b"); return ui.notice?.text; };
+  assert.deepEqual([byStatus("issues"), byStatus("prs")], [undefined, undefined]);
+  const answers = gh;
+  gh = (args) => {
+    const r = answers(args);
+    return args[0] === "pr" && args[1] === "list" ? { ...r, stdout: JSON.stringify(JSON.parse(r.stdout).map((p) => ({ ...p, closingIssuesReferences: undefined }))) } : r;
+  };
+  await quietly(() => refresh());
+  assert.match(byStatus("issues"), /^Can't tell which issues have a pull request, so there is no status to sort by/);
+  // The pull requests have theirs all the same.
+  assert.equal(byStatus("prs"), undefined);
+});
+
+test("a filter on the pull requests changes no issue's status (#147)", async (t) => {
+  await loadFound(t, "prs");
+  assert.deepEqual(after(typed("zzz")), []);
+  assert.deepEqual(after(["2", "u"]), [21, 23]);
+});
+
+test("on GitLab the lists are found by the same keys: merge requests' labels, and what their descriptions close (#147)", async (t) => {
+  const { state } = await loadForge(t, {
+    forge: "gitlab", open: [10, 11], issues: [20, 21],
+    prJson: (n) => ({ labels: n === 10 ? ["bug"] : [], description: n === 10 ? "Closes #21" : "See #20", created_at: iso(n * 86400) }), issueJson: () => ({ labels: ["bug"] }),
+  });
+  assert.equal(state.open.length, 2);
+  const answers = glab;
+  glab = (args) => (args[0] === "label" ? { code: 0, stdout: JSON.stringify([{ name: "bug", color: "#d9534f" }]) } : answers(args));
+  await quietly(() => refresh());
+  assert.deepEqual([...ui.prs, ...ui.issues].map((x) => x.labels), [[{ name: "bug", color: "d9534f" }], [], [{ name: "bug", color: "d9534f" }], [{ name: "bug", color: "d9534f" }]]);
+  assert.deepEqual(after("t"), [10]);
+  assert.deepEqual(after(["0", "b", "b"]), [11, 10]);
+  assert.ok(allRows(() => { for (const k of ["0", ...typed("zzz")]) key(k); }).includes(" ○ No merge request matches"));
+  assert.deepEqual(after(["2", "u"]), [21]);
+  assert.ok(allRows().some((l) => l?.includes("#21 · PR !10 · a")));
+});
+
+test("the panel says a search covers only the rows fetched, once there are as many as it fetches (#147)", async (t) => {
+  await loadForge(t, { open: Array.from({ length: 50 }, (_, i) => i + 1) });
+  const saysIn = (lines, words) => shows(lines.filter((l) => !/^─+$/.test(l ?? "")), words);
+  assert.ok(saysIn(screenAt(36, 900, draw), "Showing the 50 most recent"));
+  for (const keys of [["b"], typed("Title 7"), typed("zzz")]) {
+    const lines = screenAt(36, 900, () => { for (const k of ["0", ...keys]) key(k); });
+    assert.ok(saysIn(lines, "Only the 50 most recent are searched") && !saysIn(lines, "Showing the 50"), String(keys));
+    for (const l of lines) assert.ok(width(l) <= 36, l);
+  }
+  // One fewer, and the list is whole.
+  await loadForge(t, { open: Array.from({ length: 49 }, (_, i) => i + 1) });
+  assert.ok(!saysIn(screenAt(36, 900, () => key("b")), "most recent"));
+});
+
+test("a label's name reaches the frame without its control characters, and is matched as drawn (#147)", async (t) => {
+  const { prs } = await loadFound(t, "prs");
+  prs[12].labels = [{ name: "a\x1b[2J\x07&lt;evil&gt;", color: "zz\x1b[31m" }];
+  // One named as the stop for rows without a tag is still a label.
+  prs[13].labels = [tag("no tag")];
+  await quietly(() => refresh());
+  const raw = rawScreen(() => key("t"));
+  assert.ok(!raw.some((l) => /\x1b\[2J|\x07/.test(l ?? "")), JSON.stringify(raw));
+  assert.equal(strip(raw[5]), " 1 of 6 · a [2J <evil>");
+  assert.deepEqual(after([]), [12]);
+  assert.deepEqual(after("TTTT"), [13]);
+});
+
+test("in the touch layout the tab you are on opens the find buttons, and searching and clearing need no key (#147)", async (t) => {
+  await loadFound(t, "issues");
+  touching(t, "issues");
+  await quietly(() => refresh());
+  ui.sel.issues = 0;
+  const screenful = phone();
+  let lines = tapOn(phone(), "Issues");
+  assert.equal(ui.find, true);
+  // Each is two rows tall, and none has a background.
+  for (const k of ["/", "t", "w", "u", "b", "0"]) assert.equal(lines.buttons.filter((b) => b.id === `find:${k}`).length, 2, k);
+  lines = tapOn(lines, "t Tag");
+  assert.equal(lines.find((l) => / of 6/.test(l)), " 1 of 6 · area 9");
+  // Its blank second row takes the tap too.
+  const y = lines.findIndex((l) => l?.includes("w Time"));
+  lines = phone(() => onInput(Buffer.from(pressAt(width(lines[y].slice(0, lines[y].indexOf("w Time"))), y + 1))));
+  assert.equal(lines.find((l) => / of 6/.test(l)), " 0 of 6 · area 9 · 24h");
+  assert.match(lines.at(-1), /Refresh .*│ .*Clear/);
+  lines = tapOn(lines, "Clear");
+  assert.equal(shown("issues"), ui.issues);
+  lines = tapOn(lines, "/ Search");
+  lines = phone(() => { for (const k of "crash") key(k); });
+  assert.match(lines.at(-1), /Done .*│ .*Drop/);
+  lines = tapOn(lines, "Done");
+  assert.deepEqual([ui.typing, shown("issues").map((i) => i.number)], [false, [20, 23, 25]]);
+  // The other tab only switches, and the one you are on puts them away again.
+  lines = tapOn(tapOn(lines, "Pull requests"), "Pull requests");
+  assert.deepEqual([ui.view, ui.find], ["prs", false]);
+  lines = tapOn(lines, "Issues");
+  assert.deepEqual([ui.view, ui.find], ["issues", false]);
+  // What is on opens them, and drops the search.
+  lines = tapOn(lines, '"crash"');
+  assert.equal(ui.find, true);
+  lines = tapOn(tapOn(lines, "/ Search"), "Drop");
+  assert.equal(shown("issues"), ui.issues);
+  assert.deepEqual(tapOn(lines, "Issues").map(String), screenful.map(String));
+});
+
+test("in the touch layout with Auto-pilot on and nothing matching, Clear is at the bottom, and keeps what is checked (#147)", async (t) => {
+  t.after(() => Object.assign(ui, { typing: false, autopilot: { on: false, checked: new Set() } }));
+  await loadFound(t, "issues");
+  touching(t, "issues");
+  await quietly(() => refresh());
+  let lines = phone(() => { for (const k of ["g", "p", "x", "/", ..."zzz"]) key(k); });
+  assert.match(lines.at(-1), /Done .*│ .*Drop/);
+  phone(() => key("\r"));
+  for (const [cols, rows] of [[28, 18], [36, 26], [50, 22]]) {
+    lines = screenAt(cols, rows, draw);
+    assert.ok(lines.includes("   Tap Clear to see all"), lines.join("\n"));
+    assert.match(lines.at(-2), /Clear *│ *Cancel *│ *▶ Start 1/);
+    assert.deepEqual(ui.buttons.filter((b) => b.id === "find:0").map((b) => b.row), [rows - 3, rows - 2, rows - 1]);
+  }
+  lines = tapOn(phone(), "Clear");
+  assert.equal(shown("issues"), ui.issues);
+  assert.deepEqual([ui.autopilot.on, [...ui.autopilot.checked]], [true, [20]]);
+  // With rows to move through again, so are the buttons that do.
+  assert.match(lines.at(-2), /▲ .*▼ .*Cancel .*▶ Start 1/);
+});
+
+test("in the touch layout the line under what is on opens the find buttons too (#147)", async (t) => {
+  await loadFound(t, "issues");
+  touching(t, "issues");
+  await quietly(() => refresh());
+  const lines = phone(() => key("t")), y = lines.findIndex((l) => / of 6/.test(l));
+  assert.match(lines[y + 1], /^─+$/);
+  assert.equal(ui.find, false);
+  phone(() => onInput(Buffer.from(pressAt(5, y + 1))));
+  assert.equal(ui.find, true);
+});
+
+test("while the issues' status can't be told, a status filter hides none and says so, and the selection stays (#147)", async (t) => {
+  await loadFound(t, "issues");
+  const answers = gh;
+  assert.deepEqual(after(["u", "j"]), [21, 23]);
+  const selected = () => shown("issues")[ui.sel.issues].number;
+  assert.equal(selected(), 23);
+  gh = (args) => (args[0] === "pr" && args[1] === "list" ? { code: 1, stderr: "gh: rate limited" } : answers(args));
+  await quietly(() => refresh());
+  const lines = allRows();
+  assert.deepEqual(numbersIn(lines), USUAL.issues);
+  assert.equal(lines[5], " 6 of 6 · status unknown");
+  assert.equal(selected(), 23);
+  // A search still counts, and once the pull requests are read, so does the filter.
+  assert.deepEqual(after(typed("crash")), [20, 23, 25]);
+  gh = answers;
+  await quietly(() => refresh());
+  assert.deepEqual(after(["/", "\x1b"]), [21, 23]);
+  assert.equal(allRows()[5], " 2 of 6 · Has PR");
+  assert.equal(selected(), 23);
+});
+
 test("every view fits its pane at every size, with and without the terminal's colors, and no two of its buttons overlap", (t) => {
   const dir = claudeHome(t);
   useProfiles(dir, [CC, CX, { id: "long", name: LONG_NAME, harness: "pi" }], { resolve: "cc" });
@@ -7441,6 +8351,7 @@ test("every view fits its pane at every size, with and without the terminal's co
     prs: ["prs"], issues: ["issues"], menu: ["issues", "a"], help: ["issues", "?"], autopilot: ["issues", "p", "x"], "autopilot menu": ["issues", "p", "x", "\r"],
     profiles: ["issues", "s"], profile: ["issues", "s", "j"], "last profile": ["issues", "s", "jjj"], delete: ["issues", "s", "jjj", "d"], buttons: ["issues", "s", "2"], merging: ["issues", "s", "3"], display: ["issues", "s", "4"],
     form: ["issues", "s", "j", "e"], editor: ["issues", "s", "2", "e"], import: ["issues", "s"],
+    find: ["issues", "f"], search: ["prs", "f", "/", "t"], "no match": ["issues", "f", "/", "zzz", "\r", "w", "b"], "checked hidden": ["issues", "p", "x", "f", "/", "zzz", "\r", "w", "b"],
   };
   const tone = toneFrom({ fg: [220, 220, 220], bg: [20, 20, 20], red: [200, 80, 80], green: [80, 200, 80], yellow: [200, 200, 80], accent: [80, 200, 200] });
   for (const colors of [null, tone]) for (const touch of ["off", "on"]) for (const [name, [view, ...keys]] of Object.entries(views)) {
