@@ -716,7 +716,7 @@ async function refresh() {
       result.prs = merges.filter(result.prs, root, began);
       result.issues = closes.filter(result.issues, root, closeBegan);
       Object.assign(ui, result, { forge: FORGES[id], error: null, fetched: true });
-      for (const v of ["prs", "issues"]) ui.sel[v] = Math.min(ui.sel[v], Math.max(0, ui[v].length - 1));
+      for (const v of ["prs", "issues"]) ui.sel[v] = Math.min(ui.sel[v], Math.max(0, shown(v).length - 1));
       return;
     }
     // The repo can't be read now (offline, gh's login expired, a rate limit): the lists
@@ -834,6 +834,11 @@ function openUrl(url) {
   } catch (e) { fail(e.message); }
 }
 
+// The rows a list shows, in the order it shows them (#147). ui.sel, ui.rows and every row
+// index are places in this array; ui.prs and ui.issues are what the forge answered, for
+// what is about the repo and not about a row.
+const shown = (view) => ui[view];
+
 // ── Agent actions ───────────────────────────────────────────────────────────
 // An issue can be handed to the issue-resolver skill, a pull request to
 // issue-pr-review: a new pane right of your agent (or the pane the panel follows)
@@ -852,9 +857,8 @@ const isNumber = (n) => Number.isSafeInteger(n) && n > 0;
 const labelOf = (key) => ui.labels[key] ?? P.DEFAULT_LABELS[key];
 
 // Both skills drive `gh`, so the action is offered on GitHub only.
-function actionFor(view, index = ui.sel[view]) {
+function actionFor(view, item) {
   if (ui.forge !== FORGES.github) return null;
-  const item = ui[view]?.[index];
   return item && isNumber(item.number) ? { ...ACTIONS[view], label: labelOf(ACTIONS[view].key), number: item.number } : null;
 }
 
@@ -912,7 +916,7 @@ function toggleAutopilot() {
 
 // A row's checkbox, by the row's number: a click on the row, space or x.
 function toggleCheck(index) {
-  const item = ui.issues[index];
+  const item = shown("issues")[index];
   if (!autopilotOn() || !item || !isNumber(item.number)) return;
   const { checked } = ui.autopilot;
   if (checked.has(item.number)) checked.delete(item.number);
@@ -1096,12 +1100,12 @@ const closes = mergeGuard();
 const askingMerge = (number) => ui.confirm?.kind !== "close" && ui.confirm?.number === number;
 const askingClose = (number) => ui.confirm?.kind === "close" && ui.confirm.number === number;
 
-// The Merge button of pull request `index`, on any forge that can merge: its
+// The Merge button of pull request `item`, on any forge that can merge: its
 // number, how it is shown (#12, or !12 on GitLab), `armed` once a press asked, and
 // `merging` while its merge runs (#20): only in the repo it was pressed in, since
 // another repo can have a pull request with the same number.
-function mergeFor(index) {
-  const forge = ui.forge, item = ui.prs[index];
+function mergeFor(item) {
+  const forge = ui.forge;
   if (!forge?.mergeArgs || !item || !isNumber(item.number)) return null;
   const merging = ui.merging?.number === item.number && ui.merging.root === ui.root;
   return { number: item.number, ref: `${forge.mark}${item.number}`, armed: askingMerge(item.number), merging };
@@ -1119,8 +1123,8 @@ const noMerge = (ref) => `Can't merge ${ref}: the repo allows no squash, merge c
 // confirms however soon after the press that asked.
 function pressMerge(number, byKey = false) {
   if (ui.acting || ui.menu) return ui.acting;
-  const index = ui.prs.findIndex((p) => p.number === number);
-  const merge = index >= 0 ? mergeFor(index) : null;
+  const index = shown("prs").findIndex((p) => p.number === number), pr = shown("prs")[index];
+  const merge = mergeFor(pr);
   if (!merge) return null;
   if (askingMerge(number)) {
     if (!byKey && Date.now() - ui.confirm.at < MERGE_GAP) return null;
@@ -1137,19 +1141,19 @@ function pressMerge(number, byKey = false) {
   // The question leaves the selection and the scroll as they were, so Confirm merge
   // is drawn where Merge was pressed; only when the notice would cover it does the
   // list scroll, just enough to keep it in view.
-  const shown = ui.buttons.some((b) => b.merge === number);
+  const inView = ui.buttons.some((b) => b.merge === number);
   ui.confirm = { kind: "merge", number, notice: null, at: Date.now() };
   // The notice names the merge mode too (#39): whether the branch goes with it.
   const then = mergeMode() === "keep" ? "keeping its branch" : "then delete its branch";
   // What stands in the way comes first: the forge may still take the merge.
-  const { state, why } = readiness(ui.prs[index]);
+  const { state, why } = readiness(pr);
   const first = why && state !== "ready" ? `${why}. ` : "";
   ui.notice = { tone: "info", text: clean(ui.touch ? `${first}Tap Confirm to merge ${merge.ref} (${method}, ${then}). Any other tap cancels.`
     : `${first}Press Confirm merge ${merge.ref} or y to merge it (${method}, ${then}). Any other key or click cancels.`), url: null };
   ui.confirm.notice = ui.notice;
   ui.reveal = true;
   draw();
-  for (let i = 0; shown && i < 12 && !ui.buttons.some((b) => b.merge === number); i++) { ui.top.prs++; draw(); }
+  for (let i = 0; inView && i < 12 && !ui.buttons.some((b) => b.merge === number); i++) { ui.top.prs++; draw(); }
   return null;
 }
 
@@ -1207,7 +1211,7 @@ async function mergePr(number) {
     merges.add(root, number);
     if (ui.root === root) {
       ui.prs = ui.prs.filter((p) => p.number !== number);
-      ui.sel.prs = Math.min(ui.sel.prs, Math.max(0, ui.prs.length - 1));
+      ui.sel.prs = Math.min(ui.sel.prs, Math.max(0, shown("prs").length - 1));
     }
     // Only now, with the forge saying it merged, is its branch deleted (#39), and
     // then the checkout tidied (#41); a failure there is said, but the merge stands.
@@ -1317,10 +1321,10 @@ async function localCleanup(root, repo, pr) {
 // (`glab issue close` on GitLab), and nothing else: no agent, no pull request.
 // Any other key or click takes the question back.
 
-// The Close button of issue `index`: its number, how it is shown, `armed` once a
+// The Close button of issue `item`: its number, how it is shown, `armed` once a
 // press asked, and `closing` while its close runs, only in the repo it was pressed in.
-function closeFor(index) {
-  const forge = ui.forge, item = ui.issues[index];
+function closeFor(item) {
+  const forge = ui.forge;
   if (!forge?.closeArgs || !item || !isNumber(item.number)) return null;
   const closing = ui.closing?.number === item.number && ui.closing.root === ui.root;
   return { number: item.number, ref: `#${item.number}`, verb: "Close", doing: "Closing", armed: askingClose(item.number), closing };
@@ -1331,8 +1335,8 @@ function closeFor(index) {
 // answering the question, as for Merge.
 function pressClose(number, byKey = false) {
   if (ui.acting || ui.menu) return ui.acting;
-  const index = ui.issues.findIndex((i) => i.number === number);
-  const close = index >= 0 ? closeFor(index) : null;
+  const index = shown("issues").findIndex((i) => i.number === number);
+  const close = closeFor(shown("issues")[index]);
   if (!close) return null;
   if (askingClose(number)) {
     if (!byKey && Date.now() - ui.confirm.at < MERGE_GAP) return null;
@@ -1342,14 +1346,14 @@ function pressClose(number, byKey = false) {
   }
   // As with Merge, the question scrolls the list only when the notice would cover
   // the button, so Confirm close is drawn where Close was pressed.
-  const shown = ui.buttons.some((b) => b.close === number);
+  const inView = ui.buttons.some((b) => b.close === number);
   ui.confirm = { kind: "close", number, notice: null, at: Date.now() };
   ui.notice = { tone: "info", text: clean(ui.touch ? `Tap Confirm to close ${close.ref}. Any other tap cancels.`
     : `Press Confirm close ${close.ref} or y to close it. Any other key or click cancels.`), url: null };
   ui.confirm.notice = ui.notice;
   ui.reveal = true;
   draw();
-  for (let i = 0; shown && i < 12 && !ui.buttons.some((b) => b.close === number); i++) { ui.top.issues++; draw(); }
+  for (let i = 0; inView && i < 12 && !ui.buttons.some((b) => b.close === number); i++) { ui.top.issues++; draw(); }
   return null;
 }
 
@@ -1375,7 +1379,7 @@ async function closeIssue(number) {
   closes.add(root, number);
   if (ui.root === root) {
     ui.issues = ui.issues.filter((i) => i.number !== number);
-    ui.sel.issues = Math.min(ui.sel.issues, Math.max(0, ui.issues.length - 1));
+    ui.sel.issues = Math.min(ui.sel.issues, Math.max(0, shown("issues").length - 1));
   }
   say("ok", `Closed ${ref}`);
   ui.fetchedAt = 0;
@@ -1501,7 +1505,7 @@ function keepLabels(store) {
 // shows it (#28). One launch, or one menu, at a time. The header has no such button
 // any more (#13).
 function act(view = ui.view, index = ui.sel[view], anchor = "row") {
-  const action = actionFor(view, index);
+  const action = actionFor(view, shown(view)[index]);
   if (!action || ui.acting || ui.menu) return ui.acting;
   const { store } = readStore();
   const { entries, sel } = P.profileChoices(store, action.key);
@@ -1542,8 +1546,7 @@ function startChoice(i) {
     }
     return start(autopilotAction(numbers), profile, P.resolvePrompt(store, "autopilot"));
   }
-  const index = ui[m.view].findIndex((x) => x.number === m.number);
-  const action = index >= 0 ? actionFor(m.view, index) : null;
+  const action = actionFor(m.view, shown(m.view).find((x) => x.number === m.number));
   if (!action) { gone(m); return null; }
   if (!profile) {
     say("error", `The profile ${chosen?.name ?? ""} isn't there any more, so nothing started: press a or ${action.label} to choose another.`);
@@ -2072,14 +2075,14 @@ function draw() {
   ui.buttons = [];
   const autopilot = autopilotOn();
 
-  const action = actionFor(ui.view);
+  const view = ui.view, items = shown(view), chosen = items[ui.sel[view]], action = actionFor(view, chosen);
   out.push(...headerLines(cols, rows, autopilot));
 
   // The list, scrolled so the selected row is in full view, above any notice.
   // A question is on its own row, under the button that asks it, not down here.
-  const onRow = ui.confirm && ui.notice === ui.confirm.notice && (ui.confirm.kind === "close" ? "issues" : "prs") === ui.view && ui[ui.view].some((x) => x.number === ui.confirm.number);
+  const onRow = ui.confirm && ui.notice === ui.confirm.notice && (ui.confirm.kind === "close" ? "issues" : "prs") === view && items.some((x) => x.number === ui.confirm.number);
   const notice = ui.notice && !onRow ? noticeLines(ui.notice, cols, rows - out.length - footRows - 1) : [];
-  const view = ui.view, items = ui[view], listTop = out.length, height = Math.max(1, rows - listTop - footRows - notice.length);
+  const listTop = out.length, height = Math.max(1, rows - listTop - footRows - notice.length);
   // Nothing here to read is no failed read: another try would say the same.
   const unread = ui.errors[view] || (NOTHING_HERE.includes(ui.error) ? null : ui.error);
   // While something runs, a menu is open or a press asks, no other button takes a
@@ -2096,7 +2099,7 @@ function draw() {
     // In Auto-pilot mode an issue row is its checkbox: no Resolve or Close button (#31).
     const check = autopilot && isNumber(x.number) ? ui.autopilot.checked.has(x.number) : null;
     const on = i === ui.sel[view], running = isNumber(x.number) && (starting(x.number) || here(view === "prs" ? ui.merging : ui.closing, x.number));
-    const more = { running, tall: ui.tall, ...(autopilot ? {} : rowCells(view, i, blocked)) };
+    const more = { running, tall: ui.tall, ...(autopilot ? {} : rowCells(view, x, i, blocked)) };
     let row = view === "prs" ? prRow(x, on, cols, more) : issueRow(x, on, cols, { ...more, check });
     if (row.buttons) {
       const { line, count, hits: found } = row.buttons, at = lines.length + line;
@@ -2147,7 +2150,7 @@ function draw() {
   // hints (#28). Only its profiles take a click while it's open.
   if (ui.menu) {
     // Auto-pilot's menu (#31) is about the checked issues, not a row: it stays while the mode does.
-    const m = ui.menu, index = m.autopilot ? -1 : ui[m.view].findIndex((x) => x.number === m.number);
+    const m = ui.menu, index = m.autopilot ? -1 : shown(m.view).findIndex((x) => x.number === m.number);
     if (m.autopilot ? !autopilot : m.view !== view || index < 0) { ui.menu = null; return gone(m); }
     // Under the row's button where it's drawn. When it's out of view, as in a pane
     // too short for the whole row, under the header at its right edge (#13).
@@ -2166,9 +2169,9 @@ function draw() {
     const bottom = m.anchor === "keys";
     const down = !bottom && (touch || y === 0 || below >= n + 2 || (above < n + 2 && below >= above));
     const space = (bottom ? limit - 1 : down ? below : above) - 2, per = touch && n * 2 <= space ? 2 : 1;
-    const shown = Math.max(1, Math.min(n, Math.floor(space / per)));
-    m.top = Math.max(0, Math.min(m.top, m.sel, n - shown), m.sel - shown + 1);
-    const box = menuLines(m, cols, shown, per), left = touch ? 0 : Math.max(0, Math.min(x, cols - box.width));
+    const fits = Math.max(1, Math.min(n, Math.floor(space / per)));
+    m.top = Math.max(0, Math.min(m.top, m.sel, n - fits), m.sel - fits + 1);
+    const box = menuLines(m, cols, fits, per), left = touch ? 0 : Math.max(0, Math.min(x, cols - box.width));
     const first = bottom ? limit - box.lines.length : down ? y + 1 : y - box.lines.length;
     ui.buttons = [];
     ui.slack.clear();
@@ -2185,7 +2188,7 @@ function draw() {
 
   // The touch layout's foot, in place of the key hints.
   if (touch) {
-    const bar = autopilot && !ui.menu ? touchBar(pilotCells(), cols) : touchFoot(footCells(), cols);
+    const bar = autopilot && !ui.menu ? touchBar(pilotCells(), cols) : touchFoot(footCells(items), cols);
     barButtons(bar, out.length);
     out.push(...bar.lines);
     return paint(out, rows);
@@ -2210,7 +2213,7 @@ function draw() {
   }
   const pilot = action && autopilotOffered() ? "p auto-pilot · " : "";
   const lead = action ? `a ${action.key} #${action.number} · ` : "";
-  const press = view === "prs" ? mergeFor(ui.sel.prs) : closeFor(ui.sel.issues);
+  const press = view === "prs" ? mergeFor(chosen) : closeFor(chosen);
   const pressKey = press ? `${view === "prs" ? "m merge" : "c close"} ${press.ref} · ` : "";
   const rest = `s profiles · r refresh · o repo · q close`;
   const tiers = [` ${lead}↑↓ select · ⏎ open · ${pilot}⇥ switch · ? keys · ${pressKey}${rest}`,
@@ -2221,19 +2224,19 @@ function draw() {
   paint(out, rows);
 }
 
-// The buttons of row `i`, and the question one of them asks: { cells, asks }. What to do
+// The buttons of `item`, the list's row `i`, and the question one of them asks: { cells, asks }. What to do
 // next has the frame: Merge once the pull request is ready, else Review;
 // on an issue, Resolve. While its Merge or Close asks, the row has the two answers
 // instead, Confirm where the button pressed was, with a gap between them.
-function rowCells(view, i, blocked) {
-  const isPr = view === "prs", a = actionFor(view, i), second = isPr ? mergeFor(i) : closeFor(i);
+function rowCells(view, item, i, blocked) {
+  const isPr = view === "prs", a = actionFor(view, item), second = isPr ? mergeFor(item) : closeFor(item);
   const verb = isPr ? "merge" : "close", name = isPr ? "Merge" : "Close", doing = isPr ? "Merging" : "Closing";
   const run = () => (isPr ? pressMerge : pressClose)(second.number), about = second && { [verb]: second.number };
   if (second?.armed) {
     return { asks: ui.notice && ui.notice === ui.confirm.notice ? ui.notice.text : null, cells: [{ label: "Cancel", id: "cancel", action: () => cancelMerge() }, null,
       { label: [`Confirm ${verb} ${second.ref}`, `Confirm ${verb}`, "Confirm"], state: "primary", id: `${verb}:${second.number}`, about, action: run }] };
   }
-  const state = isPr ? readiness(ui.prs[i]).state : null, cells = [];
+  const state = isPr ? readiness(item).state : null, cells = [];
   if (a) {
     const l = ui.launching, running = l?.view === view && l.root === ui.root && l.number === a.number;
     cells.push({ label: running ? [`Starting #${a.number}…`, "Starting…"] : a.label, id: `act:${a.number}`, state: running ? "busy" : state === "ready" ? "plain" : "primary", off: blocked && !running,
@@ -2259,12 +2262,12 @@ function pilotCells() {
 
 // The foot: moving through the rows, or through the profile menu while it's open, with
 // a way out of it; and with nothing listed, another try.
-function footCells() {
+function footCells(items) {
   if (ui.menu) {
     const m = ui.menu, go = (by) => () => { m.sel = Math.max(0, Math.min(m.entries.length - 1, m.sel + by)); draw(); };
     return [{ label: "▲", id: "bar:up", action: go(-1) }, { label: "▼", id: "bar:down", action: go(1) }, { label: "Cancel", id: "bar:cancel", action: () => closeMenu() }];
   }
-  if (!ui[ui.view].length) return [{ label: "Refresh", id: "tool:↻", state: ui.loading ? "off" : "plain", action: () => refresh() }];
+  if (!items.length) return [{ label: "Refresh", id: "tool:↻", state: ui.loading ? "off" : "plain", action: () => refresh() }];
   return [{ label: "▲", id: "bar:up", action: () => move(-1) }, { label: "▼", id: "bar:down", action: () => move(1) }];
 }
 
@@ -3368,7 +3371,7 @@ function pick(view) {
 }
 
 function move(by) {
-  const items = ui[ui.view];
+  const items = shown(ui.view);
   if (!items.length) return;
   ui.sel[ui.view] = Math.max(0, Math.min(items.length - 1, ui.sel[ui.view] + by));
   ui.follow = true;
@@ -3414,7 +3417,7 @@ function click(x, y) {
   if (autopilotOn()) return toggleCheck(i);
   if (ui.touch && !chosen) ui.follow = true;
   draw();
-  if (!ui.touch || chosen) openUrl(ui[ui.view][i]?.url);
+  if (!ui.touch || chosen) openUrl(shown(ui.view)[i]?.url);
 }
 
 // ? opens the key list of the view it's pressed in (#37): the lists, Auto-pilot, the
@@ -3559,13 +3562,13 @@ function onInput(data) {
     else if (k === "p") toggleAutopilot();
     else if (autopilot && (k === " " || k === "x")) toggleCheck(ui.sel.issues);
     else if (autopilot && (k === "\r" || k === "\n")) startAutopilot();
-    else if (k === "\r" || k === "\n") openUrl(ui[ui.view][ui.sel[ui.view]]?.url);
+    else if (k === "\r" || k === "\n") openUrl(shown(ui.view)[ui.sel[ui.view]]?.url);
     else if (k === "o") { press("tool:↗"); openUrl(ui.repo?.url); if (ui.pressed) draw(); }
     else if (k === "a" && !autopilot) act(ui.view, ui.sel[ui.view], "keys");
     // m and c press the selected row's Merge or Close, which asks first (#37): only
     // where the row has that button, so c does nothing in Auto-pilot mode.
-    else if (k === "m" && ui.view === "prs") pressRow(mergeFor(ui.sel.prs), pressMerge);
-    else if (k === "c" && ui.view === "issues" && !autopilot) pressRow(closeFor(ui.sel.issues), pressClose);
+    else if (k === "m" && ui.view === "prs") pressRow(mergeFor(shown("prs")[ui.sel.prs]), pressMerge);
+    else if (k === "c" && ui.view === "issues" && !autopilot) pressRow(closeFor(shown("issues")[ui.sel.issues]), pressClose);
     else if (k === "s") openSettings();
     else if (k === "r") { press("tool:↻"); refresh(); }
     else if (k === "?") openHelp(autopilot ? "autopilot" : "main");
