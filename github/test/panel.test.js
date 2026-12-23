@@ -8288,6 +8288,59 @@ test("in the touch layout the tab you are on opens the find buttons, and searchi
   assert.deepEqual(tapOn(lines, "Issues").map(String), screenful.map(String));
 });
 
+test("in the touch layout with Auto-pilot on and nothing matching, Clear is at the bottom, and keeps what is checked (#147)", async (t) => {
+  t.after(() => Object.assign(ui, { typing: false, autopilot: { on: false, checked: new Set() } }));
+  await loadFound(t, "issues");
+  touching(t, "issues");
+  await quietly(() => refresh());
+  let lines = phone(() => { for (const k of ["g", "p", "x", "/", ..."zzz"]) key(k); });
+  assert.match(lines.at(-1), /Done .*│ .*Drop/);
+  phone(() => key("\r"));
+  for (const [cols, rows] of [[28, 18], [36, 26], [50, 22]]) {
+    lines = screenAt(cols, rows, draw);
+    assert.ok(lines.includes("   Tap Clear to see all"), lines.join("\n"));
+    assert.match(lines.at(-2), /Clear *│ *Cancel *│ *▶ Start 1/);
+    assert.deepEqual(ui.buttons.filter((b) => b.id === "find:0").map((b) => b.row), [rows - 3, rows - 2, rows - 1]);
+  }
+  lines = tapOn(phone(), "Clear");
+  assert.equal(shown("issues"), ui.issues);
+  assert.deepEqual([ui.autopilot.on, [...ui.autopilot.checked]], [true, [20]]);
+  // With rows to move through again, so are the buttons that do.
+  assert.match(lines.at(-2), /▲ .*▼ .*Cancel .*▶ Start 1/);
+});
+
+test("in the touch layout the line under what is on opens the find buttons too (#147)", async (t) => {
+  await loadFound(t, "issues");
+  touching(t, "issues");
+  await quietly(() => refresh());
+  const lines = phone(() => key("t")), y = lines.findIndex((l) => / of 6/.test(l));
+  assert.match(lines[y + 1], /^─+$/);
+  assert.equal(ui.find, false);
+  phone(() => onInput(Buffer.from(pressAt(5, y + 1))));
+  assert.equal(ui.find, true);
+});
+
+test("while the issues' status can't be told, a status filter hides none and says so, and the selection stays (#147)", async (t) => {
+  await loadFound(t, "issues");
+  const answers = gh;
+  assert.deepEqual(after(["u", "j"]), [21, 23]);
+  const selected = () => shown("issues")[ui.sel.issues].number;
+  assert.equal(selected(), 23);
+  gh = (args) => (args[0] === "pr" && args[1] === "list" ? { code: 1, stderr: "gh: rate limited" } : answers(args));
+  await quietly(() => refresh());
+  const lines = allRows();
+  assert.deepEqual(numbersIn(lines), USUAL.issues);
+  assert.equal(lines[5], " 6 of 6 · status unknown");
+  assert.equal(selected(), 23);
+  // A search still counts, and once the pull requests are read, so does the filter.
+  assert.deepEqual(after(typed("crash")), [20, 23, 25]);
+  gh = answers;
+  await quietly(() => refresh());
+  assert.deepEqual(after(["/", "\x1b"]), [21, 23]);
+  assert.equal(allRows()[5], " 2 of 6 · Has PR");
+  assert.equal(selected(), 23);
+});
+
 test("every view fits its pane at every size, with and without the terminal's colors, and no two of its buttons overlap", (t) => {
   const dir = claudeHome(t);
   useProfiles(dir, [CC, CX, { id: "long", name: LONG_NAME, harness: "pi" }], { resolve: "cc" });

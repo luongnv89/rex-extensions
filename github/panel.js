@@ -929,7 +929,8 @@ const orderBy = (value, compare) => (a, b) => {
 
 // The rows a list shows, in the order it shows them. ui.sel, ui.rows and every row index
 // are places in this array; ui.prs and ui.issues are what the forge answered, for what is
-// about the repo and not about a row. With nothing asked for it is that very list.
+// about the repo and not about a row. With nothing asked for it is that very list. A status
+// filter hides no row whose status isn't known, as while the pull requests can't be read.
 function shown(view) {
   if (!querying(view)) return ui[view];
   const { text, tag, time, status, sort, at } = ui.query[view], stateOf = statusIn(view);
@@ -938,7 +939,7 @@ function shown(view) {
   const kept = ui[view].filter((x) => {
     const title = x.title.toLowerCase();
     return words.every((w) => title.includes(w)) && (tag === null || (tag === NO_TAG ? !x.labels.length : x.labels.some((l) => l.name === tag)))
-      && (!time || aged(x)) && (!status || stateOf(x) === status);
+      && (!time || aged(x)) && (!status || [status, null].includes(stateOf(x)));
   });
   const orders = {
     newest: orderBy(createdAt, (a, b) => b - a), oldest: orderBy(createdAt, (a, b) => a - b),
@@ -2315,8 +2316,10 @@ function queryLines(items, cols, most, autopilot) {
   const view = ui.view, { text, tag, time, status, sort } = ui.query[view];
   // Auto-pilot's Start sends the issues checked, seen or not: how many aren't is said.
   const hidden = autopilot ? checkedNumbers().filter((n) => !items.some((i) => i.number === n)).length : 0;
+  // A status filter that can't tell hides nothing, and isn't said to be on.
+  const unknown = view === "issues" && status && !closers();
   const parts = [hidden && `${hidden} checked hidden`, !ui.typing && text.trim() && `"${fit(text.trim(), 10)}"`, tag !== null && (tag === NO_TAG ? "no tag" : fit(tag, 12)),
-    time, status && fit(status, 13), sort && SORTS[sort]].filter(Boolean).map((p) => `· ${p}`);
+    time, status && (unknown ? "status unknown" : fit(status, 13)), sort && SORTS[sort]].filter(Boolean).map((p) => `· ${p}`);
   const lines = [` ${items.length} of ${ui[view].length}`];
   while (parts.length) {
     const last = lines.length - 1, whole = `${lines[last]} ${parts[0]}`, more = lines.length < most;
@@ -2367,7 +2370,10 @@ function findLines(items, cols, rows, from, footRows, autopilot) {
     for (const l of words) line(l.replaceAll("·", dim("·")), "find:state", () => showFind(true));
     room -= words.length - 1;
   }
-  if (asks && room > 0) out.push(rule("─".repeat(cols)));
+  if (asks && room > 0) {
+    ui.slack.add(from + out.length);
+    out.push(rule("─".repeat(cols)));
+  }
   return out;
 }
 
@@ -2518,7 +2524,7 @@ function draw() {
 
   // The touch layout's foot, in place of the key hints.
   if (touch) {
-    const bar = piloting() ? touchBar(pilotCells(), cols) : touchFoot(footCells(items), cols);
+    const bar = piloting() ? touchBar(pilotCells(items), cols) : touchFoot(footCells(items), cols);
     barButtons(bar, out.length);
     out.push(...bar.lines);
     return paint(out, rows);
@@ -2588,10 +2594,13 @@ function rowCells(view, item, i, blocked) {
 }
 
 // Auto-pilot's bar in the touch layout: Start and Cancel are about every issue checked,
-// and a tap on an issue checks it.
-function pilotCells() {
+// and a tap on an issue checks it. With every row filtered out there is none to move
+// through: Clear has the place of ▲ and ▼, no wider than its word, so that Start keeps
+// its count at 28 columns (#147).
+function pilotCells(items) {
   const count = checkedNumbers().length, running = Boolean(ui.launching?.numbers), state = acting() ? "off" : "plain";
-  return [...navCells(() => move(-1), () => move(1)),
+  const none = !items.length && querying(ui.view);
+  return [...(none ? [{ label: "Clear", w: NAV_W + 2, id: "find:0", action: () => clearQuery() }] : navCells(() => move(-1), () => move(1))),
     { label: "Cancel", id: "bar:cancel", state, action: () => { leaveAutopilot(); draw(); } },
     { label: running ? "Starting…" : count ? `▶ Start ${count}` : "▶ Start", state: running ? "busy" : count && !acting() ? "primary" : "off", id: "start", action: () => startAutopilot() }];
 }
