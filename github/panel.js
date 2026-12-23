@@ -382,10 +382,20 @@ function run(cmd, args, opts = {}) {
 
 // ── State ───────────────────────────────────────────────────────────────────
 
+// What a list is searched, filtered and sorted by (#147): `text` is the search, `tag` a
+// label's name or NO_TAG, `time` a TIMES key, `status` a STATUSES word and `sort` a SORTS
+// key; null is any, or the usual order. `at` is when it was set or the list last read: ages
+// are counted from then, so no row comes or goes between a frame and the press on it.
+const noQuery = () => ({ text: "", tag: null, time: null, status: null, sort: null, at: 0 });
+
 const ui = {
   view: "prs", prs: [], issues: [], errors: {}, repo: null, forge: null, error: null,
   loading: false, fetched: false, fetchedAt: 0, context: null,
   sel: { prs: 0, issues: 0 }, top: { prs: 0, issues: 0 }, frame: 0,
+  // Each list's own search, filters and sort (#147), kept until the repo changes and never
+  // saved; whether the find buttons show; and whether the search field takes the keys, which
+  // it does only while the lists are in front.
+  query: { prs: noQuery(), issues: noQuery() }, find: false, typing: false,
   rows: [], buttons: [], visible: true, notice: null,
   // Whether the frame being drawn has room for three-line buttons (TALL_ROWS).
   tall: true,
@@ -718,7 +728,8 @@ async function refresh() {
     if (ui.confirm) cancelMerge();
     // And the issues checked for Auto-pilot were the old repo's (#31).
     dropAutopilot();
-    Object.assign(ui, { context, prs: [], issues: [], errors: {}, repo: null, root: null, host: null, forge: null, error: null, fetched: false, sel: { prs: 0, issues: 0 }, top: { prs: 0, issues: 0 } });
+    Object.assign(ui, { context, prs: [], issues: [], errors: {}, repo: null, root: null, host: null, forge: null, error: null, fetched: false, sel: { prs: 0, issues: 0 }, top: { prs: 0, issues: 0 },
+      query: { prs: noQuery(), issues: noQuery() }, find: false, typing: false });
   }
   ui.fetchedAt = Date.now();
   if (!fs.existsSync(context)) { ui.error = "Folder not found"; draw(); return; }
@@ -742,8 +753,10 @@ async function refresh() {
       forgeCache.set(host, id);
       result.prs = merges.filter(result.prs, root, began);
       result.issues = closes.filter(result.issues, root, closeBegan);
-      Object.assign(ui, result, { forge: FORGES[id], error: null, fetched: true });
-      for (const v of ["prs", "issues"]) ui.sel[v] = Math.min(ui.sel[v], Math.max(0, shown(v).length - 1));
+      changeLists(() => {
+        Object.assign(ui, result, { forge: FORGES[id], error: null, fetched: true });
+        for (const q of Object.values(ui.query)) q.at = Date.now();
+      });
       return;
     }
     // The repo can't be read now (offline, gh's login expired, a rate limit): the lists
@@ -758,6 +771,7 @@ async function refresh() {
     if (cwd === context) ui.error = `Can't read the repository: ${e.message}`;
   } finally {
     ui.loading = false;
+    dropUnseen();
     draw();
   }
 }
@@ -867,10 +881,180 @@ function openUrl(url) {
   } catch (e) { fail(e.message); }
 }
 
-// The rows a list shows, in the order it shows them (#147). ui.sel, ui.rows and every row
-// index are places in this array; ui.prs and ui.issues are what the forge answered, for
-// what is about the repo and not about a row.
-const shown = (view) => ui[view];
+// ── Search, filter and sort (#147) ──────────────────────────────────────────
+// All of it works on the rows already fetched, so it is instant and the same on every forge.
+
+const DAY = 86400000;
+// How old a row may be, by when it was created: more than the first and at most the second.
+const TIMES = { "24h": [-Infinity, DAY], "7 days": [-Infinity, 7 * DAY], "30 days": [-Infinity, 30 * DAY], "30d+": [30 * DAY, Infinity] };
+const SORTS = { newest: "by newest", oldest: "by oldest", az: "by A-Z", za: "by Z-A", tag: "by tag", status: "by status" };
+// Every status a row can have, in the order u steps through them and a sort puts them: for
+// pull requests readiness's words, ready first, then waiting, bad and held back.
+const NO_STATUS = "No status", HAS_PR = "Has PR", NO_PR = "No PR";
+const STATUSES = {
+  prs: ["Approved", "Checks passed", "Ready", "Checks running", "Needs review", "Checks failed", "Conflicts", "Needs changes", "Draft", NO_STATUS],
+  issues: [HAS_PR, NO_PR],
+};
+// The filter for rows without a label: no label's own name is empty.
+const NO_TAG = "";
+const SEARCH_MAX = 60;
+
+const byName = new Intl.Collator("en", { numeric: true, sensitivity: "base" }).compare;
+const createdAt = (x) => { const at = Date.parse(x.createdAt); return Number.isFinite(at) ? at : null; };
+const firstTag = (x) => x.labels.map((l) => l.name).sort(byName)[0] ?? null;
+
+const querying = (view) => { const q = ui.query[view]; return Boolean(q.text.trim() || q.tag !== null || q.time || q.status || q.sort); };
+
+// The open pull request that closes each issue, by the issue's number, from the whole list
+// and not what it shows; null while that isn't known.
+function closers() {
+  if (ui.errors.prs || ui.prs.some((p) => !p.closes)) return null;
+  return new Map(ui.prs.flatMap((p) => p.closes.map((n) => [n, p])).reverse());
+}
+
+// What gives a row of `view` its status, one of STATUSES, or null while it isn't known.
+function statusIn(view) {
+  if (view === "prs") return (p) => readiness(p).word || NO_STATUS;
+  const by = closers();
+  return (i) => (by ? (by.has(i.number) ? HAS_PR : NO_PR) : null);
+}
+
+// Rows in the order of `value`, those that have none last either way.
+const orderBy = (value, compare) => (a, b) => {
+  const x = value(a), y = value(b);
+  return x === null || y === null ? (x === null) - (y === null) : compare(x, y);
+};
+
+// The rows a list shows, in the order it shows them. ui.sel, ui.rows and every row index
+// are places in this array; ui.prs and ui.issues are what the forge answered, for what is
+// about the repo and not about a row. With nothing asked for it is that very list.
+function shown(view) {
+  if (!querying(view)) return ui[view];
+  const { text, tag, time, status, sort, at } = ui.query[view], stateOf = statusIn(view);
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean), [over, most] = TIMES[time] ?? [];
+  const aged = (x) => { const c = createdAt(x); return c !== null && at - c > over && at - c <= most; };
+  const kept = ui[view].filter((x) => {
+    const title = x.title.toLowerCase();
+    return words.every((w) => title.includes(w)) && (tag === null || (tag === NO_TAG ? !x.labels.length : x.labels.some((l) => l.name === tag)))
+      && (!time || aged(x)) && (!status || stateOf(x) === status);
+  });
+  const orders = {
+    newest: orderBy(createdAt, (a, b) => b - a), oldest: orderBy(createdAt, (a, b) => a - b),
+    az: (a, b) => byName(a.title, b.title), za: (a, b) => byName(b.title, a.title),
+    tag: orderBy(firstTag, byName), status: orderBy((x) => { const s = stateOf(x); return s && STATUSES[view].indexOf(s); }, (a, b) => a - b),
+  };
+  return sort ? kept.sort(orders[sort]) : kept;
+}
+
+// Puts the selection on `was`, the item it was on, wherever the list now has it. With no
+// such item it stays where it was, inside the list, and the answer is false.
+function reselect(view, was) {
+  const rows = shown(view), at = isNumber(was?.number) ? rows.findIndex((x) => x.number === was.number) : -1;
+  if (at >= 0 && at !== ui.sel[view] && view === ui.view) ui.follow = true;
+  ui.sel[view] = at >= 0 ? at : Math.min(ui.sel[view], Math.max(0, rows.length - 1));
+  return at >= 0;
+}
+
+// Runs `change`, which gives either list other rows. A list that is searched, filtered or
+// sorted keeps its selection on the same item, as its rows can come in any order; another
+// keeps it on the same line. Both are seen to, as an issue's status is the other list's.
+function changeLists(change) {
+  const was = Object.keys(ui.query).map((view) => [view, querying(view) ? shown(view)[ui.sel[view]] : null]);
+  change();
+  for (const [view, item] of was) reselect(view, item);
+}
+
+// Takes back a Merge or Close press that asked about a row the list no longer shows: y
+// would answer for a row out of sight. The profile menu's row is draw's to miss.
+function dropUnseen() {
+  if (ui.confirm && !shown(ui.confirm.kind === "close" ? "issues" : "prs").some((x) => x.number === ui.confirm.number)) cancelMerge();
+}
+
+// Changes what the list in front is searched, filtered or sorted by. The selection stays on
+// its item, or goes to the first row when that is hidden, and is scrolled into view.
+function setQuery(change) {
+  const view = ui.view, was = shown(view)[ui.sel[view]];
+  Object.assign(ui.query[view], change, { at: Date.now() });
+  if (!reselect(view, was) && isNumber(was?.number)) ui.sel[view] = 0;
+  ui.follow = true;
+  draw();
+}
+
+// The stop `by` places on from `now`: any, then each of `stops`, then any again.
+const nextOf = (stops, now, by = 1) => { const all = [null, ...stops]; return all[(all.indexOf(now) + by + all.length) % all.length]; };
+// Nothing to step through: said, except over the progress of a launch, merge or close.
+const noStops = (text) => { if (!ui.acting) say("info", text); };
+
+// t and T: the labels the fetched rows have, A to Z, then no tag when a row has none. The one
+// chosen stays among them though a refresh took its last row.
+function stepTag(by) {
+  const rows = ui[ui.view], { tag } = ui.query[ui.view], names = new Set(rows.flatMap((x) => x.labels.map((l) => l.name)).filter(Boolean));
+  if (tag) names.add(tag);
+  const stops = [...names].sort(byName);
+  if (tag === NO_TAG || (stops.length && rows.some((x) => !x.labels.length))) stops.push(NO_TAG);
+  if (!stops.length) return noStops("No tags in this list to filter by.");
+  setQuery({ tag: nextOf(stops, tag, by) });
+}
+
+// u: the statuses the fetched rows have, and the one chosen.
+function stepStatus() {
+  const view = ui.view, { status } = ui.query[view], has = new Set(ui[view].map(statusIn(view)));
+  const stops = STATUSES[view].filter((s) => has.has(s) || s === status);
+  if (!stops.length) return noStops(has.has(null) ? "Can't tell which issues have a pull request, so there is no status to filter by." : "No status in this list to filter by.");
+  setQuery({ status: nextOf(stops, status) });
+}
+
+const stepTime = () => setQuery({ time: nextOf(Object.keys(TIMES), ui.query[ui.view].time) });
+const stepSort = () => setQuery({ sort: nextOf(Object.keys(SORTS), ui.query[ui.view].sort) });
+const clearQuery = () => setQuery(noQuery());
+
+function showFind(on) {
+  ui.find = on;
+  ui.follow = true;
+  draw();
+}
+
+function openSearch() {
+  ui.typing = true;
+  ui.follow = true;
+  draw();
+}
+
+// The field closed, the search kept.
+function closeSearch() {
+  const q = ui.query[ui.view];
+  q.text = q.text.trim();
+  ui.typing = false;
+  ui.follow = true;
+  draw();
+}
+
+function dropSearch() {
+  ui.typing = false;
+  setQuery({ text: "" });
+}
+
+// Adds what is typed or pasted to the search, up to SEARCH_MAX characters. An emoji typed
+// comes as two halves, the second of which makes the first one character, not one more.
+function typeText(more) {
+  let { text } = ui.query[ui.view];
+  for (const c of more) {
+    if ([...text + c].length > SEARCH_MAX) break;
+    if (!/[\x00-\x1f\x7f-\x9f]/.test(c)) text += c;
+  }
+  setQuery({ text });
+}
+
+// Keys while the search field is open: text, so that no letter is a command. Enter keeps the
+// search, esc drops it; arrows and the like do nothing.
+function searchKey(k) {
+  if (k === "\x03") return quit();
+  if (ui.notice && !(ui.acting && ui.notice.tone === "info")) ui.notice = null;
+  if (k === "\r" || k === "\n") return closeSearch();
+  if (k === "\x1b") return dropSearch();
+  if (k === "\x7f" || k === "\b") return setQuery({ text: [...ui.query[ui.view].text].slice(0, -1).join("") });
+  if (!k.startsWith("\x1b")) typeText(k);
+}
 
 // ── Agent actions ───────────────────────────────────────────────────────────
 // An issue can be handed to the issue-resolver skill, a pull request to
@@ -1243,8 +1427,9 @@ async function mergePr(number) {
     // Out of the list now, and out of a refresh that was already running.
     merges.add(root, number);
     if (ui.root === root) {
-      ui.prs = ui.prs.filter((p) => p.number !== number);
-      ui.sel.prs = Math.min(ui.sel.prs, Math.max(0, shown("prs").length - 1));
+      changeLists(() => { ui.prs = ui.prs.filter((p) => p.number !== number); });
+      // Tidying the checkout can take a while: no press meanwhile is on the old rows.
+      draw();
     }
     // Only now, with the forge saying it merged, is its branch deleted (#39), and
     // then the checkout tidied (#41); a failure there is said, but the merge stands.
@@ -1411,8 +1596,7 @@ async function closeIssue(number) {
   // Out of the list now, and out of a refresh that was already running.
   closes.add(root, number);
   if (ui.root === root) {
-    ui.issues = ui.issues.filter((i) => i.number !== number);
-    ui.sel.issues = Math.min(ui.sel.issues, Math.max(0, shown("issues").length - 1));
+    changeLists(() => { ui.issues = ui.issues.filter((i) => i.number !== number); });
   }
   say("ok", `Closed ${ref}`);
   ui.fetchedAt = 0;
@@ -1758,13 +1942,16 @@ async function launch(action, root, profile, template = null) {
 // Right under the buttons comes the question one of them asks, so it is read where it
 // is answered. The lines carry `buttons`: { line, hits, count }. The row selected has a
 // bar at its left, or, once the terminal's colors are known, a background (see draw).
-function rowLines(item, selected, cols, { icon, meta, left = null, cells = [], asks = null, tall = false }) {
+// The age is since `aged`, the row's last update unless the list is filtered or sorted by
+// when it was created (#147); `tags` are chips on a line of their own.
+function rowLines(item, selected, cols, { icon, meta, aged = "updatedAt", tags = [], left = null, cells = [], asks = null, tall = false }) {
   const inner = Math.max(10, cols - 5), bar = selected && !ui.tone ? accent("▌") : " ";
   const lines = [];
   wrap(item.title || "", inner, 2).forEach((t, i) => lines.push(`${bar} ${i ? " " : icon} ${link(item.url, bold(t))}`));
   lines.push(`${bar}   ${item.body ? muted(fit(item.body, inner)) : dim("No description")}`);
-  const age = ` · ${ago(item.updatedAt)}`;
+  const age = ` · ${aged === "createdAt" && createdAt(item) === null ? "?" : ago(item[aged])}`;
   lines.push(`${bar}   ${dim(fit(meta, Math.max(0, inner - width(age))) + age)}`);
+  if (tags.length) lines.push(`${bar}   ${labelChips(tags, inner).s}`);
   const b = rowButtons(cells, inner, tall), room = inner - b.w - (b.w ? 1 : 0), said = left && !asks && room >= 5 ? left(room) : { w: 0, s: "" };
   if (cells.length) {
     lines.buttons = { line: lines.length, count: b.lines.length, hits: b.hits.map((h) => ({ ...h, from: h.from + 4 + inner - b.w, to: h.to + 4 + inner - b.w })) };
@@ -1823,10 +2010,11 @@ function labelChips(labels, room) {
 }
 
 // In Auto-pilot mode (#31) `check` is whether the issue is checked: its icon is then
-// a checkbox, ☑ or ☐.
-function issueRow(i, selected, cols, { running = false, check = null, ...more } = {}) {
+// a checkbox, ☑ or ☐. `pr` is what is known of a pull request that closes it (#147), said
+// while the list is filtered or sorted by that.
+function issueRow(i, selected, cols, { running = false, check = null, pr = null, ...more } = {}) {
   const icon = running ? yellow(spinner()) : check === null ? "⊙" : check ? accent("☑") : "☐", labels = i.labels ?? [];
-  return rowLines(i, selected, cols, { icon, meta: `${i.ref} · ${i.author ?? "?"}`, left: labels.length ? (room) => labelChips(labels, room) : null, ...more });
+  return rowLines(i, selected, cols, { icon, meta: [i.ref, pr, i.author ?? "?"].filter(Boolean).join(" · "), left: labels.length ? (room) => labelChips(labels, room) : null, ...more });
 }
 
 const HINT = "Ctrl- or Cmd-click the URL to open it on your machine";
@@ -1915,6 +2103,13 @@ const MENU_KEYS = [" ↑↓/jk choose · ⏎ start · esc/q cancel", " ↑↓ ·
 // shows (#63).
 const binding = (keys, does, more = {}) => ({ keys: keys ? keys.split(" ") : [], does, ...more });
 const VIEW_KEYS = [
+  binding("/", "Search the names: ⏎ keeps it, esc drops it"),
+  binding("t T", "Tag: the next or the previous one"),
+  binding("w", "Time: created in 24h, 7 days, 30 days or before"),
+  binding("u", "Status: the next one"),
+  binding("b", "Sort by date, name, tag or status"),
+  binding("0", "Clear the search, the filters and the sort"),
+  binding("f", "show or hide the buttons for these"),
   binding("s", "⚙ Settings"),
   binding("r", "↻ Refresh"),
   binding("o", "↗ open the repo"),
@@ -1933,7 +2128,12 @@ const KEYMAP = {
     binding("g G", "the first or last row"),
     binding("⏎", "open the selected row"),
     binding("?", "these keys"),
-    binding("q esc", "close the panel, or take a question back"),
+    binding("esc", "take a question back, else clear the search, the filters and the sort, else close the panel"),
+    binding("q", "close the panel, or take a question back"),
+  ],
+  search: [
+    binding("⏎", "Done: keep the search", { hint: "⏎ keep" }),
+    binding("esc", "Drop the search", { hint: "esc drop" }),
   ],
   autopilot: [
     binding("⏎", "▶ Start"),
@@ -2085,11 +2285,74 @@ function headerLines(cols, rows, autopilot) {
   const count = (view) => ui.errors[view] || failed ? " ✗" : ui.fetched ? ` ${ui[view].length}` : ui.loading ? " …" : "";
   const long = ui.forge?.prs ?? "Pull requests", short = long === "Merge requests" ? "MRs" : "PRs";
   const prs = width(long + count("prs")) + 2 <= half ? long : short;
-  button(out.length, 0, half, "tab:prs", () => pick("prs"));
-  button(out.length, half, cols - half, "tab:issues", () => pick("issues"));
+  // The tab you are on shows or hides the find buttons (#147), as f does.
+  const tab = (view) => () => { if (ui.view === view) ui.find = !ui.find; pick(view); };
+  button(out.length, 0, half, "tab:prs", tab("prs"));
+  button(out.length, half, cols - half, "tab:issues", tab("issues"));
   out.push(tabCell(prs + count("prs"), half, ui.view === "prs") + tabCell("Issues" + count("issues"), cols - half, ui.view === "issues"));
   ui.slack.add(out.length);
   out.push(rule("─".repeat(cols)));
+  return out;
+}
+
+// What the list is searched, filtered and sorted by, in words, each part whole: how many rows
+// that leaves, then what is on, over at most `most` lines, +N standing for what didn't fit.
+function queryLines(items, cols, most, autopilot) {
+  const view = ui.view, { text, tag, time, status, sort } = ui.query[view];
+  // Auto-pilot's Start sends the issues checked, seen or not: how many aren't is said.
+  const hidden = autopilot ? checkedNumbers().filter((n) => !items.some((i) => i.number === n)).length : 0;
+  const parts = [hidden && `${hidden} checked hidden`, !ui.typing && text.trim() && `"${fit(text.trim(), 10)}"`, tag !== null && (tag === NO_TAG ? "no tag" : fit(tag, 12)),
+    time, status && fit(status, 13), sort && SORTS[sort]].filter(Boolean).map((p) => `· ${p}`);
+  const lines = [` ${items.length} of ${ui[view].length}`];
+  while (parts.length) {
+    const last = lines.length - 1, whole = `${lines[last]} ${parts[0]}`, more = lines.length < most;
+    // On the last line, a part goes in only while +N for the ones after it still would.
+    const after = more || parts.length === 1 ? "" : ` +${parts.length - 1}`;
+    if (width(whole + after) <= cols) lines[last] = whole;
+    else if (more) lines.push(` ${fit(parts[0], cols - 5)}`);
+    else { lines[last] += ` +${parts.length}`; break; }
+    parts.shift();
+  }
+  return lines;
+}
+
+// Under the header, only while they are of use (#147): the find buttons, the search field,
+// and what is searched, filtered and sorted by. `from` is the frame's row they start on. In
+// a short pane the list keeps LIST_MIN lines: the words give their second and third line,
+// then the buttons and the rules their place, whose keys still work.
+const FIND = [["/", "Search", () => openSearch()], ["t", "Tag", () => stepTag(1)], ["w", "Time", () => stepTime()],
+  ["u", "Status", () => stepStatus()], ["b", "Sort", () => stepSort()], ["0", "Clear", () => clearQuery()]];
+const FIND_MIN_COLS = 28, LIST_MIN = 3;
+function findLines(items, cols, rows, from, footRows, autopilot) {
+  const out = [], field = ui.typing ? 1 : 0, asks = field || querying(ui.view);
+  const line = (text, id, action) => { ui.buttons.push({ row: from + out.length, from: 0, to: cols, id, action }); out.push(text); };
+  let room = rows - from - footRows - LIST_MIN - field;
+  const says = asks && (!field || room > 0) ? 1 : 0, each = ui.touch ? 2 : 1, tall = FIND.length / 3 * each + 1;
+  room -= says;
+  if (ui.find && cols >= FIND_MIN_COLS && rows >= TOOLS_MIN_ROWS && room >= tall + (asks ? 1 : 0)) {
+    room -= tall;
+    const w = Math.floor(cols / 3);
+    for (let i = 0; i < FIND.length; i += 3) {
+      const cells = FIND.slice(i, i + 3).map(([key, name, action], k) => {
+        const id = `find:${key}`, text = ` ${key} ${name}`, pad = " ".repeat(w - width(text));
+        for (let r = 0; r < each; r++) ui.buttons.push({ row: from + out.length + r, from: k * w, to: k === 2 ? cols : (k + 1) * w, id, action });
+        return isPressed(id) ? pressed(text + pad) : ` ${accent(key)} ${name}${pad}`;
+      });
+      out.push(cells.join(""), ...(ui.touch ? [""] : []));
+    }
+    ui.slack.add(from + out.length);
+    out.push(rule("─".repeat(cols)));
+  }
+  if (field) {
+    const { text } = ui.query[ui.view];
+    line(` ${accent("/")} ${tail(text, cols - 4)}${invert(" ")}${text ? "" : dim(fit("part of a name", cols - 4))}`, "find:field", () => openSearch());
+  }
+  if (says) {
+    const words = queryLines(items, cols, ui.tall ? Math.max(1, Math.min(3, room)) : 1, autopilot);
+    for (const l of words) line(l.replaceAll("·", dim("·")), "find:state", () => showFind(true));
+    room -= words.length - 1;
+  }
+  if (asks && room > 0) out.push(rule("─".repeat(cols)));
   return out;
 }
 
@@ -2099,7 +2362,9 @@ function draw() {
   const cols = process.stdout.columns || 60, rows = process.stdout.rows || 24;
   const touch = ui.touch = wantsTouch(cols, rows);
   ui.tall = rows >= TALL_ROWS;
-  const footRows = autopilotOn() && !ui.menu ? (ui.tall ? BAR_ROWS : 1) : touch ? FOOT_ROWS : 1;
+  // Auto-pilot's bar gives its place to the search field's keys while that is open.
+  const piloting = () => autopilotOn() && !ui.menu && !ui.typing;
+  const footRows = piloting() ? (ui.tall ? BAR_ROWS : 1) : touch ? FOOT_ROWS : 1;
   ui.slack = new Set();
   // The key list (#37) covers whichever view it was opened from.
   if (ui.help) return paint(helpLines(cols, rows), rows);
@@ -2110,6 +2375,7 @@ function draw() {
 
   const view = ui.view, items = shown(view), chosen = items[ui.sel[view]], action = actionFor(view, chosen);
   out.push(...headerLines(cols, rows, autopilot));
+  out.push(...findLines(items, cols, rows, out.length, footRows, autopilot));
 
   // The list, scrolled so the selected row is in full view, above any notice.
   // A question is on its own row, under the button that asks it, not down here.
@@ -2123,6 +2389,9 @@ function draw() {
   const blocked = Boolean(acting() || ui.menu || ui.confirm);
   const here = (doing, number) => doing != null && doing.root === ui.root && doing.number === number;
   const starting = (number) => ui.launching?.view === view && here(ui.launching, number);
+  // What the list is filtered or sorted by, each row shows (#147).
+  const { tag, time, status, sort } = ui.query[view], byAge = time || sort === "newest" || sort === "oldest";
+  const byTag = tag !== null || sort === "tag", closing = view === "issues" && (status || sort === "status") ? closers() : null;
   const lines = [], owner = [], hits = [], talls = [], seps = new Set();
   let asked = null;
   let selStart = 0, selEnd = 0;
@@ -2132,8 +2401,10 @@ function draw() {
     // In Auto-pilot mode an issue row is its checkbox: no Resolve or Close button (#31).
     const check = autopilot && isNumber(x.number) ? ui.autopilot.checked.has(x.number) : null;
     const on = i === ui.sel[view], running = isNumber(x.number) && (starting(x.number) || here(view === "prs" ? ui.merging : ui.closing, x.number));
-    const more = { running, tall: ui.tall, ...(autopilot ? {} : rowCells(view, x, i, blocked)) };
-    let row = view === "prs" ? prRow(x, on, cols, more) : issueRow(x, on, cols, { ...more, check });
+    const more = { running, tall: ui.tall, aged: byAge ? "createdAt" : "updatedAt", ...(autopilot ? {} : rowCells(view, x, i, blocked)) };
+    const closer = closing?.get(x.number);
+    let row = view === "prs" ? prRow(x, on, cols, { ...more, tags: byTag ? x.labels : [] })
+      : issueRow(x, on, cols, { ...more, check, pr: closing && (closer ? `PR ${closer.ref}` : NO_PR) });
     if (row.buttons) {
       const { line, count, hits: found } = row.buttons, at = lines.length + line;
       for (let k = 0; k < count; k++) talls[at + k] = found;
@@ -2145,13 +2416,21 @@ function draw() {
     for (const l of row) { lines.push(l); owner.push(i); }
     if (i === ui.sel[view]) selEnd = lines.length;
   });
-  if (!items.length) {
+  const total = ui[view].length;
+  if (total && !items.length) {
+    lines.push(` ${dim("○")} ${dim(fit(`No ${view === "prs" ? ui.forge?.pr ?? "pull request" : "issue"} matches`, cols - 4))}`,
+      ...wrap(touch ? "Tap Clear to see all" : "0 clears the search and filters", cols - 4, 2).map((l) => "   " + dim(l)));
+    while (owner.length < lines.length) owner.push(-1);
+  } else if (!total) {
     const msg = ui.error || ui.errors[view] || (ui.loading && !ui.fetched ? "Loading…" : view === "prs" ? `No open ${ui.forge?.pr ?? "pull request"}s` : "No open issues");
     const failed = ui.error || ui.errors[view];
     for (const l of failed ? marked(red("✗"), wrap(msg, cols - 4, height)) : marked(ui.loading ? yellow(spinner()) : dim("○"), wrap(msg, cols - 4, height).map(dim))) { lines.push(l); owner.push(-1); }
     if (unread && !ui.loading && lines.length + 2 <= height) { lines.push("", ...wrap(touch ? "Tap Refresh to try again" : "Press r to try again", cols - 4, 1).map((l) => "   " + dim(l))); owner.push(-1, -1); }
-  } else if (items.length >= LIMIT) {
-    lines.push("", " " + dim(`Showing the ${LIMIT} most recent`)); owner.push(-1, -1);
+  }
+  if (total >= LIMIT) {
+    const said = querying(view) ? `Only the ${LIMIT} most recent are searched` : `Showing the ${LIMIT} most recent`;
+    lines.push("", ...wrap(said, cols - 2, 2).map((l) => " " + dim(l)));
+    while (owner.length < lines.length) owner.push(-1);
   }
   if (ui.follow) {
     if (selStart < ui.top[view]) ui.top[view] = selStart;
@@ -2221,7 +2500,7 @@ function draw() {
 
   // The touch layout's foot, in place of the key hints.
   if (touch) {
-    const bar = autopilot && !ui.menu ? touchBar(pilotCells(), cols) : touchFoot(footCells(items), cols);
+    const bar = piloting() ? touchBar(pilotCells(), cols) : touchFoot(footCells(items), cols);
     barButtons(bar, out.length);
     out.push(...bar.lines);
     return paint(out, rows);
@@ -2236,7 +2515,11 @@ function draw() {
   // hint, or first. m merge #N or c close #N, for the selected row's Merge or Close,
   // comes after ⇥ switch.
   const menuKeys = MENU_KEYS.find((k) => width(k) <= cols) ?? MENU_KEYS.at(-1);
-  if (autopilot && !ui.menu) {
+  if (ui.typing) {
+    out.push(dim(fit(` ${KEYMAP.search.map((e) => e.hint).join(" · ")}`, cols)));
+    return paint(out, rows);
+  }
+  if (piloting()) {
     // Start's count is of the checked issues it would send: none while the issues
     // can't be fetched, though what is checked is kept for the next fetch.
     const bar = autopilotBar(cols, checkedNumbers().length);
@@ -2249,10 +2532,12 @@ function draw() {
   const press = view === "prs" ? mergeFor(chosen) : closeFor(chosen);
   const pressKey = press ? `${view === "prs" ? "m merge" : "c close"} ${press.ref} · ` : "";
   const rest = `s profiles · r refresh · o repo · q close`;
-  const tiers = [` ${lead}↑↓ select · ⏎ open · ${pilot}⇥ switch · ? keys · ${pressKey}${rest}`,
-    ` ${lead}↑↓ select · ⏎ open · ? keys · ${pilot}⇥ switch · ${pressKey}${rest}`,
-    ` ${lead}? keys · ↑↓ select · ⏎ open · ${pilot}⇥ switch · ${pressKey}${rest}`];
-  const keys = ui.menu ? menuKeys : tiers.find((t) => width(t.slice(0, t.indexOf("? keys") + 6)) <= cols) ?? tiers.at(-1);
+  // With a search, filter or sort on, the key that clears them is named with it (#147).
+  const help = querying(view) ? "? keys · 0 clear" : "? keys";
+  const tiers = [` ${lead}↑↓ select · ⏎ open · ${pilot}⇥ switch · ${help} · ${pressKey}${rest}`,
+    ` ${lead}↑↓ select · ⏎ open · ${help} · ${pilot}⇥ switch · ${pressKey}${rest}`,
+    ` ${lead}${help} · ↑↓ select · ⏎ open · ${pilot}⇥ switch · ${pressKey}${rest}`];
+  const keys = ui.menu ? menuKeys : tiers.find((t) => width(t.slice(0, t.indexOf(help) + help.length)) <= cols) ?? tiers.at(-1);
   out.push(dim(fit(keys, cols)));
   paint(out, rows);
 }
@@ -2294,13 +2579,16 @@ function pilotCells() {
 }
 
 // The foot: moving through the rows, or through the profile menu while it's open, with
-// a way out of it; and with nothing listed, another try.
+// a way out of it; and with nothing listed, another try. While the search field is open, its
+// two ways out; and with every row filtered out, the way back to them (#147).
 function footCells(items) {
   if (ui.menu) {
     const m = ui.menu, go = (by) => () => { m.sel = Math.max(0, Math.min(m.entries.length - 1, m.sel + by)); draw(); };
     return [{ label: "▲", id: "bar:up", action: go(-1) }, { label: "▼", id: "bar:down", action: go(1) }, { label: "Cancel", id: "bar:cancel", action: () => closeMenu() }];
   }
-  if (!items.length) return [{ label: "Refresh", id: "tool:↻", state: ui.loading ? "off" : "plain", action: () => refresh() }];
+  if (ui.typing) return [{ label: "Done", id: "bar:done", action: () => closeSearch() }, { label: "Drop", id: "bar:drop", action: () => dropSearch() }];
+  if (!items.length) return [{ label: "Refresh", id: "tool:↻", state: ui.loading ? "off" : "plain", action: () => refresh() },
+    ...(querying(ui.view) ? [{ label: "Clear", id: "find:0", action: () => clearQuery() }] : [])];
   return [{ label: "▲", id: "bar:up", action: () => move(-1) }, { label: "▼", id: "bar:down", action: () => move(1) }];
 }
 
@@ -3422,6 +3710,9 @@ function click(x, y) {
   const at = (row) => ui.buttons.find((b) => b.row === row && x >= b.from && x < b.to);
   const button = at(y) ?? (!ui.confirm && ui.slack.has(y) ? at(y - 1) : undefined);
   const i = ui.rows[y];
+  // The search field closes, its search kept, before anything takes the press (#147): it is
+  // open only while the lists are in front, so no key or paste goes to one out of sight.
+  if (ui.typing) closeSearch();
   // A click anywhere but on the Merge or Close button that asked takes the question back (#13, #27).
   if (ui.confirm && (ui.confirm.kind === "close" ? button?.close : button?.merge) !== ui.confirm.number) {
     cancelMerge();
@@ -3498,18 +3789,20 @@ function quit() {
 
 // Pasted text goes into the button editor's field you are on (#70), the form's text
 // field or the model being added: its line breaks and tabs as spaces, since neither
-// holds one, and with no control character. Anywhere else, on the rows, in the list
-// or the menu, it does nothing.
+// holds one, and with no control character; so does it into the search field (#147).
+// Anywhere else, on the rows, in the list or the menu, it does nothing.
 function pasteText(text) {
   const st = ui.settings;
   if (ui.pasteCR && text.startsWith("\n")) text = text.slice(1);
   if (text) ui.pasteCR = text.endsWith("\r");
+  const typed = text.replace(/\r\n|[\r\n\t]/g, " ");
+  if (text && ui.typing) return typeText(typed);
   if (!text || (st?.mode !== "prompt" && st?.mode !== "edit")) return;
   const adding = st.mode === "edit" && st.form.adding !== null;
   const field = st.mode === "prompt" ? editTarget(st.prompt) : adding ? { key: "model", max: MODEL_MAX } : FIELDS[st.field];
   if (!field.max) return;
   const box = st.mode === "prompt" ? st.prompt : st.form, key = adding ? "adding" : field.key;
-  for (const c of text.replace(/\r\n|[\r\n\t]/g, " ")) {
+  for (const c of typed) {
     if ([...box[key]].length >= field.max) break;
     if (!/[\x00-\x1f\x7f-\x9f]/.test(c)) box[key] += c;
   }
@@ -3532,6 +3825,8 @@ function onInput(data) {
   // ui.pasting outlasts this one. Nothing in it is a key.
   let pasted = "";
   const str = takeColors(data.toString("utf8"));
+  // Whether text follows key `m` in its chunk, not only esc, arrows or clicks.
+  const textAfter = (m) => [...str.slice(m.index + m[0].length).matchAll(KEYS)].some((r) => !r[0].startsWith("\x1b"));
   for (const m of str.matchAll(KEYS)) {
     const k = m[0];
     if (k === PASTE_START) { Object.assign(ui, { pasting: true, pasteCR: false }); continue; }
@@ -3551,10 +3846,7 @@ function onInput(data) {
       const mode = ui.settings.mode, typing = mode === "edit" || mode === "prompt";
       const adding = mode === "edit" && ui.settings.form.adding !== null;
       settingsKey(m);
-      if (typing && (ui.settings?.mode !== mode || (adding && ui.settings.form?.adding === null))) {
-        const rest = str.slice(m.index + k.length);
-        if ([...rest.matchAll(KEYS)].some((r) => !r[0].startsWith("\x1b"))) return;
-      }
+      if (typing && (ui.settings?.mode !== mode || (adding && ui.settings.form?.adding === null)) && textAfter(m)) return;
       continue;
     }
     // So does the profile menu: esc and q close it, not the panel.
@@ -3564,6 +3856,13 @@ function onInput(data) {
       if (button === 64) { ui.top[ui.view] -= 3; draw(); }
       else if (button === 65) { ui.top[ui.view] += 3; draw(); }
       else if (button === 0 && m[4] === "M") click(x, y);
+      continue;
+    }
+    // The search field takes every key (#147). Once one closes it, the rest of a paste sent
+    // as keys is dropped, as above.
+    if (ui.typing) {
+      searchKey(k);
+      if (!ui.typing && textAfter(m)) return;
       continue;
     }
     // While a Merge or Close press asks, y answers it, as Confirm merge or Confirm close
@@ -3576,12 +3875,16 @@ function onInput(data) {
     // In Auto-pilot mode they leave the mode first, nothing checked (#31).
     const autopilot = autopilotOn();
     if (autopilot && (k === "q" || (k === "\x1b" && data.length === 1))) { leaveAutopilot(); draw(); continue; }
-    if (k === "q" || k === "\x03" || (k === "\x1b" && data.length === 1)) return quit();
+    // Esc then puts the find buttons away and clears what the list is searched, filtered and
+    // sorted by, and closes the panel only when there is none of that (#147).
+    const esc = k === "\x1b" && data.length === 1, finding = ui.find || querying(ui.view);
+    if (k === "q" || k === "\x03" || (esc && !finding)) return quit();
     // Any key clears a notice, except the progress of a launch, merge or close still under way.
     if (ui.notice && !(ui.acting && ui.notice.tone === "info")) { ui.notice = null; draw(); }
     // And takes back a Merge or Close press that only asked (#13, #27).
     if (ui.confirm) cancelMerge();
-    if (k === "\x1b[A" || k === "\x1bOA" || k === "k") move(-1);
+    if (esc) { ui.find = false; clearQuery(); }
+    else if (k === "\x1b[A" || k === "\x1bOA" || k === "k") move(-1);
     else if (k === "\x1b[B" || k === "\x1bOB" || k === "j") move(1);
     else if (k === "\x1b[5~") move(-5);
     else if (k === "\x1b[6~") move(5);
@@ -3602,6 +3905,13 @@ function onInput(data) {
     // where the row has that button, so c does nothing in Auto-pilot mode.
     else if (k === "m" && ui.view === "prs") pressRow(mergeFor(shown("prs")[ui.sel.prs]), pressMerge);
     else if (k === "c" && ui.view === "issues" && !autopilot) pressRow(closeFor(shown("issues")[ui.sel.issues]), pressClose);
+    else if (k === "/") openSearch();
+    else if (k === "t" || k === "T") stepTag(k === "t" ? 1 : -1);
+    else if (k === "w") stepTime();
+    else if (k === "u") stepStatus();
+    else if (k === "b") stepSort();
+    else if (k === "0") clearQuery();
+    else if (k === "f") showFind(!ui.find);
     else if (k === "s") openSettings();
     else if (k === "r") { press("tool:↻"); refresh(); }
     else if (k === "?") openHelp(autopilot ? "autopilot" : "main");
@@ -3841,6 +4151,8 @@ else {
     fetchStatus, pollStatus, STATUS_POLL,
     // Every button's key, by mode, as the key list shows them (#37).
     KEYMAP,
+    // What a list shows of its rows, and the search, filters and sort it goes by (#147).
+    shown, noQuery, STATUSES,
     // The buttons' looks, what a merge would meet, and the touch layout.
     rowButtons, readiness, pollPhone, toneFrom, askColors, readPrefs, savePref,
     // Auto-pilot (#31): the mode's toggle, Start, the issues it sends, and the new pane's label.
