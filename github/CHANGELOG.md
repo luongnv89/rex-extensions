@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- **Each row says where its pull request stands, and what to do next.** An icon and a word say it's ready, waiting, blocked or a draft, such as Approved, Checks failed or Needs review. **Merge** has a thin frame once the pull request is ready, and **Review** until then, and the question a Merge press asks starts with the reason. Merge conflicts are new: the panel now reads `mergeable` with the pull requests.
+- **Works by touch.** While the Rex app on iOS or Android is attached to the session, a first tap on a row selects it and the next opens it, `▲` and `▼` at the bottom move through the list, the profile menu gives each profile two lines, and Settings puts Save and Cancel in a bar. The panel asks Rex every 4 seconds which apps are attached (`session.list_clients`). **Touch layout** on Settings' new **Display** tab turns it always on, or off.
+- **Motion can be turned off,** on the **Display** tab or with `REX_GITHUB_MOTION=off`.
+
+### Changed
+
+- **New rows.** A line between rows, bold titles, one line of description, labels as chips, and larger buttons at the right edge, without the number, which the row has. The row no longer shows its URL when selected, so nothing moves as you go through the list: its title is the link.
+- **Merge and Close ask on their own row.** Cancel and Confirm take the place of the row's buttons, with the question right under them, rather than at the bottom of the panel. Meanwhile a press on another row's button only takes the question back; it also started that button's action before. The second click of a double click does nothing, wherever it lands.
+- **The header keeps Settings and Refresh labelled in a narrow pane.** **⚙ Settings** and **↻ Refresh** have their words from 22 columns on. **↗ GitHub** gives way first (the repo's name opens it too), then Auto-pilot's label. `↻` turns while a refresh runs, and the tabs show `…` until the lists are read.
+- **One look per state, for every button,** in Settings and Auto-pilot's bar too: framed for what to do next, at the right edge, plain, or dim when it takes no press now, and none with a solid background. Before, all of them had one, also while they did nothing.
+- **Spinners turn while anything runs:** a merge, a close and an agent starting too. They stood still before, except during a refresh. A pressed button shows it.
+- **Colors that read on any theme.** The panel asks the terminal for its colors, and adjusts the ones it writes words in to a contrast of at least 4.5:1. The selected row has a background. In a terminal that doesn't answer, the theme's colors are used as they are, and the row has a bar.
+- **Settings, the import from mcc and the profile menu look like the lists.** A line between rows, the same background on the selected one, `☐` and `☑` for what is marked, and **✕ Close** in words. Deleting a profile asks right under its buttons, with **Keep** and **Confirm delete**. A profile's name stays whole while it can, and **+ Import** stays in view in a narrow pane, on a line of its own with **+ New**.
+- Notices, errors and Settings' messages start with a mark, `✓`, `✗`, `?` or a spinner. A list that can't be read says so on its tab, and how to try again.
+- Settings has a fourth tab, so its tabs show only their number in a pane narrower than 32 columns rather than 28.
+
 ## 0.2.1 (2026-12-22)
 
 ### Fixed
