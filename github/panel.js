@@ -234,8 +234,8 @@ function plain(md) {
 // ── Forges: GitHub through `gh`, GitLab through `glab` ──────────────────────
 // Each turns its CLI's JSON into one shape the rows draw from:
 //   repo  { name, url, merges?, autoDelete?, defaultBranch? }
-//   pr    { ref, number, title, body, author, branch, head?, cross?, base?, draft, review, checks, conflicts, clear?, updatedAt, url }
-//   issue { ref, number, title, body, author, labels: [{ name, color }], updatedAt, url }
+//   pr    { ref, number, title, body, author, branch, head?, cross?, base?, draft, review, checks, conflicts, clear?, labels, closes, createdAt, updatedAt, url }
+//   issue { ref, number, title, body, author, labels: [{ name, color }], createdAt, updatedAt, url }
 // `number` is the bare number an agent is handed; `ref` is only for display. For a
 // pull request's Merge button (#13), `head` is its head commit and, on GitHub,
 // `merges` says which merge methods the repo allows. For the branch a merge
@@ -244,9 +244,37 @@ function plain(md) {
 // it merges into; `autoDelete` says whether GitHub already deletes a merged pull
 // request's branch itself; `defaultBranch` is the repo's default branch, or null.
 // `conflicts` says the forge found merge conflicts, and `clear`, on GitLab, that
-// nothing blocks a merge.
+// nothing blocks a merge. `closes` is the numbers of this repo's issues a merge closes
+// (#147), null when gh didn't say.
 
 const hex = (color) => (color || "").replace(/^#/, "");
+// The labels of a row, given as names (whose colors come from the project's) or as
+// { name, color }. Names are cleaned here, as titles are: they are drawn and picked from.
+const labelsOf = (list, colors = {}) => (list ?? []).map((l) => (typeof l === "string"
+  ? { name: clean(l), color: hex(Object.hasOwn(colors, l) ? colors[l] : "") } : { name: clean(l.name), color: hex(l.color) }));
+
+// The issues a GitHub pull request closes, by gh's word: those of its own repo only, as
+// another repo's have numbers of their own.
+function closedByGitHub(p) {
+  if (!Array.isArray(p.closingIssuesReferences)) return null;
+  const repo = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\//.exec(p.url ?? "")?.[1].toLowerCase();
+  return p.closingIssuesReferences.filter((r) => repo && `${r.repository?.owner?.login}/${r.repository?.name}`.toLowerCase() === repo && isNumber(r.number)).map((r) => r.number);
+}
+
+// The issues a GitLab merge request closes: glab's list doesn't say, so they are read from
+// its description by GitLab's own default closing pattern ("Closes #1, #2 and #3"), for
+// the project's own #N only. A description is anyone's text: no part of either pattern
+// can match the same characters in two ways, so a long one can't stall the panel.
+const CLOSING = /\b(?:[Cc]los(?:e[sd]?|ing)|[Ff]ix(?:e[sd]|ing)?|[Rr]esolv(?:e[sd]?|ing)|[Ii]mplement(?:s|ed|ing)?):? +(?=(?:issues? +)?#\d)/g;
+const CLOSED = /(?:issues? +)?#(\d+)(?!\w)(?: *,(?: +and +| *)| +(?:and +)?)?/y;
+function closedByGitLab(description) {
+  const text = description || "", found = new Set();
+  for (const m of text.matchAll(CLOSING)) {
+    CLOSED.lastIndex = m.index + m[0].length;
+    for (let r; (r = CLOSED.exec(text));) if (isNumber(Number(r[1]))) found.add(Number(r[1]));
+  }
+  return [...found];
+}
 const REVIEW = { APPROVED: "approved", CHANGES_REQUESTED: "changes", REVIEW_REQUIRED: "review" };
 // GitLab's merge status says when changes are requested or approval is missing,
 // but not when a merge request is approved; its pipeline isn't in the list output.
@@ -256,8 +284,8 @@ const FORGES = {
   github: {
     name: "GitHub", cli: "gh", prs: "Pull requests", pr: "pull request",
     repoArgs: ["repo", "view", "--json", "nameWithOwner,url,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed,deleteBranchOnMerge,defaultBranchRef"],
-    prArgs: ["pr", "list", "--limit", String(LIMIT), "--json", "number,title,body,author,isDraft,headRefName,headRefOid,isCrossRepository,baseRefName,updatedAt,url,reviewDecision,statusCheckRollup,mergeable"],
-    issueArgs: ["issue", "list", "--limit", String(LIMIT), "--json", "number,title,body,author,labels,updatedAt,url"],
+    prArgs: ["pr", "list", "--limit", String(LIMIT), "--json", "number,title,body,author,isDraft,headRefName,headRefOid,isCrossRepository,baseRefName,updatedAt,url,reviewDecision,statusCheckRollup,mergeable,labels,createdAt,closingIssuesReferences"],
+    issueArgs: ["issue", "list", "--limit", String(LIMIT), "--json", "number,title,body,author,labels,createdAt,updatedAt,url"],
     repo: (r) => ({
       name: r.nameWithOwner, url: r.url, merges: { squash: r.squashMergeAllowed, merge: r.mergeCommitAllowed, rebase: r.rebaseMergeAllowed },
       autoDelete: r.deleteBranchOnMerge === true, defaultBranch: typeof r.defaultBranchRef?.name === "string" ? r.defaultBranchRef.name : null,
@@ -266,11 +294,11 @@ const FORGES = {
       ref: `#${p.number}`, number: p.number, title: clean(p.title), body: plain(p.body), author: p.author?.login, branch: p.headRefName, head: p.headRefOid,
       cross: typeof p.isCrossRepository === "boolean" ? p.isCrossRepository : null, base: typeof p.baseRefName === "string" ? p.baseRefName : null,
       draft: Boolean(p.isDraft), review: REVIEW[p.reviewDecision] ?? null, checks: checks(p.statusCheckRollup), conflicts: p.mergeable === "CONFLICTING",
-      updatedAt: p.updatedAt, url: p.url,
+      labels: labelsOf(p.labels), closes: closedByGitHub(p), createdAt: p.createdAt, updatedAt: p.updatedAt, url: p.url,
     }),
     toIssue: (i) => ({
       ref: `#${i.number}`, number: i.number, title: clean(i.title), body: plain(i.body), author: i.author?.login,
-      labels: (i.labels ?? []).map((l) => ({ name: l.name, color: hex(l.color) })), updatedAt: i.updatedAt, url: i.url,
+      labels: labelsOf(i.labels), createdAt: i.createdAt, updatedAt: i.updatedAt, url: i.url,
     }),
     // Merging (#13): `gh pr merge` by the repo's method, then `gh pr view` for what
     // became of it: true when merged, false while still open (auto-merge or a merge
@@ -294,16 +322,15 @@ const FORGES = {
     // The lists carry label names only; the colors come from the project's labels.
     labelArgs: ["label", "list", "--per-page", "100", "--output", "json"],
     repo: (r) => ({ name: r.path_with_namespace, url: r.web_url }),
-    toPr: (m) => ({
+    toPr: (m, colors) => ({
       ref: `!${m.iid}`, number: m.iid, title: clean(m.title), body: plain(m.description), author: m.author?.username, branch: m.source_branch, head: m.sha,
       draft: Boolean(m.draft ?? m.work_in_progress), review: MERGE_REVIEW[m.detailed_merge_status] ?? null, checks: m.detailed_merge_status === "ci_still_running" ? "pending" : null,
       conflicts: m.has_conflicts === true || m.detailed_merge_status === "conflict", clear: m.detailed_merge_status === "mergeable",
-      updatedAt: m.updated_at, url: m.web_url,
+      labels: labelsOf(m.labels, colors), closes: closedByGitLab(m.description), createdAt: m.created_at, updatedAt: m.updated_at, url: m.web_url,
     }),
-    toIssue: (i, colors = {}) => ({
+    toIssue: (i, colors) => ({
       ref: `#${i.iid}`, number: i.iid, title: clean(i.title), body: plain(i.description), author: i.author?.username,
-      labels: (i.labels ?? []).map((l) => (typeof l === "string" ? { name: l, color: hex(colors[l]) } : { name: l.name, color: hex(l.color) })),
-      updatedAt: i.updated_at, url: i.web_url,
+      labels: labelsOf(i.labels, colors), createdAt: i.created_at, updatedAt: i.updated_at, url: i.web_url,
     }),
     // Merging (#13): `glab mr merge` by the project's own merge method, which glab
     // applies when no method is passed, then `glab mr view` for what became of it.
@@ -789,15 +816,21 @@ const forgeCache = new Map();
 async function load(forge, root) {
   const sh = (args) => run(forge.cli, args, { cwd: root }).catch((e) =>
     ({ code: -1, stderr: e.code === "ENOENT" ? `${forge.cli} isn't installed` : `Can't run ${forge.cli}: ${e.message}` }));
+  // gh before 2.72 can't say which issues a pull request closes, and refuses the whole list
+  // for being asked: it is asked again for the rest.
+  const listPrs = async () => {
+    const r = await sh(forge.prArgs);
+    return r.code !== 0 && r.stderr?.includes('Unknown JSON field: "closingIssuesReferences"') ? sh(forge.prArgs.map((a) => a.replace(",closingIssuesReferences", ""))) : r;
+  };
   const [repo, prs, issues, labels] = await Promise.all([
-    sh(forge.repoArgs), sh(forge.prArgs), sh(forge.issueArgs), forge.labelArgs ? sh(forge.labelArgs) : null,
+    sh(forge.repoArgs), listPrs(), sh(forge.issueArgs), forge.labelArgs ? sh(forge.labelArgs) : null,
   ]);
   if (repo.code !== 0) return { error: firstLine(repo.stderr) || `Not a ${forge.name} repository` };
   const colors = {};
   // Label colors are a nicety: without them the dots are grey.
   try { if (labels?.code === 0) for (const l of JSON.parse(labels.stdout)) colors[l.name] = l.color; } catch {}
   const result = { repo: forge.repo(JSON.parse(repo.stdout)), errors: {}, prs: [], issues: [] };
-  if (prs.code === 0) result.prs = JSON.parse(prs.stdout).map(forge.toPr); else result.errors.prs = firstLine(prs.stderr);
+  if (prs.code === 0) result.prs = JSON.parse(prs.stdout).map((p) => forge.toPr(p, colors)); else result.errors.prs = firstLine(prs.stderr);
   if (issues.code === 0) result.issues = JSON.parse(issues.stdout).map((i) => forge.toIssue(i, colors)); else result.errors.issues = firstLine(issues.stderr);
   return result;
 }
@@ -1780,8 +1813,8 @@ function labelChips(labels, room) {
   let w = 0, s = "";
   for (const [i, l] of labels.entries()) {
     const rest = labels.length - i - 1, gap = w ? 1 : 0, spare = room - w - gap - (rest ? 3 : 0);
-    const name = fit(clean(l.name), Math.min(18, spare - 4));
-    if (spare < 7 || (w && width(name) < width(clean(l.name)) && spare < 12)) { if (room - w >= 3) { s += dim(` +${labels.length - i}`); w += 2 + String(labels.length - i).length; } break; }
+    const name = fit(l.name, Math.min(18, spare - 4));
+    if (spare < 7 || (w && width(name) < width(l.name) && spare < 12)) { if (room - w >= 3) { s += dim(` +${labels.length - i}`); w += 2 + String(labels.length - i).length; } break; }
     const c = ` ${rgb(l.color)("●")} ${name} `;
     s += " ".repeat(gap) + (ui.tone ? over(ui.tone.chip, c) : c);
     w += gap + width(name) + 4;

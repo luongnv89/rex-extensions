@@ -218,7 +218,7 @@ test("GitHub JSON maps to the row shape", () => {
     number: 3, title: "Fix", body: "## Why\nBecause", author: { login: "ann" }, isDraft: true, headRefName: "fix", headRefOid: head,
     updatedAt: "2026-01-01T00:00:00Z", url: "u", reviewDecision: "CHANGES_REQUESTED", statusCheckRollup: [{ state: "PENDING" }],
   });
-  assert.deepEqual(p, { ref: "#3", number: 3, title: "Fix", body: "Because", author: "ann", branch: "fix", head, cross: null, base: null, draft: true, review: "changes", checks: "pending", conflicts: false, updatedAt: "2026-01-01T00:00:00Z", url: "u" });
+  assert.deepEqual(p, { ref: "#3", number: 3, title: "Fix", body: "Because", author: "ann", branch: "fix", head, cross: null, base: null, draft: true, review: "changes", checks: "pending", conflicts: false, labels: [], closes: null, createdAt: undefined, updatedAt: "2026-01-01T00:00:00Z", url: "u" });
   // Merge conflicts, when GitHub has worked them out: UNKNOWN isn't one.
   assert.ok(github.prArgs.at(-1).split(",").includes("mergeable"));
   assert.deepEqual(["CONFLICTING", "MERGEABLE", "UNKNOWN", undefined].map((mergeable) => github.toPr({ number: 1, mergeable }).conflicts), [true, false, false, false]);
@@ -226,6 +226,44 @@ test("GitHub JSON maps to the row shape", () => {
   assert.deepEqual(i.labels, [{ name: "bug", color: "d73a4a" }]);
   assert.equal(i.ref, "#4");
   assert.equal(i.number, 4);
+  // What the lists are filtered and sorted by (#147): labels and the creation date, on both.
+  for (const args of [github.prArgs, github.issueArgs]) for (const field of ["labels", "createdAt"]) assert.ok(args.at(-1).split(",").includes(field), `${args[0]} ${field}`);
+  const createdAt = "2026-02-03T04:05:06Z", labels = [{ name: "a\x1b[2J&amp;b", color: "d73a4a" }];
+  for (const row of [github.toPr({ number: 1, labels, createdAt }), github.toIssue({ number: 1, labels, createdAt })]) {
+    assert.deepEqual([row.labels, row.createdAt], [[{ name: "a [2J&b", color: "d73a4a" }], createdAt]);
+  }
+});
+
+test("a GitHub pull request closes the issues gh links to it in its own repo, and none that is another repo's (#147)", () => {
+  const { github } = FORGES;
+  assert.ok(github.prArgs.at(-1).split(",").includes("closingIssuesReferences"));
+  const ref = (number, owner, name) => ({ number, url: "u", repository: { name, owner: { login: owner } } });
+  const closes = (refs, url = "https://github.com/Octo/Panel/pull/9") => github.toPr({ number: 9, url, closingIssuesReferences: refs }).closes;
+  assert.deepEqual(closes([ref(3, "octo", "panel"), ref(4, "Octo", "Panel")]), [3, 4]);
+  assert.deepEqual(closes([ref(3, "octo", "other"), ref(4, "else", "panel"), { number: 5 }]), []);
+  assert.deepEqual(closes([ref("3", "octo", "panel"), ref(2 ** 53, "octo", "panel"), ref(0, "octo", "panel")]), []);
+  assert.deepEqual(closes([]), []);
+  // No URL to tell the repo by, and a gh that didn't say.
+  assert.deepEqual(closes([{ number: 5 }], undefined), []);
+  assert.deepEqual(closes([{ number: 5 }], "nonsense"), []);
+  assert.equal(closes(undefined), null);
+});
+
+test("a GitLab merge request closes the issues its description says it does, in GitLab's own words (#147)", { timeout: 10000 }, () => {
+  const closes = (description) => FORGES.gitlab.toPr({ iid: 1, description }).closes;
+  for (const verb of ["close", "closes", "closed", "closing", "fix", "fixes", "fixed", "fixing", "resolve", "resolves", "resolved", "resolving", "implement", "implements", "implemented", "implementing"]) {
+    assert.deepEqual(closes(`${verb} #12`), [12], verb);
+    assert.deepEqual(closes(`Text.\n\n${verb[0].toUpperCase()}${verb.slice(1)}: #12.`), [12], verb);
+  }
+  assert.deepEqual(closes("Closes #1, #2 and #3"), [1, 2, 3]);
+  assert.deepEqual(closes("Closes #1, #2, and #3. Fixes issue #4 and resolves #1"), [1, 2, 3, 4]);
+  // Its body as the row shows it has no code, and is cut: the description is read whole.
+  assert.deepEqual(closes(`${"word ".repeat(400)}\nCloses #7`), [7]);
+  // Another project's issue, a mention, and what only looks like either.
+  for (const other of ["Closes group/project#3", "Closes https://gitlab.com/g/p/-/issues/3", "See #3", "Discloses #3", "Closes#3", "Closes #", "Closes #3abc", "Closes !3", `Closes #${"9".repeat(30)}`, "", null]) assert.deepEqual(closes(other), [], String(other));
+  assert.deepEqual(closes("Closes #1, group/project#2 and #3"), [1]);
+  // Text made to stall a pattern: each is a minute or more for one that backtracks.
+  for (const hostile of [`Closes${" ".repeat(300000)}`, `Closes #1${" ".repeat(300000)}x`, `Closes #1 ,${" ".repeat(300000)}x`, "closes ".repeat(100000), `Closes #${"1".repeat(300000)}x`]) assert.ok(closes(hostile).length <= 1);
 });
 
 test("GitLab JSON maps to the row shape", () => {
@@ -235,18 +273,20 @@ test("GitLab JSON maps to the row shape", () => {
     iid: 4270, title: "fix(release): keep notes", description: "## Description\n\nKeeps the <b>notes</b>.", draft: false,
     source_branch: "8703-keep", author: { username: "amegahed12" }, detailed_merge_status: "requested_changes",
     updated_at: "2026-10-31T22:26:56.631Z", web_url: "https://gitlab.com/g/p/-/merge_requests/4270", sha: "b".repeat(40),
+    created_at: "2026-10-30T10:00:00.000Z", labels: ["bug", "constructor"],
   };
   // The head commit, for its Merge button (#13).
-  assert.deepEqual(gitlab.toPr(mr), {
+  assert.deepEqual(gitlab.toPr(mr, { bug: "#d9534f" }), {
     ref: "!4270", number: 4270, title: "fix(release): keep notes", body: "Keeps the notes .", author: "amegahed12", branch: "8703-keep", head: "b".repeat(40),
-    draft: false, review: "changes", checks: null, conflicts: false, clear: false, updatedAt: mr.updated_at, url: mr.web_url,
+    draft: false, review: "changes", checks: null, conflicts: false, clear: false,
+    labels: [{ name: "bug", color: "d9534f" }, { name: "constructor", color: "" }], closes: [], createdAt: mr.created_at, updatedAt: mr.updated_at, url: mr.web_url,
   });
   const status = (detailed_merge_status) => { const { review, checks, conflicts, clear } = gitlab.toPr({ ...mr, detailed_merge_status }); return [review, checks, conflicts, clear]; };
   assert.deepEqual(["mergeable", "conflict", "ci_still_running"].map(status), [[null, null, false, true], [null, null, true, false], [null, "pending", false, false]]);
   assert.equal(gitlab.toPr({ ...mr, draft: undefined, work_in_progress: true }).draft, true);
-  const issue = { iid: 9, title: "Crash", description: null, author: { username: "bob" }, labels: ["bug", "type::feature"], updated_at: "t", web_url: "u" };
+  const issue = { iid: 9, title: "Crash", description: null, author: { username: "bob" }, labels: ["bug", "type::feature"], created_at: "c", updated_at: "t", web_url: "u" };
   const i = gitlab.toIssue(issue, { bug: "#d9534f" });
-  assert.deepEqual(i, { ref: "#9", number: 9, title: "Crash", body: "", author: "bob", labels: [{ name: "bug", color: "d9534f" }, { name: "type::feature", color: "" }], updatedAt: "t", url: "u" });
+  assert.deepEqual(i, { ref: "#9", number: 9, title: "Crash", body: "", author: "bob", labels: [{ name: "bug", color: "d9534f" }, { name: "type::feature", color: "" }], createdAt: "c", updatedAt: "t", url: "u" });
   const row = issueRow({ ...i, updatedAt: iso(60) }, false, 80).map(strip);
   assert.match(row.at(-2), /#9 · bob · 1m$/);
   assert.match(row.at(-1), /● bug +● type::feature/);
@@ -3091,10 +3131,11 @@ async function followFolder(t) {
 // detached HEAD), with uncommitted changes when `dirty`, and local branches
 // `tips`, { name: commit }. `gitFail` answers a git step instead, by its name:
 // head (branch --show-current), status, switch, pull, fetch or delete (branch -D).
-// Restored when the test ends.
+// `prJson` and `issueJson` give, for a number, the fields of its JSON that a test wants
+// otherwise (#147). Restored when the test ends.
 function fakeForge(t, { forge = "github", open = [10, 11, 12, 13, 14], merges = ALL_MERGES, reply = { code: 0, stdout: "" }, queued = false, view = null, issues = [], closeReply = { code: 0, stdout: "" },
   cross = false, autoDelete = false, deleteReply = { code: 0, stdout: "" }, branch = (n) => `b${n}`,
-  current = "work", dirty = false, tips = {}, gitFail = {} } = {}) {
+  current = "work", dirty = false, tips = {}, gitFail = {}, prJson = () => ({}), issueJson = () => ({}) } = {}) {
   t.after(() => { git = missing("git"); gh = missing("gh"); glab = missing("glab"); hold = () => false; held.length = 0; });
   const state = { open: open.slice(), issues: issues.slice(), deleted: [], local: { current, tips: { ...tips } } };
   const host = forge === "gitlab" ? "gitlab.com" : "github.com";
@@ -3134,11 +3175,12 @@ function fakeForge(t, { forge = "github", open = [10, 11, 12, 13, 14], merges = 
       }
       if (args[0] === "issue" && args[1] === "close") return close(args);
       if (args[0] === "issue") return { code: 0, stdout: JSON.stringify(state.issues.map((n) => ({
-        number: n, title: `Issue ${n}`, body: `About ${n}`, author: { login: "a" }, labels: [], updatedAt: iso(60), url: `https://x/issues/${n}`,
+        number: n, title: `Issue ${n}`, body: `About ${n}`, author: { login: "a" }, labels: [], createdAt: iso(60), updatedAt: iso(60), url: `https://x/issues/${n}`, ...issueJson(n),
       }))) };
       if (args[1] === "list") return { code: 0, stdout: JSON.stringify(state.open.map((n) => ({
         number: n, title: `Title ${n}`, body: `Body ${n}`, author: { login: "a" }, isDraft: false, headRefName: branch(n), headRefOid: headOf(n),
         ...(cross === null ? {} : { isCrossRepository: cross }), baseRefName: "main", updatedAt: iso(60), url: `https://x/pull/${n}`, reviewDecision: "", statusCheckRollup: [],
+        labels: [], createdAt: iso(60), closingIssuesReferences: [], ...prJson(n),
       }))) };
       if (args[1] === "merge") return merge(args);
       if (args[1] === "view") return view ?? { code: 0, stdout: JSON.stringify({ state: isOpen(args) ? "OPEN" : "MERGED" }) };
@@ -3149,12 +3191,12 @@ function fakeForge(t, { forge = "github", open = [10, 11, 12, 13, 14], merges = 
       if (args[0] === "repo") return { code: 0, stdout: JSON.stringify({ path_with_namespace: "g/p", web_url: "https://x/g/p" }) };
       if (args[0] === "issue" && args[1] === "close") return close(args);
       if (args[0] === "issue") return { code: 0, stdout: JSON.stringify(state.issues.map((n) => ({
-        iid: n, title: `Issue ${n}`, description: `About ${n}`, author: { username: "a" }, labels: [], updated_at: iso(60), web_url: `https://x/issues/${n}`,
+        iid: n, title: `Issue ${n}`, description: `About ${n}`, author: { username: "a" }, labels: [], created_at: iso(60), updated_at: iso(60), web_url: `https://x/issues/${n}`, ...issueJson(n),
       }))) };
       if (args[0] === "label") return { code: 0, stdout: "[]" };
       if (args[1] === "list") return { code: 0, stdout: JSON.stringify(state.open.map((n) => ({
         iid: n, title: `Title ${n}`, description: `Body ${n}`, author: { username: "a" }, draft: false, source_branch: `b${n}`, sha: headOf(n),
-        updated_at: iso(60), web_url: `https://x/merge_requests/${n}`,
+        labels: [], created_at: iso(60), updated_at: iso(60), web_url: `https://x/merge_requests/${n}`, ...prJson(n),
       }))) };
       if (args[1] === "merge") return merge(args);
       if (args[1] === "view") return view ?? { code: 0, stdout: JSON.stringify({ iid: Number(args[2]), state: isOpen(args) ? "opened" : "merged" }) };
@@ -3189,6 +3231,26 @@ async function mergeVia(lines, ref) {
   pressButton(screen(draw), `Confirm merge ${ref}`);
   await ui.acting;
 }
+
+test("a gh too old to say what a pull request closes still lists them, asked again without that (#147)", async (t) => {
+  await followFolder(t);
+  fakeForge(t, { prJson: () => ({ labels: [{ name: "bug", color: "" }], closingIssuesReferences: undefined }) });
+  const answers = gh;
+  gh = (args) => (args[0] === "pr" && args[1] === "list" && args.at(-1).includes("closingIssuesReferences")
+    ? { code: 1, stderr: 'Unknown JSON field: "closingIssuesReferences"\nAvailable fields:\n  additions\n' } : answers(args));
+  setup("prs");
+  calls.length = 0;
+  await quietly(() => refresh());
+  assert.deepEqual(ui.errors, {});
+  assert.deepEqual(ui.prs.map((p) => [p.number, p.closes, p.labels[0].name]), [10, 11, 12, 13, 14].map((n) => [n, null, "bug"]));
+  assert.equal(cliCalls("gh").filter((c) => c[0] === "pr" && c[1] === "list").length, 2);
+  // Any other refusal is the list's error, and isn't asked again.
+  gh = (args) => (args[0] === "pr" ? { code: 1, stderr: "gh: rate limited" } : answers(args));
+  calls.length = 0;
+  await quietly(() => refresh());
+  assert.deepEqual(ui.errors, { prs: "gh: rate limited" });
+  assert.equal(cliCalls("gh").filter((c) => c[0] === "pr").length, 1);
+});
 
 test("every GitHub pull request row has a Merge button at its right edge, Review beside it, at any width; issues have none (#13)", async (t) => {
   await loadForge(t, { open: [10, 11, 12, 13, 14, 15, 16, 17, 18, 19] });
