@@ -2,10 +2,12 @@
 
 ## Unreleased
 
+## 0.3.0 (2026-12-23)
+
 ### Added
 
 - **Each row says where its pull request stands, and what to do next.** An icon and a word say it's ready, waiting, blocked or a draft, such as Approved, Checks failed or Needs review. **Merge** has a thin frame once the pull request is ready, and **Review** until then, and the question a Merge press asks starts with the reason. Merge conflicts are new: the panel now reads `mergeable` with the pull requests.
-- **Works by touch.** While the Rex app on iOS or Android is attached to the session, a first tap on a row selects it and the next opens it, `▲` and `▼` at the bottom move through the list, the profile menu gives each profile two lines, and Settings puts Save and Cancel in a bar. The panel asks Rex every 4 seconds which apps are attached (`session.list_clients`). **Touch layout** on Settings' new **Display** tab turns it always on, or off.
+- **Works by touch.** While the Rex app on iOS or Android is attached to the session, a first tap on a row selects it and the next opens it, `▲` and `▼` at the bottom move through the list, the profile menu gives each profile two lines, and Settings puts Save and Cancel in a bar. The Mac's view of the pane changes too, for as long as the phone's app is attached. The panel asks Rex every 4 seconds which apps are attached (`session.list_clients`). **Touch layout** on Settings' new **Display** tab turns it always on, or off.
 - **Motion can be turned off,** on the **Display** tab or with `REX_GITHUB_MOTION=off`.
 
 ### Changed

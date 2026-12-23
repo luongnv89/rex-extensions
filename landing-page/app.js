@@ -36,9 +36,20 @@
     '<div class="win-body"><div class="side">' + side + '</div><div class="main">' + main + '</div></div></div>';
   const keys = (range, ...caps) => '<div class="keys" data-show="' + range + '">' + caps.map((k) => '<kbd>' + k + '</kbd>').join("") + '</div>';
 
-  const issue = (n, title, who, tag, age, cls = "") =>
-    '<div class="item ' + cls + '"><div class="t">● ' + title + '</div>' +
-    '<div class="m"><span class="grow-x">#' + n + ' · ' + who + ' · ' + tag + '</span><span>' + age + '</span></div>';
+  // One row of the github panel, as it draws them 36 columns wide: a mark for where it stands, the title, one line
+  // of description, the meta line, then that state in words (or the labels) with the buttons at the right edge.
+  // A button is [label, look]: next is framed, what to do next; off takes no press now; busy is running.
+  const state = (cls, mark) => '<span class="' + cls + '">' + mark + '</span>';
+  const label = (name, color) => '<span class="chip"><span style="color:' + color + '">●</span> ' + name + '</span>';
+  const buttons = (...list) => '<span class="btns">' + list.map(([text, look = ""]) => '<span class="btn ' + look + '">' + text + '</span>').join("") + '</span>';
+  // An issue's buttons: while an agent starts, on one row, no other button takes a press.
+  const issueButtons = (busy) => '<span data-show="0-10200">' + buttons(["Close"], ["Resolve", "next"]) + '</span>' +
+    '<span data-show="10200-14000">' + buttons(["Close", "off"], busy ? ['<span class="wait spin"></span> Starting #42…', "busy"] : ["Resolve", "off"]) + '</span>' +
+    '<span data-show="14000">' + buttons(["Close"], ["Resolve", "next"]) + '</span>';
+  const item = ({ mark, title, body, meta, left, btns, cls = "" }) =>
+    '<div class="item ' + cls + '"><div class="t">' + mark + ' ' + title + '</div>' +
+    '<div class="m">' + body + '</div><div class="m">' + meta + '</div>' +
+    '<div class="act"><span>' + left + '</span>' + btns + '</div></div>';
 
   const SCENES = {
     github: {
@@ -48,27 +59,34 @@
           '<div class="pane"><pre class="tx" data-term="sh"></pre></div>' +
           '<div class="pane grow agent" data-on="11000"><div class="plabel">resolve-42</div><pre class="tx" data-term="agent"></pre></div>' +
           '<div class="pane grow gh" data-on="6800">' +
-            '<div class="gh-head">you/api <span>↻ ↗</span></div>' +
-            '<div class="gh-labels">☑ Auto-pilot · ⚙ Settings · ↻ Refresh · ↗ GitHub</div>' +
+            '<div class="gh-head">you/api <span class="ok">● Operational</span></div>' +
+            '<div class="gh-labels" data-show="0-9000">⚙ Settings  ↻ Refresh  ↗ GitHub</div>' +
+            '<div class="gh-labels" data-show="9000">☑ Auto-pilot  ⚙ Settings  ↻ Refresh</div>' +
             '<div class="rule"></div>' +
             '<div class="switch"><span data-cur="0-9000">Pull requests 2</span><span data-cur="9000">Issues 3</span></div>' +
             '<div class="rule"></div>' +
             '<div data-show="0-9000">' +
-              issue(51, "Retry uploads after a timeout", "sam", "fix/upload-retry", "✓ 2h", "cur") +
-                '<div class="btns"><span class="btn">Review #51</span><span class="btn">Merge #51</span></div></div>' +
-              issue(50, "Run CI on Node 22", "lee", "ci/node-22", "✓ 1d") +
-                '<div class="btns"><span class="btn">Review #50</span><span class="btn">Merge #50</span></div></div>' +
+              item({ mark: state("ok", "✓"), title: "Retry uploads after a timeout", body: "Waits longer between tries.", meta: "#51 · sam · fix/upload-re… · 2h",
+                left: state("ok", "Approved"), btns: buttons(["Review"], ["Merge", "next"]), cls: "cur" }) +
+              '<div class="rule"></div>' +
+              item({ mark: state("bad", "✗"), title: "Run CI on Node 22", body: "Adds Node 22 to the matrix.", meta: "#50 · lee · ci/node-22 · 1d",
+                left: state("bad", "Checks failed"), btns: buttons(["Review", "next"], ["Merge"]) }) +
             '</div>' +
             '<div data-show="9000">' +
-              issue(42, "Export fails on files over 2 GB", "maya", "bug", "3h", "cur") +
-                '<div class="btns"><span class="btn" data-on="10200">Resolve #42</span><span class="btn">Close #42</span></div></div>' +
-              issue(39, "Dark mode for the settings page", "sam", "enhancement", "2d") +
-                '<div class="btns"><span class="btn">Resolve #39</span><span class="btn">Close #39</span></div></div>' +
-              issue(37, "Document the export API", "lee", "docs", "4d") +
-                '<div class="btns"><span class="btn">Resolve #37</span><span class="btn">Close #37</span></div></div>' +
+              item({ mark: '<span data-show="0-10200">⊙</span><span class="wait spin" data-show="10200-14000"></span><span data-show="14000">⊙</span>',
+                title: "Export fails on files over 2 GB", body: "The download stops at 2 GB.", meta: "#42 · maya · 3h", left: label("bug", "#ff6b6b"), cls: "cur",
+                btns: issueButtons(true) }) +
+              '<div class="rule"></div>' +
+              item({ mark: "⊙", title: "Dark mode for the settings page", body: "Follow the system setting.", meta: "#39 · sam · 2d",
+                left: label("ui", "#a2eeef"), btns: issueButtons(false) }) +
+              '<div class="rule"></div>' +
+              item({ mark: "⊙", title: "Document the export API", body: "No page covers it yet.", meta: "#37 · lee · 4d",
+                left: label("docs", "#6cb6ff"), btns: issueButtons(false) }) +
             '</div>' +
-            '<div class="hints" data-show="0-9000">↑↓ select · ⏎ open · ⇥ switch · a review #51 · q close</div>' +
-            '<div class="hints" data-show="9000">↑↓ select · ⏎ open · ⇥ switch · a resolve #42 · q close</div>' +
+            '<div class="note" data-show="10200-14000"><span class="wait spin"></span> Starting Claude Code to resolve issue #42…</div>' +
+            '<div class="note" data-show="14000"><span class="ok">✓</span> Started Claude Code in a new pane: /issue-resolver 42</div>' +
+            '<div class="hints" data-show="0-9000">a review #51 · ? keys · ↑↓ select …</div>' +
+            '<div class="hints" data-show="9000">a resolve #42 · ? keys · ↑↓ select…</div>' +
           '</div>' +
         '</div>' +
         keys("5900-7300", "⌘", "⇧", "G") + keys("8300-9000", "⇥") + keys("9900-10700", "a")),
@@ -96,23 +114,24 @@
           '<div class="pane"><pre class="tx" data-term="sh"></pre></div>' +
         '</div>' +
         '<div class="strip" data-on="4800"><pre class="tx">' +
-          '<span data-show="0-8800"> ▾ mcc usage                                                     updated 4m ago  ↻ refresh</span>' +
-          '<span data-show="8800-9600"> ▾ mcc usage                                                   updated 4m ago  ↻ refreshing</span>' +
-          '<span data-show="9600"> ▾ mcc usage                                                        updated now  ✓ updated</span>' +
-          '\n<span class="dim"> cpu 12% · mem 27.0/32.0 GB · disk 822.1/926.4 GB 89% · net ↓1.2 MB/s ↑40 KB/s</span>' +
+          '<span data-show="0-8800"> ▾ mcc usage <span class="ok">● Claude Code operational</span>                     updated 4m ago   ↻ refresh  </span>' +
+          '<span data-show="8800-9600"> ▾ mcc usage <span class="ok">● Claude Code operational</span>                  updated 4m ago   ⠋ refreshing  </span>' +
+          '<span data-show="9600"> ▾ mcc usage <span class="ok">● Claude Code operational</span>                   updated just now   ✓ updated  </span>' +
+          '\n<span class="dim"> cpu 12% · mem 27.0/32.0 GB · disk 822.1/926.4 GB 89%</span>' +
+          '\n<span class="dim"> net ↓1.2 MB/s ↑40 KB/s · io r 12 MB/s w 3.1 MB/s</span>' +
           '\n<span class="dim">' + "─".repeat(88) + '</span>' +
           '<span data-show="0-12000">' +
-          '\n 1 personal  5h ░░░░░░░░   0%           wk █░░░░░░░  13%   21h57   fable █░░░░░░░   9%' +
-          '\n <span class="hi">2 default</span>   5h ░░░░░░░░   5%   3h17    wk █░░░░░░░  17%   4d4h    fable █░░░░░░░  12%' +
-          '<span data-show="0-9600">\n<span class="hi">►</span>3 work      5h ██░░░░░░  25%   1h27    wk ██░░░░░░  24%   6d0h    fable ████████ <span class="bad"> 97%!!</span></span>' +
-          '<span data-show="9600">\n<span class="hi">►</span>3 work      5h ██░░░░░░  31%   1h26    wk ██░░░░░░  25%   6d0h    fable ████████ <span class="bad"> 98%!!</span></span>' +
-          '\n 4 api       api ██░░░░░░░░░░░░░ est. $4.60 this month of $50.00 budget (9%)' +
+          '\n 1 personal  5h ░░░░░░░   0%           wk █░░░░░░  13%   21h57   fable █░░░░░░   9%' +
+          '\n <span class="hi">2 default</span>   5h ░░░░░░░   5%   3h17    wk █░░░░░░  17%   4d4h    fable █░░░░░░  12%' +
+          '<span data-show="0-9600">\n<span class="hi">►</span>3 work      5h ██░░░░░  25%   1h27    wk ██░░░░░  24%   6d0h    fable ███████ <span class="bad"> 97%!!</span></span>' +
+          '<span data-show="9600">\n<span class="hi">►</span>3 work      5h ██░░░░░  31%   1h26    wk ██░░░░░  25%   6d0h    fable ███████ <span class="bad"> 98%!!</span></span>' +
+          '\n 4 api       api █░░░░░ est. $4.60 this month of $50.00 budget (9%)' +
           '</span>' +
           '<span data-show="12000">' +
-          '\n 1 personal  seen now   login —      upd now   5h —        wk 19:57' +
-          '\n <span class="hi">2 default</span>   seen 1d    login —      upd now   5h 01:17    wk Sun 02:00' +
-          '\n<span class="hi">►</span>3 work      seen 15m   login 6d0h   upd now   5h 23:26    wk Mon 22:00' +
-          '\n 4 api       seen 1m    login —      upd —     api $4.60 of $50.00 (9%)' +
+          '\n 1 personal  seen now   login —       upd now   5h —          wk 19:57' +
+          '\n <span class="hi">2 default</span>   seen 1d    login —       upd now   5h 01:17      wk Sun 02:00' +
+          '\n<span class="hi">►</span>3 work      seen 15m   login 6d0h    upd now   5h 23:26      wk Mon 22:00' +
+          '\n 4 api       seen 1m    login —       upd —     api $4.60 of $50.00 (9%)' +
           '</span>' +
           '\n<span class="dim"> r refresh · c collapse · q close · d details</span>' +
         '</pre></div>' +

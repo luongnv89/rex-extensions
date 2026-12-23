@@ -282,6 +282,8 @@ a:hover { text-decoration-thickness: 2px; }
 .ps, .dim { color: var(--term-dim); }
 .hi { color: #ffffff; font-weight: 700; }
 .bad { color: #ff6b6b; }
+.ok { color: #7fd88f; }
+.wait { color: #e5c07b; }
 .cur-blk { display: inline-block; width: 0.6em; background-color: var(--term-text); animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 .frozen .cur-blk { animation: none; } /* paused means nothing moves, the cursor included */
@@ -289,20 +291,27 @@ a:hover { text-decoration-thickness: 2px; }
 /* The github panel, drawn with rows rather than one block of text so its right-hand columns line up. */
 .gh { white-space: nowrap; }
 .gh-head { display: flex; justify-content: space-between; font-weight: 700; color: #ffffff; }
-.gh-head span { color: var(--term-dim); font-weight: 400; }
-.gh-labels { color: var(--term-dim); overflow: hidden; text-overflow: ellipsis; }
+.gh-head span { font-weight: 400; }
+.gh-labels { color: var(--term-dim); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .rule { height: 0; margin: 0.45em 0; border-top: 1px solid var(--term-line); }
 .switch { display: grid; grid-template-columns: 1fr 1fr; text-align: center; }
 .switch span { padding: 0.1em 0; color: var(--term-dim); }
 .switch span.cur { background-color: var(--term-text); color: var(--term); font-weight: 700; }
-.item { padding: 0.3em 0 0.3em 0.9em; border-left: 0.25em solid transparent; }
-.item.cur { border-left-color: var(--term-text); background-color: var(--term-raise); }
-.item .t { color: #ffffff; overflow: hidden; text-overflow: ellipsis; }
-.item .m { display: flex; gap: 0.6em; color: var(--term-dim); }
-.item .m .grow-x { flex: 1; overflow: hidden; text-overflow: ellipsis; }
-.btns { display: flex; gap: 0.6em; margin-top: 0.25em; }
-.btn { padding: 0 0.5em; border: 1px solid #5c5c5c; border-radius: 0.25em; color: var(--term-text); }
-.btn.on { background-color: var(--term-text); color: var(--term); }
+.item { margin: -0.45em 0; padding: 0.4em 0.5em 0.4em 1.8em; }
+.item.cur { background-color: var(--term-raise); }
+.item .t { margin-left: -1.2em; color: #ffffff; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+.item .m { color: var(--term-dim); overflow: hidden; text-overflow: ellipsis; }
+.act { display: flex; justify-content: space-between; align-items: center; margin-top: 0.3em; }
+.btns { display: flex; }
+.btn { padding: 0.1em 0.6em; border: 1px solid transparent; border-radius: 0.35em; color: var(--term-text); }
+.btn.next { border-color: #8be9fd; color: #8be9fd; }
+.btn.off { color: #6e6e6e; }
+.chip { padding: 0 0.5em; border-radius: 0.25em; background-color: #2b2b2b; color: var(--term-text); }
+.spin::before { content: "⠋"; animation: spin 0.8s steps(1) infinite; }
+@keyframes spin { 0% { content: "⠋"; } 17% { content: "⠹"; } 33% { content: "⠼"; } 50% { content: "⠦"; } 67% { content: "⠇"; } 83% { content: "⠏"; } }
+.frozen .spin::before { animation: none; }
+/* What the panel says about a start, above the key hints and over the end of the list. */
+.note { position: absolute; left: 0.9em; right: 0.9em; bottom: 2.05em; padding: 0.35em 0 0.35em 1.2em; border-top: 1px solid var(--term-line); background-color: var(--term); text-indent: -1.2em; white-space: normal; }
 .hints { position: absolute; left: 0.9em; right: 0.9em; bottom: 0.6em; color: var(--term-dim); overflow: hidden; text-overflow: ellipsis; }
 
 /* The mcc strip, along the bottom of the tab: it rises from nothing when the key is pressed. */

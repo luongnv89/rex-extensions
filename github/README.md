@@ -4,14 +4,14 @@ The open pull requests and issues of the repo you're in, in a side pane of Rex, 
 
 ![The GitHub panel in Rex](docs/preview.svg)
 
-Each row shows the title (up to 2 lines), the description (up to 3 lines) and a meta line:
+Each row shows the title (up to 2 lines), one line of the description and a meta line:
 
 - **Pull requests** (merge requests on GitLab): an icon for where it stands (`✓` ready, `◷` waiting, `✗` blocked, `◌` a draft, `○` nothing known), the number, author, branch and age, and that state in words, such as Approved, Checks failed, Needs review or Conflicts.
 - **Issues:** number, author and age, and its labels in their colors, as many as fit.
 
 Each row's title is a link to its page, for Cmd- or Ctrl-click.
 
-On GitLab, merge requests show as `!123` and have no checks mark: the list doesn't carry pipeline status. Their review state shows Changes requested and Review, but not Approved.
+On GitLab, merge requests show as `!123`. The list doesn't carry pipeline results or approvals, so they never say Checks failed, Checks passed or Approved: they say Conflicts, Needs changes, Draft, Checks running, Needs review or Ready, from GitLab's own merge status.
 
 Click a pull request or issue, or select it and press enter, to open it in your browser.
 
@@ -57,7 +57,7 @@ Press the key in any pane. The panel opens on the right of the tab, 36 columns w
   - `r` refreshes, `o` opens the repo on GitHub or GitLab;
   - `a` resolves the selected issue, or reviews the selected pull request, with an agent, as the selected row's button does (see [Resolve and review with an agent](#resolve-and-review-with-an-agent)). The key hints start with what it acts on, such as `a resolve #12` or `a review #34`. With more than one profile it opens a menu of them just above the key hints, at the bottom of the panel: `↑`/`↓` or `j`/`k` choose, enter starts the one chosen, and esc or `q` closes the menu without starting anything. This works from the keyboard alone;
   - `m` presses the selected pull request's **Merge** button, and `c` the selected issue's **Close** button; both ask first, and `y` confirms (see [Merge a pull request](#merge-a-pull-request) and [Close an issue](#close-an-issue));
-  - `s` opens the settings: the agent profiles, each button's label and prompt, and the merge mode, each on a tab of its own (see [Agent profiles](#agent-profiles));
+  - `s` opens the settings: the agent profiles, each button's label and prompt, the merge mode, and the touch layout and motion, each on a tab of its own (see [Agent profiles](#agent-profiles));
   - `p`, on GitHub's issues, turns Auto-pilot mode on or off. In it, space or `x` checks or unchecks the selected issue, enter is **Start** (it does nothing while no issue is checked), and esc or `q` leave the mode, unchecking everything, rather than close the panel (see [Auto-pilot several issues](#auto-pilot-several-issues));
   - `?` lists every key of the view you're in: the lists, Auto-pilot, the profile menu, the settings or the import from mcc, where space marks a profile and `a` marks them all, to import several at once (see [Import from mcc](#import-from-mcc)). `?`, esc, `q` or a click closes the list, and no other key reaches the view under it. The key hints say `? keys`, early enough to stay in view in a 36-column pane; in a wide pane they also name `m merge #N` or `c close #N` for the selected row;
   - `q` or esc closes the panel.
