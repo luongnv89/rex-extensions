@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- **Search, filter and sort both lists, from the keyboard or by touch ([#147](https://github.com/luongnv89/rex-extensions/issues/147)).** `/` searches the titles, `t` and `T` filter by tag, `w` by when a row was created and `u` by status, and `b` sorts by date, name, tag or status. They combine, each list has its own, and `0` brings the whole list back in its usual order. An issue's status is whether an open pull request closes it. `f`, or a tap on the tab you are on, shows buttons for all of it. A line under the tabs says what is on and how many rows it leaves, and the list says so when nothing matches. Only the 50 rows fetched are searched, and nothing is saved.
+
+### Changed
+
+- **Esc clears a search, filter or sort, and puts their buttons away, before it closes the panel.** With none of them, it closes the panel as before, and `q` always does.
+- **The selection follows its item while a list is searched, filtered or sorted,** also when a refresh moves it.
+- **A Merge or Close question goes away when a refresh takes its row out of the list.** It stayed at the bottom of the panel before, and confirming it did nothing.
+- The panel now reads the labels of pull requests, the issues they close and when each row was created. `gh` before 2.72 can't say which issues a pull request closes, so with it issues can't be filtered or sorted by status.
+
 ## 0.3.0 (2026-12-23)
 
 ### Added
