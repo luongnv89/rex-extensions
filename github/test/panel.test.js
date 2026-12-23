@@ -7718,6 +7718,53 @@ test("at 36 cells the panel shows the find buttons, what is on, and what to do w
   assert.ok(frame("\r").includes(" ○ No open issues"));
 });
 
+test("in the search field with nothing matching, the hint is what works there, and promises no more (#147)", async (t) => {
+  t.after(() => { ui.prefs.touch = "auto"; });
+  for (const [touch, drop, then, clear] of [["off", "esc drops the search", "⏎, then 0 clears the filters", "0 clears the search and filters"], ["on", "Tap Drop to clear the search", "Tap Done, then Clear", "Tap Clear to see all"]]) {
+    await loadFound(t, "issues");
+    ui.prefs.touch = touch;
+    const hint = (...keys) => {
+      const lines = screenAt(36, 26, () => { for (const k of keys) key(k); draw(); });
+      return lines[lines.indexOf(" ○ No issue matches") + 1];
+    };
+    assert.equal(hint("/", ..."zzz"), `   ${drop}`);
+    // With a filter on too, that is still all it does.
+    assert.equal(hint("\r", "t", "/"), `   ${drop}`);
+    // No search to drop: the filters alone hide every row.
+    assert.equal(hint("\x1b", "w", "/"), `   ${then}`);
+    assert.equal(hint("\r"), `   ${clear}`);
+  }
+});
+
+test("where the find buttons don't fit, f and the tab you are on say so, and esc closes the panel at once (#147)", async (t) => {
+  await loadFound(t, "issues");
+  const said = "No room for the buttons in this pane. Their keys still work: ? lists them.";
+  const tab = (cols, rows) => () => onInput(Buffer.from(pressAt(cols - 3, screenAt(cols, rows, draw).findIndex((l) => l?.includes("Issues")))));
+  for (const [cols, rows] of [[36, 11], [27, 26]]) for (const open of [() => key("f"), tab(cols, rows)]) {
+    for (let i = 0; i < 2; i++) {
+      ui.notice = null;
+      const lines = screenAt(cols, rows, open);
+      assert.equal(ui.notice?.text, said);
+      assert.ok(lines.some((l) => l?.includes("No room for the")) && !lines.some((l) => l?.includes("/ Search")), lines.join("\n"));
+    }
+    // Nor do they turn up later, in a pane with room.
+    assert.ok(!screenAt(36, 26, draw).some((l) => l?.includes("/ Search")));
+    assert.equal(noExit(() => screenAt(cols, rows, () => key("\x1b"))), 0);
+  }
+  // Shown, then hidden as the pane shrinks: esc has nothing in sight to put away.
+  ui.notice = null;
+  assert.ok(screenAt(36, 26, () => key("f")).some((l) => l?.includes("/ Search")));
+  assert.equal(ui.notice, null);
+  assert.equal(noExit(() => screenAt(36, 11, () => { draw(); key("\x1b"); })), 0);
+  // The progress of a merge isn't covered.
+  ui.find = false;
+  const merging = { tone: "info", text: "Merging #10…", url: null };
+  Object.assign(ui, { acting: Promise.resolve(), notice: merging });
+  screenAt(36, 11, () => key("f"));
+  assert.equal(ui.notice, merging);
+  Object.assign(ui, { acting: null, notice: null });
+});
+
 test("a long search, tag and status are cut, and what doesn't fit a short pane is counted (#147)", async (t) => {
   const { prs } = await loadFound(t, "prs");
   prs[10].labels = [tag("a very long label name")];
@@ -7871,6 +7918,54 @@ test("a refresh that reorders a sorted list keeps the item selected; an unsorted
   state.open.reverse();
   await quietly(() => refresh());
   assert.deepEqual([ui.sel.prs, shown("prs")[1].number], [1, 14]);
+});
+
+test("a refresh that moves the selected row of a sorted list out of view scrolls to it (#147)", async (t) => {
+  const { prs } = await loadFound(t, "prs");
+  screen(() => { key("b"); key("g"); });
+  assert.equal(shown("prs")[ui.sel.prs].number, 10);
+  prs[10].days = 200;
+  await quietly(() => refresh());
+  const lines = screen(draw);
+  assert.equal(shown("prs")[ui.sel.prs].number, 10);
+  assert.ok(ui.sel.prs > 3 && lines.some((l) => l?.includes("Fix the sidebar")), lines.join("\n"));
+});
+
+test("a refresh counts a time filter's ages again, and nothing moves before it (#147)", async (t) => {
+  const born = iso(3600), now = Date.now(), json = jsonOf(FOUND_PRS, "pull");
+  await loadFound(t, "prs", { prJson: (n) => ({ ...json(n), createdAt: n === 10 ? born : "2020-01-01T00:00:00Z" }) });
+  assert.deepEqual(after("w"), [10]);
+  t.mock.method(Date, "now", () => now + 86400000);
+  assert.deepEqual(after([]), [10]);
+  await quietly(() => refresh());
+  assert.deepEqual(after([]), []);
+});
+
+test("a merged pull request leaves the frame before the checkout is tidied, so a press lands on the row drawn (#147)", async (t) => {
+  // From a fork, so no notice about deleting its branch redraws the list first.
+  await loadFound(t, "prs", { cross: true });
+  hold = (name, args) => name === "git" && args[0] === "branch" && args[1] === "--show-current";
+  opened.length = 0;
+  let merging, lines;
+  await quietly(async () => {
+    const { write } = process.stdout;
+    let frame = "";
+    process.stdout.write = function (s, ...rest) { if (typeof s === "string" && s.startsWith("\x1b[?2026h")) frame = s; return write.call(this, s, ...rest); };
+    try {
+      for (const k of ["g", "m", "y"]) key(k);
+      merging = ui.acting;
+      for (let i = 0; i < 50 && !held.length; i++) await tick();
+      assert.equal(held.length, 1);
+      lines = [...frame.matchAll(/\x1b\[\d+;1H(.*?)\x1b\[0m\x1b\[K/g)].map((m) => strip(m[1]));
+      click(6, lines.findIndex((l) => l.includes("Écrire la barre")));
+    } finally { process.stdout.write = write; }
+    hold = () => false;
+    held[0].answer({ code: 0, stdout: "work\n" });
+    await merging;
+    await idle();
+  });
+  assert.ok(!lines.some((l) => l.includes("Fix the sidebar")), lines.join("\n"));
+  assert.deepEqual(opened, ["https://x/o/p/pull/12"]);
 });
 
 test("merging a pull request keeps the selection of an issues list filtered by whether one is open (#147)", async (t) => {
@@ -8089,6 +8184,21 @@ test("with nothing to step through, t and u say so and change nothing (#147)", a
     assert.ok(lines[5].endsWith("by status") && !lines.some((l) => l?.includes("No PR")), lines.join("\n"));
   }
   screen(() => key("0"));
+});
+
+test("b's status stop says why it leaves the issues as they are while their status isn't known (#147)", async (t) => {
+  await loadFound(t, "issues");
+  const byStatus = (view) => { ui.view = view; after(["0", ..."bbbbb"]); assert.equal(ui.notice, null); after("b"); return ui.notice?.text; };
+  assert.deepEqual([byStatus("issues"), byStatus("prs")], [undefined, undefined]);
+  const answers = gh;
+  gh = (args) => {
+    const r = answers(args);
+    return args[0] === "pr" && args[1] === "list" ? { ...r, stdout: JSON.stringify(JSON.parse(r.stdout).map((p) => ({ ...p, closingIssuesReferences: undefined }))) } : r;
+  };
+  await quietly(() => refresh());
+  assert.match(byStatus("issues"), /^Can't tell which issues have a pull request, so there is no status to sort by/);
+  // The pull requests have theirs all the same.
+  assert.equal(byStatus("prs"), undefined);
 });
 
 test("a filter on the pull requests changes no issue's status (#147)", async (t) => {

@@ -396,6 +396,8 @@ const ui = {
   // saved; whether the find buttons show; and whether the search field takes the keys, which
   // it does only while the lists are in front.
   query: { prs: noQuery(), issues: noQuery() }, find: false, typing: false,
+  // Whether the frame drawn had room for the find buttons (findLines).
+  findDrawn: false,
   rows: [], buttons: [], visible: true, notice: null,
   // Whether the frame being drawn has room for three-line buttons (TALL_ROWS).
   tall: true,
@@ -982,8 +984,11 @@ function setQuery(change) {
 
 // The stop `by` places on from `now`: any, then each of `stops`, then any again.
 const nextOf = (stops, now, by = 1) => { const all = [null, ...stops]; return all[(all.indexOf(now) + by + all.length) % all.length]; };
-// Nothing to step through: said, except over the progress of a launch, merge or close.
+// Why a key or a button here changed nothing: said, except over the progress of a launch,
+// merge or close.
 const noStops = (text) => { if (!ui.acting) say("info", text); };
+// What u and b say while closers doesn't know.
+const NO_CLOSERS = "Can't tell which issues have a pull request, so there is no status to";
 
 // t and T: the labels the fetched rows have, A to Z, then no tag when a row has none. The one
 // chosen stays among them though a refresh took its last row.
@@ -1000,19 +1005,28 @@ function stepTag(by) {
 function stepStatus() {
   const view = ui.view, { status } = ui.query[view], has = new Set(ui[view].map(statusIn(view)));
   const stops = STATUSES[view].filter((s) => has.has(s) || s === status);
-  if (!stops.length) return noStops(has.has(null) ? "Can't tell which issues have a pull request, so there is no status to filter by." : "No status in this list to filter by.");
+  if (!stops.length) return noStops(has.has(null) ? `${NO_CLOSERS} filter by.` : "No status in this list to filter by.");
   setQuery({ status: nextOf(stops, status) });
 }
 
 const stepTime = () => setQuery({ time: nextOf(Object.keys(TIMES), ui.query[ui.view].time) });
-const stepSort = () => setQuery({ sort: nextOf(Object.keys(SORTS), ui.query[ui.view].sort) });
+function stepSort() {
+  const sort = nextOf(Object.keys(SORTS), ui.query[ui.view].sort);
+  setQuery({ sort });
+  if (sort === "status" && ui.view === "issues" && !closers()) noStops(`${NO_CLOSERS} sort by.`);
+}
 const clearQuery = () => setQuery(noQuery());
 
+// Where they don't fit it says so, and leaves them off: nothing out of sight is left on.
 function showFind(on) {
   ui.find = on;
   ui.follow = true;
   draw();
+  if (!on || ui.findDrawn) return;
+  ui.find = false;
+  noStops("No room for the buttons in this pane. Their keys still work: ? lists them.");
 }
+const toggleFind = () => showFind(!(ui.find && ui.findDrawn));
 
 function openSearch() {
   ui.typing = true;
@@ -2286,7 +2300,7 @@ function headerLines(cols, rows, autopilot) {
   const long = ui.forge?.prs ?? "Pull requests", short = long === "Merge requests" ? "MRs" : "PRs";
   const prs = width(long + count("prs")) + 2 <= half ? long : short;
   // The tab you are on shows or hides the find buttons (#147), as f does.
-  const tab = (view) => () => { if (ui.view === view) ui.find = !ui.find; pick(view); };
+  const tab = (view) => () => { const here = ui.view === view; pick(view); if (here) toggleFind(); };
   button(out.length, 0, half, "tab:prs", tab("prs"));
   button(out.length, half, cols - half, "tab:issues", tab("issues"));
   out.push(tabCell(prs + count("prs"), half, ui.view === "prs") + tabCell("Issues" + count("issues"), cols - half, ui.view === "issues"));
@@ -2329,7 +2343,8 @@ function findLines(items, cols, rows, from, footRows, autopilot) {
   let room = rows - from - footRows - LIST_MIN - field;
   const says = asks && (!field || room > 0) ? 1 : 0, each = ui.touch ? 2 : 1, tall = FIND.length / 3 * each + 1;
   room -= says;
-  if (ui.find && cols >= FIND_MIN_COLS && rows >= TOOLS_MIN_ROWS && room >= tall + (asks ? 1 : 0)) {
+  ui.findDrawn = ui.find && cols >= FIND_MIN_COLS && rows >= TOOLS_MIN_ROWS && room >= tall + (asks ? 1 : 0);
+  if (ui.findDrawn) {
     room -= tall;
     const w = Math.floor(cols / 3);
     for (let i = 0; i < FIND.length; i += 3) {
@@ -2418,8 +2433,11 @@ function draw() {
   });
   const total = ui[view].length;
   if (total && !items.length) {
+    // What brings rows back. In the search field 0 is text, and leaving it takes off only the search.
+    const back = !ui.typing ? (touch ? "Tap Clear to see all" : "0 clears the search and filters")
+      : ui.query[view].text.trim() ? (touch ? "Tap Drop to clear the search" : "esc drops the search") : touch ? "Tap Done, then Clear" : "⏎, then 0 clears the filters";
     lines.push(` ${dim("○")} ${dim(fit(`No ${view === "prs" ? ui.forge?.pr ?? "pull request" : "issue"} matches`, cols - 4))}`,
-      ...wrap(touch ? "Tap Clear to see all" : "0 clears the search and filters", cols - 4, 2).map((l) => "   " + dim(l)));
+      ...wrap(back, cols - 4, 2).map((l) => "   " + dim(l)));
     while (owner.length < lines.length) owner.push(-1);
   } else if (!total) {
     const msg = ui.error || ui.errors[view] || (ui.loading && !ui.fetched ? "Loading…" : view === "prs" ? `No open ${ui.forge?.pr ?? "pull request"}s` : "No open issues");
@@ -3877,7 +3895,7 @@ function onInput(data) {
     if (autopilot && (k === "q" || (k === "\x1b" && data.length === 1))) { leaveAutopilot(); draw(); continue; }
     // Esc then puts the find buttons away and clears what the list is searched, filtered and
     // sorted by, and closes the panel only when there is none of that (#147).
-    const esc = k === "\x1b" && data.length === 1, finding = ui.find || querying(ui.view);
+    const esc = k === "\x1b" && data.length === 1, finding = (ui.find && ui.findDrawn) || querying(ui.view);
     if (k === "q" || k === "\x03" || (esc && !finding)) return quit();
     // Any key clears a notice, except the progress of a launch, merge or close still under way.
     if (ui.notice && !(ui.acting && ui.notice.tone === "info")) { ui.notice = null; draw(); }
@@ -3911,7 +3929,7 @@ function onInput(data) {
     else if (k === "u") stepStatus();
     else if (k === "b") stepSort();
     else if (k === "0") clearQuery();
-    else if (k === "f") showFind(!ui.find);
+    else if (k === "f") toggleFind();
     else if (k === "s") openSettings();
     else if (k === "r") { press("tool:↻"); refresh(); }
     else if (k === "?") openHelp(autopilot ? "autopilot" : "main");
