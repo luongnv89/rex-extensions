@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0 (2026-12-25)
+
 ### Added
 
 - **The sessions of a project, from every mcc profile ([#153](https://github.com/luongnv89/rex-extensions/issues/153)).** Finds the Claude Code sessions started in a project, its subfolders and its git worktrees, in the default profile and every mcc profile, under the names mcc gives them. It marks the ones running now, and lists those whose transcript is gone by the prompts you typed. Sessions that moved to another folder, that profiles share, or that ran in a worktree since removed each count once.
