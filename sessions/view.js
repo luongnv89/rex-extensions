@@ -6,11 +6,14 @@
 //   io.refresh()                   read the sessions again
 //   io.ask({ title, text })        ask for a line of text, which comes back to answer()
 //   io.act(what, session)          "focus", "resume", "fork", "copy" or "delete"
+//   io.open(session)               read all of it, which comes back to setDetail()
+//   io.page(session, n)            read a page of its records, which comes back to setPage()
 //   io.quit()                      close the block
 //
 // A frame is a list of rows, a row a list of pieces: text, or [text, SGR codes]. The codes
 // are those rex_sessions_block.lua knows.
 const { stats } = require("./reader.js");
+const { TABS, some } = require("./detail.js");
 const { width, fit, padEnd, padStart, when, lasted, dollars } = require("./text.js");
 
 const BOLD = "1", REVERSE = "7", DIM = "90", RED = "31", GREEN = "32", YELLOW = "33", CYAN = "36";
@@ -55,7 +58,7 @@ class View {
     this.io = io;
     this.columns = columns;
     this.rows = rows;
-    const { sort, down, profile, status, query } = state ?? {};
+    const { sort, down, profile, status, query, open, tab } = state ?? {};
     this.sort = COLUMNS[sort] ? sort : "time";
     this.down = typeof down === "boolean" ? down : COLUMNS[this.sort].down;
     this.profile = typeof profile === "string" ? profile : null;
@@ -69,10 +72,14 @@ class View {
     this.armed = null; // the session whose Delete was pressed once
     this.said = null;
     this.hits = [];
+    // The session in the detail view: { key, tab, top, data, page }, or null for the list.
+    this.detail = typeof open === "string" ? { key: open, tab: TABS[tab] ? tab : 0, top: 0, data: null, page: null } : null;
   }
 
   // What is saved with the block, so it looks the same after the server restarts.
-  get state() { return { sort: this.sort, down: this.down, profile: this.profile, status: this.status, query: this.query }; }
+  get state() {
+    return { sort: this.sort, down: this.down, profile: this.profile, status: this.status, query: this.query, open: this.detail?.key ?? null, tab: this.detail?.tab ?? 0 };
+  }
 
   // ── What it is told ───────────────────────────────────────────────────────
 
@@ -86,7 +93,24 @@ class View {
     // The selected session can be gone: then the one that took its place.
     const list = this.shown();
     if (!list.some((s) => s.key === this.chosen)) this.chosen = (list[Math.min(Math.max(at, 0), list.length - 1)] ?? null)?.key ?? null;
+    if (this.detail) {
+      const s = this.current(), known = this.detail.data;
+      if (!s) this.back();
+      else if (!known || known.size !== s.size || known.end !== s.end || known.status !== s.status) this.io.open(s);
+    }
     this.show();
+  }
+
+  setDetail(key, data) {
+    if (this.detail?.key !== key) return; // another was opened meanwhile
+    this.detail.data = data;
+    this.io.draw();
+  }
+
+  setPage(key, page) {
+    if (this.detail?.key !== key) return;
+    this.detail.page = page;
+    this.io.draw();
   }
 
   setError(message) { this.error = message; this.reading = false; this.show(); }
@@ -168,6 +192,74 @@ class View {
   search() { this.io.ask({ title: "Search titles, prompts, IDs, branches and #PRs", text: this.query }); }
   refresh() { this.io.refresh(); }
 
+  // ── The detail view ───────────────────────────────────────────────────────
+
+  // The session it shows, as the last scan has it.
+  current() { return this.scan?.sessions.find((s) => s.key === this.detail?.key) ?? null; }
+
+  open(s) {
+    if (!s) return;
+    this.chosen = s.key;
+    this.armed = null;
+    this.detail = { key: s.key, tab: 0, top: 0, data: null, page: null };
+    this.io.open(s);
+    this.io.draw();
+  }
+
+  back() { this.detail = null; this.armed = null; this.show(); }
+
+  goTo(tab) {
+    const d = this.detail;
+    d.tab = (tab + TABS.length) % TABS.length;
+    d.top = 0;
+    if (TABS[d.tab][0] === "Data" && !d.page) this.turn(0);
+    this.io.draw();
+  }
+
+  // Goes to a page of the Data tab.
+  turn(page) {
+    const s = this.current();
+    if (!s?.file || (this.detail.page && (page < 0 || page >= this.detail.page.pages))) return;
+    this.detail.top = 0;
+    this.io.page(s, page);
+  }
+
+  // The rows of the tab, built again only when what they show changed.
+  body() {
+    const d = this.detail, made = this.made;
+    if (made && made.data === d.data && made.tab === d.tab && made.page === d.page && made.columns === this.columns) return made.rows;
+    const rows = d.data ? TABS[d.tab][1](d.data, this.columns, d.page) : [[], [["  Reading…", DIM]]];
+    this.made = { data: d.data, tab: d.tab, page: d.page, columns: this.columns, rows };
+    return rows;
+  }
+
+  scroll(by) {
+    const d = this.detail, end = Math.max(0, this.body().length - this.room());
+    d.top = Math.min(Math.max(d.top + by, 0), end);
+    this.io.draw();
+  }
+
+  detailKey(name) {
+    const { tab, page } = this.detail, turns = TABS[tab][0] === "Data" && page;
+    const most = Math.max(1, this.room() - 1);
+    if (/^[1-9]$/.test(name) && TABS[name - 1]) return this.goTo(name - 1);
+    switch (name) {
+      case "escape": case "backspace": return this.back();
+      case "tab": case "right": return this.goTo(tab + 1);
+      case "shift+tab": case "left": return this.goTo(tab - 1);
+      case "up": case "k": return this.scroll(-1);
+      case "down": case "j": return this.scroll(1);
+      case "pageup": return this.scroll(-most);
+      case "pagedown": return this.scroll(most);
+      case "home": return this.scroll(-Infinity);
+      case "end": return this.scroll(Infinity);
+      case "n": return turns ? this.turn(page.page + 1) : undefined;
+      case "p": return turns ? this.turn(page.page - 1) : undefined;
+      case "r": return this.refresh();
+      default: return this.actionKey(name, this.current());
+    }
+  }
+
   // ── Actions ───────────────────────────────────────────────────────────────
 
   // What can be done with a session: [key, label, action].
@@ -203,7 +295,8 @@ class View {
     if (this.error) { if (name === "r") this.refresh(); return; }
     // Any other key takes the first press of Delete back.
     if (name !== "x" && this.armed) { this.armed = null; this.io.draw(); }
-    this.listKey(name);
+    if (this.detail) this.detailKey(name);
+    else this.listKey(name);
   }
 
   listKey(name) {
@@ -215,6 +308,7 @@ class View {
       case "pagedown": return this.move(page);
       case "home": return this.move(-Infinity);
       case "end": return this.move(Infinity);
+      case "enter": return this.open(this.selected());
       case "/": return this.search();
       case "p": return this.filterProfile();
       case "t": return this.filterStatus();
@@ -238,6 +332,8 @@ class View {
   }
 
   wheel(by) {
+    if (this.error) return;
+    if (this.detail) return this.scroll(Math.sign(by) * 3);
     const most = Math.max(0, this.shown().length - this.room());
     this.top = Math.min(Math.max(this.top + Math.sign(by) * 3, 0), most);
     this.io.draw();
@@ -245,11 +341,11 @@ class View {
 
   // ── Drawing ───────────────────────────────────────────────────────────────
 
-  // The rows left for sessions between the three above and the two below.
+  // The rows left between the three above and the two below, in the list and the detail view.
   room() { return Math.max(1, this.rows - 5); }
 
   frame() {
-    const rows = this.error ? this.errorRows() : this.listRows();
+    const rows = this.error ? this.errorRows() : this.detail ? this.detailRows() : this.listRows();
     this.hits = rows.slice(0, this.rows).map((r) => r.hits);
     return rows.slice(0, this.rows).map((r) => r.pieces);
   }
@@ -277,7 +373,6 @@ class View {
     const right = this.reading ? [["Reading… ", DIM]] : [["r Refresh ", CYAN, () => this.refresh()]];
     if (!this.scan) return this.ends([[" Claude Code sessions", BOLD]], right);
     const n = stats(this.scan.sessions);
-    const some = (k, one, more = one + "s") => `${k} ${k === 1 ? one : more}`;
     const long = [some(n.sessions, "session"), some(n.full, "full transcript"), `${n.live} live`, n.cost === null ? null : `~${dollars(n.cost)}`, some(n.prs, "pull request")].filter(Boolean).join(" · ");
     const short = [some(n.sessions, "session"), `${n.full} full`, `${n.live} live`, n.cost === null ? null : `~${dollars(n.cost)}`, some(n.prs, "PR")].filter(Boolean).join(" · ");
     const name = " " + this.scan.project.name + "  ";
@@ -325,8 +420,8 @@ class View {
 
   sessionRow(s, columns) {
     const on = s.key === this.chosen, line = this.row(), style = on ? BOLD : "";
-    // A click selects the row. One on its button does what the button says.
-    const pick = () => { this.chosen = s.key; this.armed = null; this.io.draw(); };
+    // A click opens the session. One on its button does what the button says.
+    const press = (action) => { this.chosen = s.key; this.armed = null; this.act(action, s); };
     line.add(on ? "›" : " ", CYAN).add(s.status === "live" ? "●" : " ", GREEN);
     for (const [c, x, w] of columns) {
       line.to(x);
@@ -338,10 +433,10 @@ class View {
       if (c !== "action") continue;
       const [action] = this.actions(s);
       if (s.status === "prompts") line.add("prompts only", DIM);
-      else line.add(`[${action[1]}]`, on ? REVERSE : CYAN, () => { pick(); this.act(action[2], s); });
+      else line.add(`[${action[1]}]`, on ? REVERSE : CYAN, () => press(action[2]));
     }
     line.to(this.columns);
-    line.hits.push([0, this.columns, pick]);
+    line.hits.push([0, this.columns, () => this.open(s)]);
     return line;
   }
 
@@ -356,14 +451,42 @@ class View {
     while (rows.length < this.rows - 2) rows.push(this.row());
     const total = this.scan?.sessions.length ?? 0;
     const place = !list.length ? "" : `${this.top + 1}–${this.top + part.length} of ${list.length}` + (list.length < total ? ` (${total - list.length} hidden)` : "");
-    rows.push(this.ends(this.said ? [[" " + this.said.text, this.said.style]] : [], [[place + " ", DIM]]));
-    rows.push(this.keysRow(this.selected()));
+    rows.push(this.noteRow(place), this.keysRow(this.selected(), [["enter", "Details", () => this.open(this.selected())]]));
     return rows;
   }
 
-  // The last row: what can be done with the session, each with its key.
-  keysRow(s) {
+  detailRows() {
+    const d = this.detail, s = this.current() ?? d.data;
+    const live = s?.status === "live";
+    const rows = [this.ends([[" ‹ Back ", CYAN, () => this.back()], [" " + (s ? nameOf(s) : ""), BOLD]], s ? [[live ? "● live " : STATUS[s.status] + " ", live ? GREEN : DIM]] : [])];
+    const tabs = this.row();
+    TABS.forEach(([name], i) => tabs.add(` ${i + 1} ${name} `, i === d.tab ? REVERSE : "", () => this.goTo(i)));
+    rows.push(tabs, this.row().add("─".repeat(this.columns), DIM));
+    const body = this.body(), room = this.room();
+    d.top = Math.min(d.top, Math.max(0, body.length - room));
+    for (const pieces of body.slice(d.top, d.top + room)) {
+      const line = this.row();
+      for (const [text, style] of pieces) line.add(text, style);
+      rows.push(line);
+    }
+    while (rows.length < this.rows - 2) rows.push(this.row());
+    const more = [];
+    let place = body.length > room ? `${d.top + 1}–${Math.min(d.top + room, body.length)} of ${body.length}` : "";
+    if (TABS[d.tab][0] === "Data" && d.page && !d.data?.gone) {
+      place = `page ${d.page.page + 1} of ${d.page.pages} · ${some(d.page.total, "record")}`;
+      if (d.page.page > 0) more.push(["p", "Previous", () => this.turn(d.page.page - 1)]);
+      if (d.page.page < d.page.pages - 1) more.push(["n", "Next", () => this.turn(d.page.page + 1)]);
+    }
+    rows.push(this.noteRow(place), this.keysRow(this.current(), [["esc", "Back", () => this.back()], ...more]));
+    return rows;
+  }
+
+  noteRow(place) { return this.ends(this.said ? [[" " + this.said.text, this.said.style]] : [], place ? [[place + " ", DIM]] : []); }
+
+  // The last row: `first`, then what can be done with the session, each with its key.
+  keysRow(s, first) {
     const line = this.row();
+    for (const [key, label, act] of s ? first : []) line.add(" ").add(key, CYAN, act).add(` ${label} `, "", act).add(" ");
     for (const [key, label, what] of s ? this.actions(s) : []) {
       const sure = what === "delete" && this.isArmed(s);
       if (sure) line.add(" ").add(" x again deletes it for good ", "7;31", () => this.act(what, s)).add(" ");
