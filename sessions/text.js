@@ -2,6 +2,10 @@
 // Text on a screen of cells: how wide it is, cut or wrapped to a width, and the short forms
 // of times, durations, costs and sizes.
 
+// Narrower than this, a block is laid out as a side panel: more rows, and nothing beside another
+// that needs the width.
+const NARROW = 60;
+
 // The characters Rex 1.1 draws two cells wide, as its rex.text.width says.
 const WIDE = `
   1100-115e 231a-231b 2329-232a 23e9-23ec 23f0 23f3 25fd-25fe 2614-2615 2630-2637 2648-2653 267f 268a-268f 2693
@@ -96,6 +100,23 @@ function wrap(text, max) {
   return rows;
 }
 
+// The same, with what doesn't fit in `most` rows left out of the last, which ends in "…".
+function clip(text, max, most) {
+  const rows = wrap(text, max);
+  return rows.length > most ? [...rows.slice(0, most - 1), fit(rows.slice(most - 1).join(" "), max)] : rows;
+}
+
+// `parts` with a dot between them, on as many rows of `max` cells as they take, each whole.
+function joined(parts, max) {
+  const rows = [];
+  for (const part of parts) {
+    const row = rows.length ? `${rows.at(-1)} · ${part}` : part;
+    if (rows.length && width(row) <= max) rows[rows.length - 1] = row;
+    else rows.push(part);
+  }
+  return rows;
+}
+
 const two = (n) => String(n).padStart(2, "0");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const clock = (ms) => { const d = new Date(ms); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
@@ -139,4 +160,4 @@ function bytes(n) {
   return (n / 1000).toFixed(1) + " GB";
 }
 
-module.exports = { width, fit, wrap, padEnd, padStart, clock, when, lasted, dollars, count, bytes };
+module.exports = { NARROW, width, fit, wrap, clip, joined, padEnd, padStart, clock, when, lasted, dollars, count, bytes };

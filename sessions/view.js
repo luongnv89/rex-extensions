@@ -14,20 +14,25 @@
 // are those rex_sessions_block.lua knows.
 const { stats, plain } = require("./reader.js");
 const { TABS, some } = require("./detail.js");
-const { width, fit, wrap, padEnd, padStart, when, lasted, dollars } = require("./text.js");
+const { NARROW, width, fit, wrap, clip, joined, padEnd, padStart, when, lasted, dollars } = require("./text.js");
 
 const BOLD = "1", REVERSE = "7", DIM = "90", RED = "31", GREEN = "32", YELLOW = "33", CYAN = "36";
 // How long Delete waits for its second press, and how long a note stays. A second press
 // sooner than SURE_MS is a double click or a key held down, whose first repeat comes after
 // half a second, and not an answer.
 const ARMED_MS = 8000, NOTE_MS = 8000, SURE_MS = 1000;
+// What Delete says in between: before the second press counts, and after.
+const ASK = "Delete for good?", SURE = " x again deletes";
 
 // One row, filled from the left. A piece can have something a click on it does.
 class Row {
   constructor(room) { this.room = room; this.x = 0; this.pieces = []; this.hits = []; }
   add(text, style = "", act = null) {
     // The one place all text goes through: none of it can hold a control character after.
-    text = fit(plain(text), this.room - this.x);
+    text = plain(text);
+    const room = this.room - this.x;
+    // Only blanks too many aren't worth a "…".
+    if (width(text) > room) text = fit(text.trimEnd(), room);
     if (!text) return this;
     const w = width(text);
     if (act) this.hits.push([this.x, this.x + w, act]);
@@ -90,7 +95,7 @@ class View {
 
   setScan(scan) {
     const before = this.shown(), at = before.findIndex((s) => s.key === this.chosen);
-    const seen = at < 0 || (at >= this.top && at < this.top + this.room()), first = before[this.top]?.key;
+    const seen = at < 0 || this.sees(at), first = before[this.top]?.key;
     this.scan = scan;
     this.error = null;
     this.reading = false;
@@ -136,13 +141,16 @@ class View {
   setError(message) { this.error = message; this.reading = false; this.show(); }
   setReading() { this.reading = true; this.io.draw(); }
 
-  // A line above the keys, for a while.
+  // Some words above the keys, for a while.
   note(text, style = "") {
     clearTimeout(this.said?.timer);
     const timer = setTimeout(() => { this.said = null; this.io.draw(); }, NOTE_MS);
     timer.unref?.();
+    // They can take rows from the list, but not the one that is selected.
+    const seen = this.sees(this.shown().findIndex((s) => s.key === this.chosen));
     this.said = { text, style, timer };
-    this.io.draw();
+    if (seen) this.show();
+    else this.io.draw();
   }
 
   // The text `io.ask` asked for, or null when the prompt was left.
@@ -181,9 +189,12 @@ class View {
   // Draws with the selected row in view.
   show() {
     const at = this.shown().findIndex((s) => s.key === this.chosen);
-    if (at >= 0) this.top = Math.min(Math.max(this.top, at - this.room() + 1), at);
+    if (at >= 0) this.top = Math.min(Math.max(this.top, at - this.fits() + 1), at);
     this.io.draw();
   }
+
+  // Whether the list's session `at` is on the screen.
+  sees(at) { return at >= this.top && at < this.top + this.fits(); }
 
   move(by) {
     const list = this.shown();
@@ -209,7 +220,7 @@ class View {
 
   filterStatus() { this.status = this.nextOf(STATUSES, this.status); this.first(); }
   clear() { this.query = ""; this.profile = this.status = null; this.first(); }
-  search() { this.io.ask({ title: "Search titles, prompts, IDs, branches and #PRs", text: this.query }); }
+  search() { this.io.ask({ title: this.narrow ? "Search" : "Search titles, prompts, IDs, branches and #PRs", text: this.query }); }
   refresh() { this.io.refresh(); }
 
   // ── The detail view ───────────────────────────────────────────────────────
@@ -330,7 +341,7 @@ class View {
   }
 
   listKey(name) {
-    const page = Math.max(1, this.room() - 1);
+    const page = Math.max(1, this.fits() - 1);
     switch (name) {
       case "up": case "k": return this.move(-1);
       case "down": case "j": return this.move(1);
@@ -364,15 +375,31 @@ class View {
   wheel(by) {
     if (this.error) return;
     if (this.detail) return this.scroll(Math.sign(by) * 3);
-    const most = Math.max(0, this.shown().length - this.room());
-    this.top = Math.min(Math.max(this.top + Math.sign(by) * 3, 0), most);
+    const most = Math.max(0, this.shown().length - this.fits());
+    this.top = Math.min(Math.max(this.top + Math.sign(by) * Math.ceil(3 / this.per), 0), most);
     this.io.draw();
   }
 
   // ── Drawing ───────────────────────────────────────────────────────────────
 
-  // The rows left between the three above and the two below, in the list and the detail view.
-  room() { return Math.max(1, this.rows - 5); }
+  get narrow() { return this.columns < NARROW; }
+  // The rows a session takes in the list.
+  get per() { return this.narrow ? 2 : 1; }
+
+  // The rows `above` and `below` the list or a tab, and the `room` between them. In a short
+  // block they give way until `least` rows are left: the first of `spare` first, from its end.
+  around({ above, below, spare, least }) {
+    let over = [...above, ...below].reduce((n, rows) => n + rows.length, least - this.rows);
+    for (const rows of spare) over -= rows.splice(Math.max(0, rows.length - Math.max(0, over))).length;
+    const [top, bottom] = [above.flat(), below.flat()];
+    return { top, bottom, room: Math.max(1, this.rows - top.length - bottom.length) };
+  }
+
+  // How many sessions the list has room for. show() asks it outside of a frame too, where nothing
+  // catches an error: what can't be measured can't be drawn either, and frame() then throws.
+  fits() { try { return Math.max(1, Math.floor(this.aroundList().room / this.per)); } catch { return 1; } }
+  // How many rows a tab has.
+  room() { return this.aroundTab().room; }
 
   frame() {
     const rows = this.error ? this.errorRows() : this.detail ? this.detailRows() : this.listRows();
@@ -399,36 +426,53 @@ class View {
     return line;
   }
 
-  statsRow() {
+  // What there is to click in a row, each item a list of pieces, on as many rows as it takes:
+  // an item is cut only when it's wider than the block.
+  flow(items) {
+    const rows = [this.row()];
+    for (const item of items) {
+      const line = rows.at(-1), size = width(plain(item.map(([text]) => text).join("")).trimEnd());
+      if (line.x && line.x + size > this.columns) rows.push(this.row());
+      for (const piece of item) rows.at(-1).add(...piece);
+    }
+    return rows;
+  }
+
+  statsRows() {
     const right = this.reading ? [["Reading… ", DIM]] : [["r Refresh ", CYAN, () => this.refresh()]];
-    if (!this.scan) return this.ends([[" Claude Code sessions", BOLD]], right);
+    if (!this.scan) return [this.ends([[" Claude Code sessions", BOLD]], right)];
     const n = stats(this.scan.sessions);
-    const long = [some(n.sessions, "session"), some(n.full, "full transcript"), `${n.live} live`, n.cost === null ? null : `~${dollars(n.cost)}`, some(n.prs, "pull request")].filter(Boolean).join(" · ");
-    const short = [some(n.sessions, "session"), `${n.full} full`, `${n.live} live`, n.cost === null ? null : `~${dollars(n.cost)}`, some(n.prs, "PR")].filter(Boolean).join(" · ");
+    const long = [some(n.sessions, "session"), some(n.full, "full transcript"), `${n.live} live`, n.cost === null ? null : `~${dollars(n.cost)}`, some(n.prs, "pull request")].filter(Boolean);
+    const short = [some(n.sessions, "session"), `${n.full} full`, `${n.live} live`, n.cost === null ? null : `~${dollars(n.cost)}`, some(n.prs, "PR")].filter(Boolean);
     const name = " " + this.scan.project.name + "  ";
-    const room = this.columns - width(right[0][0]) - 1 - width(name);
-    return this.ends([[name, BOLD], [width(long) <= room ? long : short]], right);
+    // Beside Refresh, also while "Reading…" stands there: reading again moves no row.
+    const room = this.columns - width("r Refresh ") - 1 - width(name);
+    if (width(long.join(" · ")) <= room) return [this.ends([[name, BOLD], [long.join(" · ")]], right)];
+    // What doesn't fit beside the name goes below it: no number is cut.
+    let beside = short.length;
+    while (beside && width(short.slice(0, beside).join(" · ")) > room) beside--;
+    return [this.ends([[name, BOLD], [short.slice(0, beside).join(" · ")]], right), ...joined(short.slice(beside), this.columns - 1).map((line) => this.row().add(" " + line))];
   }
 
-  filterRow() {
-    const line = this.row();
-    const item = (key, text, on, act) => line.add(" ").add(key, CYAN, act).add(" " + text + " ", on ? BOLD : "", act).add(" ");
-    item("/", this.query ? `"${fit(this.query, 24)}"` : "Search", this.query, () => this.search());
-    item("p", "Profile: " + (this.profile ?? "all"), this.profile, () => this.filterProfile());
-    item("t", "Status: " + (this.status ? STATUS[this.status] : "all"), this.status, () => this.filterStatus());
-    item("s", `Sort: ${this.sort} ${this.down ? "↓" : "↑"}`, false, () => this.sortBy(this.nextOf(ORDER, this.sort)));
-    if (this.filtered) item("0", "Clear", false, () => this.clear());
-    return line;
+  filterRows() {
+    const item = (key, text, on, act) => [[" "], [key, CYAN, act], [" " + text + " ", on ? BOLD : "", act], [" "]];
+    return this.flow([
+      item("/", this.query ? `"${fit(this.query, 24)}"` : "Search", this.query, () => this.search()),
+      item("p", "Profile: " + (this.profile ?? "all"), this.profile, () => this.filterProfile()),
+      item("t", "Status: " + (this.status ? STATUS[this.status] : "all"), this.status, () => this.filterStatus()),
+      item("s", `Sort: ${this.sort} ${this.down ? "↓" : "↑"}`, false, () => this.sortBy(this.nextOf(ORDER, this.sort))),
+      ...(this.filtered ? [item("0", "Clear", false, () => this.clear())] : []),
+    ]);
   }
 
-  // Where each column goes: [name, start, width]. A narrow block leaves out the cost, then the
-  // duration, then the profile, so there's always room for the title.
+  // Where each column of the wide list goes: [name, start, width]. Without room for them all it
+  // leaves out the cost, then the duration, then the profile, so there's room for the title.
   layout() {
     const names = Math.min(14, Math.max(7, ...(this.scan?.sessions ?? []).map((s) => width(s.profile))));
     const sizes = { time: 12, profile: names, duration: 9, cost: 8, action: 13 };
     const has = ["time", "profile", "duration", "cost", "action"];
     const rest = () => this.columns - 4 - has.reduce((sum, c) => sum + sizes[c] + 2, 0);
-    for (const c of ["cost", "duration", "profile", "time"]) if (rest() < 20) has.splice(has.indexOf(c), 1);
+    for (const c of ["cost", "duration", "profile"]) if (rest() < 20) has.splice(has.indexOf(c), 1);
     sizes.title = Math.max(1, rest());
     let x = 3;
     return ["time", "profile", "title", "duration", "cost", "action"].filter((c) => sizes[c] && (c === "title" || has.includes(c))).map((c) => {
@@ -438,91 +482,148 @@ class View {
     });
   }
 
-  headRow(columns) {
-    const line = this.row();
-    for (const [c, x, w] of columns) {
+  headRow() {
+    const line = this.row(), label = (c) => COLUMNS[c].label + (this.sort === c ? (this.down ? "↓" : "↑") : "");
+    if (this.narrow) {
+      for (const c of ORDER) line.add(" ").add(label(c), this.sort === c ? BOLD : DIM, () => this.sortBy(c));
+      return line;
+    }
+    for (const [c, x, w] of this.layout()) {
       if (!COLUMNS[c]) continue;
-      const label = COLUMNS[c].label + (this.sort === c ? (this.down ? "↓" : "↑") : "");
-      line.to(x).add(c === "duration" || c === "cost" ? padStart(label, w) : padEnd(label, w), this.sort === c ? BOLD : DIM, () => this.sortBy(c));
+      line.to(x).add(c === "duration" || c === "cost" ? padStart(label(c), w) : padEnd(label(c), w), this.sort === c ? BOLD : DIM, () => this.sortBy(c));
     }
     return line;
   }
 
+  // A session's button, or what it is when there's nothing to press.
+  buttonOf(s) {
+    const [action] = this.actions(s);
+    if (!action || action[2] === "copy") return [STATUS[s.status], DIM];
+    return [`[${action[1]}]`, s.key === this.chosen ? REVERSE : CYAN, () => { this.chosen = s.key; this.armed = null; this.act(action[2], s); }];
+  }
+
+  // Makes a click anywhere else on a session's row open it.
+  opens(line, s) { line.to(this.columns).hits.push([0, this.columns, () => this.open(s)]); return line; }
+
   sessionRow(s, columns) {
     const on = s.key === this.chosen, line = this.row(), style = on ? BOLD : "";
-    // A click opens the session. One on its button does what the button says.
-    const press = (action) => { this.chosen = s.key; this.armed = null; this.act(action, s); };
     line.add(on ? "›" : " ", CYAN).add(s.status === "live" ? "●" : " ", GREEN);
     for (const [c, x, w] of columns) {
       line.to(x);
       if (c === "time") line.add(padEnd(s.status === "live" ? "now" : when(s.end), w), s.status === "live" ? GREEN : style || DIM);
       if (c === "profile") line.add(padEnd(fit(s.profile, w), w), style);
-      if (c === "title") line.add(padEnd(fit(nameOf(s), w), w), style || (s.file && s.status !== "locked" ? "" : DIM));
+      if (c === "title") line.add(padEnd(fit(nameOf(s), w), w), style || this.shade(s));
       if (c === "duration") line.add(padStart(lasted(s.duration), w), style || DIM);
       if (c === "cost") line.add(padStart(dollars(s.cost, s.partial), w), style || DIM);
-      if (c !== "action") continue;
-      const [action] = this.actions(s);
-      if (!action || action[2] === "copy") line.add(STATUS[s.status], DIM);
-      else line.add(`[${action[1]}]`, on ? REVERSE : CYAN, () => press(action[2]));
+      if (c === "action") line.add(...this.buttonOf(s));
     }
-    line.to(this.columns);
-    line.hits.push([0, this.columns, () => this.open(s)]);
-    return line;
+    return this.opens(line, s);
+  }
+
+  // The style of a title: dim when the session can't be read any more.
+  shade(s) { return s.file && s.status !== "locked" ? "" : DIM; }
+
+  // How wide the duration, the cost and the profile are in the narrow list, and the gap between
+  // them: the same for every row, as in a table.
+  sizes() {
+    const all = this.scan?.sessions ?? [], widest = (of) => Math.max(0, ...all.map((s) => width(of(s))));
+    const sizes = { duration: widest((s) => lasted(s.duration)), cost: widest((s) => dollars(s.cost, s.partial)) };
+    const gap = 3 + 12 + sizes.duration + sizes.cost + widest((s) => s.profile) + 3 * 2 <= this.columns ? 2 : 1;
+    return { ...sizes, gap: " ".repeat(gap) };
+  }
+
+  // A session in a narrow block: its title and button, and the rest below.
+  sessionRows(s, { duration, cost, gap }) {
+    const on = s.key === this.chosen, live = s.status === "live", button = this.buttonOf(s);
+    // Without room for some of the title too, the button goes: its key stays.
+    const right = this.columns - width(button[0]) >= 12 ? [button, [" "]] : [];
+    const title = this.ends([[on ? "›" : " ", CYAN], [live ? "●" : " ", GREEN], [" "], [nameOf(s), on ? BOLD : this.shade(s)]], right);
+    const under = this.row().add("   ").add(padEnd(live ? "now" : when(s.end), 12), live ? GREEN : DIM)
+      .add([padStart(lasted(s.duration), duration), padStart(dollars(s.cost, s.partial), cost), s.profile].map((one) => gap + one).join(""), DIM);
+    return [this.opens(title, s), this.opens(under, s)];
+  }
+
+  // What is above and below the list. `place` says which part of it shows.
+  aroundList(place = "") {
+    const [stats, ...more] = this.statsRows(), filters = this.filterRows(), head = [this.headRow()], note = this.noteRows(place);
+    const keys = this.keysRows(this.selected(), [["enter", "Details", () => this.open(this.selected())]]), first = [stats];
+    return this.around({ above: [first, more, filters, head], below: [note, keys], spare: [head, more, filters, note, keys, first], least: this.per });
   }
 
   listRows() {
-    const columns = this.layout(), list = this.shown(), room = this.room();
-    this.top = Math.min(this.top, Math.max(0, list.length - room));
+    const list = this.shown(), fits = this.fits();
+    this.top = Math.min(this.top, Math.max(0, list.length - fits));
     if (list.length && !list.some((s) => s.key === this.chosen)) this.chosen = list[0].key;
-    const rows = [this.statsRow(), this.filterRow(), this.headRow(columns)];
-    const part = list.slice(this.top, this.top + room);
-    for (const s of part) rows.push(this.sessionRow(s, columns));
-    if (this.scan && !list.length) rows.push(this.row().add(this.filtered ? "   No session matches. Press 0 to show them all." : "   No Claude Code session was started in this project yet.", DIM));
-    while (rows.length < this.rows - 2) rows.push(this.row());
-    const total = this.scan?.sessions.length ?? 0;
+    const part = list.slice(this.top, this.top + fits), total = this.scan?.sessions.length ?? 0;
     const place = !list.length ? "" : `${this.top + 1}–${this.top + part.length} of ${list.length}` + (list.length < total ? ` (${total - list.length} hidden)` : "");
-    rows.push(this.noteRow(place), this.keysRow(this.selected(), [["enter", "Details", () => this.open(this.selected())]]));
-    return rows;
+    const { top, bottom, room } = this.aroundList(place), rows = [...top];
+    const how = this.narrow ? this.sizes() : this.layout();
+    for (const s of part) rows.push(...(this.narrow ? this.sessionRows(s, how) : [this.sessionRow(s, how)]));
+    const none = this.filtered ? "No session matches. Press 0 to show them all." : "No Claude Code session was started in this project yet.";
+    if (this.scan && !list.length) for (const line of wrap(none, this.columns - 3).slice(0, room)) rows.push(this.row().add("   " + line, DIM));
+    while (rows.length < this.rows - bottom.length) rows.push(this.row());
+    return [...rows, ...bottom];
   }
 
+  // What is above and below a tab of the details. `place` says which part of it shows.
+  aroundTab(place = "") {
+    const d = this.detail, s = this.current() ?? d.data, live = s?.status === "live";
+    const back = [" ‹ Back ", CYAN, () => this.back()], state = s ? [[live ? "● live " : STATUS[s.status] + " ", live ? GREEN : DIM]] : [];
+    // A narrow block has the title below, on up to two rows.
+    const title = this.narrow && s ? clip(plain(nameOf(s)), this.columns - 2, 2).map((line) => this.row().add(" " + line, BOLD)) : [];
+    const first = [this.ends(this.narrow ? [back] : [back, [" " + (s ? nameOf(s) : ""), BOLD]], state)];
+    const tabs = this.flow(TABS.map(([name], i) => [[` ${i + 1} ${name} `, i === d.tab ? REVERSE : "", () => this.goTo(i)]]));
+    const rule = [this.row().add("─".repeat(this.columns), DIM)], note = this.noteRows(place);
+    const more = [];
+    if (this.paged && d.page.page > 0) more.push(["p", "Previous", () => this.turn(d.page.page - 1)]);
+    if (this.paged && d.page.page < d.page.pages - 1) more.push(["n", "Next", () => this.turn(d.page.page + 1)]);
+    const keys = this.keysRows(this.current(), [["esc", "Back", () => this.back()], ...more]);
+    return this.around({ above: [first, title, tabs, rule], below: [note, keys], spare: [rule, title, note, keys, tabs, first], least: this.narrow ? 4 : 1 });
+  }
+
+  // Whether the Data tab shows a page of the records.
+  get paged() { const { page, data } = this.detail; return Boolean(this.onData && page && !page.error && !data?.gone); }
+
   detailRows() {
-    const d = this.detail, s = this.current() ?? d.data;
-    const live = s?.status === "live";
-    const rows = [this.ends([[" ‹ Back ", CYAN, () => this.back()], [" " + (s ? nameOf(s) : ""), BOLD]], s ? [[live ? "● live " : STATUS[s.status] + " ", live ? GREEN : DIM]] : [])];
-    const tabs = this.row();
-    TABS.forEach(([name], i) => tabs.add(` ${i + 1} ${name} `, i === d.tab ? REVERSE : "", () => this.goTo(i)));
-    rows.push(tabs, this.row().add("─".repeat(this.columns), DIM));
-    const body = this.body(), room = this.room();
+    const d = this.detail, body = this.body(), room = this.room();
     d.top = Math.min(d.top, Math.max(0, body.length - room));
+    const place = this.paged ? `page ${d.page.page + 1} of ${d.page.pages} · ${some(d.page.total, "record")}`
+      : body.length > room ? `${d.top + 1}–${Math.min(d.top + room, body.length)} of ${body.length}` : "";
+    const { top, bottom } = this.aroundTab(place), rows = [...top];
     for (const pieces of body.slice(d.top, d.top + room)) {
       const line = this.row();
       for (const [text, style] of pieces) line.add(text, style);
       rows.push(line);
     }
-    while (rows.length < this.rows - 2) rows.push(this.row());
-    const more = [];
-    let place = body.length > room ? `${d.top + 1}–${Math.min(d.top + room, body.length)} of ${body.length}` : "";
-    if (this.onData && d.page && !d.page.error && !d.data?.gone) {
-      place = `page ${d.page.page + 1} of ${d.page.pages} · ${some(d.page.total, "record")}`;
-      if (d.page.page > 0) more.push(["p", "Previous", () => this.turn(d.page.page - 1)]);
-      if (d.page.page < d.page.pages - 1) more.push(["n", "Next", () => this.turn(d.page.page + 1)]);
-    }
-    rows.push(this.noteRow(place), this.keysRow(this.current(), [["esc", "Back", () => this.back()], ...more]));
-    return rows;
+    while (rows.length < this.rows - bottom.length) rows.push(this.row());
+    return [...rows, ...bottom];
   }
 
-  noteRow(place) { return this.ends(this.said ? [[" " + this.said.text, this.said.style]] : [], place ? [[place + " ", DIM]] : []); }
+  // What was said last, and `place`. In a narrow block it's one or the other, and what was said
+  // takes up to three rows.
+  noteRows(place) {
+    const { text, style } = this.said ?? {};
+    if (this.narrow && text) return clip(plain(text), this.columns - 2, 3).map((line) => this.row().add(" " + line, style));
+    return [this.ends(text ? [[" " + text, style]] : [], place ? [[place + " ", DIM]] : [])];
+  }
 
-  // The last row: `first`, then what can be done with the session, each with its key.
-  keysRow(s, first) {
-    const line = this.row();
-    for (const [key, label, act] of s ? first : []) line.add(" ").add(key, CYAN, act).add(` ${label} `, "", act).add(" ");
-    for (const [key, label, what] of s ? this.actions(s) : []) {
-      const sure = what === "delete" && this.isArmed(s);
-      if (sure) line.add(" ").add(this.isSure() ? " x again deletes" : "Delete for good?", this.isSure() ? "7;31" : RED, () => this.act(what, s)).add(" ");
-      else line.add(" ").add(key, CYAN, () => this.act(what, s)).add(` ${label} `, "", () => this.act(what, s)).add(" ");
-    }
-    return line.add(" ").add("q", CYAN, () => this.io.quit()).add(" Close", "", () => this.io.quit());
+  // The last rows: `first`, then what can be done with the session, each with its key. There are
+  // as many for every session, so that the list stays where it is while the selection moves.
+  keysRows(s, first) {
+    const items = (s, asked) => [
+      ...(s ? first : []).map(([key, label, act]) => [[" "], [key, CYAN, act], [` ${label} `, "", act], [" "]]),
+      ...(s ? this.actions(s) : []).map(([key, label, what]) => {
+        const act = () => this.act(what, s);
+        if (what === "delete" && asked) return [[" "], [asked, asked === SURE ? "7;31" : RED, act], [" "]];
+        return [[" "], [key, CYAN, act], [` ${label} `, "", act], [" "]];
+      }),
+      [[" "], ["q", CYAN, () => this.io.quit()], [" Close", "", () => this.io.quit()]],
+    ];
+    const rows = this.flow(items(s, s && this.isArmed(s) ? (this.isSure() ? SURE : ASK) : null));
+    // One that ended has the most of them, and Delete changes what it says.
+    const most = Math.max(...[null, ASK, SURE].map((asked) => this.flow(items({ status: "done" }, asked)).length));
+    while (rows.length < most) rows.push(this.row());
+    return rows;
   }
 }
 

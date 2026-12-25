@@ -393,6 +393,224 @@ test("a session without its transcript shows what is left of it", () => {
   assert.ok(!b.done.some(([what]) => what === "page"), "there are no records to ask for");
 });
 
+// ── In a side panel ─────────────────────────────────────────────────────────
+
+const LONG = "日本語のタイトル ".repeat(6) + "and the rest of a long title";
+const LOCKED = session(4, { status: "locked", title: "Locked away", profile: "a-long-profile-name" });
+// Every kind of session: live, ended (one with a long title), prompts only and locked.
+const KINDS = [LIVE, session(2, { title: LONG, cost: 1234.5, partial: true, duration: 183600000 }), session(3), LOCKED, OLD];
+const PANELS = [{ columns: 36, rows: 45 }, { columns: 36, rows: 12 }];
+const size = ({ columns, rows }) => `${columns}×${rows}`;
+const fits = (b, { columns, rows }, what) => {
+  const lines = b.lines();
+  assert.ok(lines.length <= rows, `${what}: ${lines.length} rows`);
+  for (const l of lines) assert.ok(text.width(l) <= columns, `${what}: ${l}`);
+  b.view.hits.forEach((row, y) => row.forEach(([from, to]) => assert.ok(from >= 0 && to <= columns && y < rows, `${what}: a click outside the panel`)));
+};
+const details = (n) => (b) => { b.keys("enter"); b.view.setDetail("k" + n, read(KINDS[n - 1])); };
+
+test("P6: every control clicked at 36 columns does what it does at 130", () => {
+  const down = (n) => (b) => b.keys(...Array(n).fill("down"));
+  const filtered = (b) => b.keys("t", "t");
+  const onData = (b) => { b.keys("down"); details(2)(b); b.keys("6"); b.view.setPage("k2", 0, PAGE(0)); b.keys("n"); b.view.setPage("k2", 1, PAGE(1)); };
+  const ended = (b) => { b.keys("down"); details(2)(b); b.keys("3"); };
+  const controls = [
+    ...["r Refresh", "/ Search", "p Profile", "t Status", "s Sort", "TIME", "PROFILE", "TITLE", "DURATION", "COST", "[Focus]", "Session 1", "enter Details", "space Focus", "c Copy ID", "q Close"].map((label) => [label, () => {}]),
+    ["0 Clear", filtered], ["[Resume]", filtered], ["Session 3", (b) => { filtered(b); b.keys("down"); }],
+    ...["space Resume", "f Fork", "c Copy ID", "x Delete", "enter Details", "q Close"].map((label) => [label, down(1)]),
+    ...["enter Details", "c Copy ID", "q Close"].flatMap((label) => [[label, down(3)], [label, down(4)]]),
+    ...["‹ Back", "1 Overview", "2 Trace", "4 Context", "5 Tasks", "6 Data", "esc Back", "space Resume", "f Fork", "c Copy ID", "x Delete", "q Close"].map((label) => [label, ended]),
+    ...["3 Prompt", "p Previous", "n Next"].map((label) => [label, onData]),
+  ];
+  // What a click changes: what is asked for, the view, the selection, and Delete's question.
+  const after = (at, prepare, label) => {
+    const b = open(KINDS, at);
+    prepare(b);
+    b.done.length = 0;
+    if (label) b.click(label);
+    return { done: b.done.map(([what, of]) => (what === "ask" ? what : [what, of])), state: b.view.state, chosen: b.view.chosen, asks: b.lines().join("").includes("Delete for good?") };
+  };
+  for (const [label, prepare] of controls) {
+    const wide = after({ columns: 130, rows: 45 }, prepare, label);
+    assert.notDeepEqual(wide, after({ columns: 130, rows: 45 }, prepare), label + " does something");
+    for (const panel of PANELS) assert.deepEqual(after(panel, prepare, label), wide, `${label} at ${size(panel)}`);
+  }
+});
+
+test("P6: the selected session is on the screen of a panel, wherever the selection goes", () => {
+  const list = [...KINDS, ...Array.from({ length: 20 }, (_, i) => session(i + 10))];
+  for (const panel of [...PANELS, { columns: 36, rows: 7 }, { columns: 36, rows: 4 }, { columns: 36, rows: 2 }, { columns: 24, rows: 20 }]) {
+    const b = open(list, panel);
+    const keysAt = () => b.lines().findIndex((l) => l.includes("enter Details"));
+    const first = keysAt();
+    const selected = (what) => {
+      const { chosen } = b.view, at = b.lines().findIndex((l) => l.startsWith("›"));
+      assert.ok(at >= 0 && at + 1 < panel.rows, `${what} at ${size(panel)}: both rows of ${chosen}`);
+      fits(b, panel, what);
+      assert.equal(keysAt(), first, `${what} at ${size(panel)}: the keys stay where they are`);
+    };
+    for (const key of [...Array(list.length).fill("down"), "home", "pagedown", "pagedown", "up", "end", "pageup", ...Array(6).fill("up")]) { b.keys(key); selected(key); }
+    b.view.wheel(1);
+    b.keys("down");
+    selected("a key after the wheel");
+    b.keys("end");
+    b.view.resize(panel.columns, panel.rows);
+    selected("a resize");
+    b.view.setScan({ project: { name: "app" }, sessions: [session(0), ...list] });
+    selected("a refresh");
+  }
+});
+
+test("a session takes two rows in a panel: its title and button, and the rest below", () => {
+  const b = open([LIVE, session(2, { title: "Fix the login redirect", duration: 7920000, cost: 36.88, partial: true }), OLD, LOCKED], { columns: 36, rows: 45 });
+  const lines = b.lines(), at = (what) => lines.findIndex((l) => l.includes(what));
+  assert.match(lines[at("Session 1")], /^›● Session 1 +\[Focus\] $/);
+  assert.match(lines[at("Session 1") + 1], /^ {3}now +1m +– default/);
+  assert.match(lines[at("Fix the login redirect")], /^ {3}Fix the login redirect +\[Resume\] $/);
+  assert.match(lines[at("Fix the login redirect") + 1], /^ {3}\w{3} [ \d]\d \d\d:\d\d 2h12 \$36\.88\+ work/);
+  assert.match(lines[at("fix the login")], / prompts only $/);
+  assert.match(lines[at("Locked away")], / can't be read $/);
+  b.view.click(5, at("Fix the login redirect") + 1);
+  assert.deepEqual(b.done, [["open", "id-2"]], "a click on the second row opens it too");
+  assert.match(open([session(1)], { columns: 14, rows: 30 }).lines().find((l) => l.startsWith("›")), /^› {2}Session 1/, "the title goes before the button");
+  const long = open(many(40), { columns: 36, rows: 20 });
+  long.view.wheel(1);
+  assert.match(long.lines().find((l) => l.includes("[Resume]")), /Session 3 /, "the wheel goes about three rows at a time");
+});
+
+test("no number of the stats is cut in a panel", () => {
+  const list = [LIVE, ...Array.from({ length: 1233 }, (_, i) => session(i + 2, { cost: 100, prs: [{ number: i, url: "u" + i }] }))];
+  for (const columns of [20, 24, 30, 36, 39, 45, 50, 59, 60, 65]) {
+    const top = open(list, { columns, rows: 45 }).lines().slice(0, 8).join("\n");
+    const b = open(list, { columns, rows: 45 }), rows = b.lines().findIndex((l) => l.includes("/ Search"));
+    b.view.setReading();
+    assert.equal(b.lines().findIndex((l) => l.includes("/ Search")), rows, "reading again moves no row at " + columns);
+    for (const part of ["1,234 sessions", "1234 full", "1 live", "~$123,300", "1,233 PRs"]) assert.ok(top.includes(part), `${part} at ${columns}: ${top}`);
+  }
+});
+
+test("a panel's footer grows with a note, and the selected session stays above it", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: NOW });
+  const long = "Can't go to its pane: one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen";
+  for (const rows of [12, 16, 45]) {
+    const b = open(many(40), { columns: 36, rows });
+    const here = () => b.lines().findIndex((l) => l.startsWith("›"));
+    // The last one on the screen.
+    b.keys("end", "home");
+    while (b.view.top === 0) b.keys("down");
+    b.view.note(long);
+    fits(b, { columns: 36, rows }, "a note");
+    assert.ok(here() >= 0, "with a note at " + rows);
+    const at = b.lines().findIndex((l) => l.startsWith(" Can't go"));
+    assert.match(b.lines().slice(at, at + 3).join("|"), /^ Can't go to its pane: one two[^|]*\|[^|]+\|[^|]+…$/, "three rows of it");
+    t.mock.timers.tick(9000);
+    assert.ok(here() >= 0, "and after it");
+    // The wheel took the selected one off the screen: a note doesn't bring it back.
+    b.keys("home");
+    for (let i = 0; i < 5; i++) b.view.wheel(1);
+    b.view.note("Copied");
+    assert.equal(here(), -1);
+    t.mock.timers.tick(9000);
+  }
+});
+
+test("what explains something is wrapped in a panel, and the prompt's title leaves room to type", () => {
+  const said = (b) => b.lines().map((l) => l.trim()).join(" ").replace(/ +/g, " ");
+  const b = open([session(1)], { columns: 36, rows: 20 });
+  b.view.answer("zzz");
+  assert.match(said(b), /No session matches\. Press 0 to show them all\./);
+  assert.match(said(open([], { columns: 36, rows: 20 })), /No Claude Code session was started in this project yet\./);
+  b.keys("/");
+  assert.deepEqual(b.done.at(-1), ["ask", { title: "Search", text: "zzz" }]);
+  const gone = open([OLD], { columns: 36, rows: 45 });
+  gone.keys("enter");
+  gone.view.setDetail("k9", { ...read(OLD), agents: [], gone: true });
+  for (const key of "156") { gone.keys(key); assert.match(said(gone), /Its transcript is gone, so only what was kept of it shows\./, "tab " + key); }
+});
+
+test("each tab can be read in a panel", () => {
+  const s = session(2, { title: "Review pull request 148 and answer it", id: "00000000-0000-4000-8000-000000000002", duration: 7920000, cost: 21.4 });
+  const more = {
+    usage: { "claude-opus-5-6": { input: 1200, output: 220000, cacheRead: 12300000, cacheWrite: 345600, cost: 20.4 }, "claude-haiku-5-5": { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: 1 } },
+    tools: { Bash: 12, "mcp__claude-in-chrome__navigate": 6 },
+    trace: [{ at: T, kind: "prompt", text: "word ".repeat(40) }, { at: T, kind: "tool", name: "Read", text: "/work/app/src/a.js", ms: 2000 }, { at: T, kind: "error", name: "Bash", text: "no such file or directory" }, { at: T, kind: "reply", text: "All of the comments have an answer." }],
+    agents: [{ id: "a", type: "Explore", description: "Find every caller of the login handler", model: "claude-haiku-5-5", state: "completed", start: T, end: T + 120000 }, { id: "b", type: null, description: null, model: null, state: "failed", start: null, end: null }],
+  };
+  for (const panel of PANELS) {
+    const b = open([s], panel);
+    b.keys("enter");
+    b.view.setDetail("k2", read(s, more));
+    assert.match(b.lines()[0], /^ ‹ Back +ended $/);
+    assert.match(b.lines()[1], /^ Review pull request 148/);
+    // All of a tab, whatever fits at a time.
+    const tab = (key) => {
+      b.keys(key);
+      if (key === "6") b.view.setPage("k2", 0, PAGE(0));
+      const rows = [];
+      for (let i = 0; i < 80; i++) { fits(b, panel, "tab " + key); rows.push(...b.lines()); b.keys("down"); }
+      return [...new Set(rows)].filter((l) => !/\d of \d|esc Back|q Close/.test(l)).join("\n");
+    };
+    const has = (text, ...wanted) => { for (const w of wanted) assert.match(text, w, size(panel)); };
+    has(tab("1"), /^00000000-0000-4000-8000-000000000002$/m, /^ {2}Status +ended$/m, /^ {2}Cost\n {4}~\$21\.40, Claude Code's own\n {4}estimate$/m, /^ {2}Effort +high$/m, /^ {2}Pull requests\n {4}#5\n {4}https:\/\/github\.com\/o\/r\/pull\/5$/m, /^ {5,}5\.4 MB {2}transcript$/m, /subagents \(2 files\)$/m);
+    has(tab("2"), /^ 10:00:05 ❯ word word word word word\n {12}word word word word word\n {12}word.*…$/m, /^ 10:00:05 {3}Read src\/a\.js +2s $/m, /^ 10:00:05 ✗ Bash: no such file or\n {12}directory$/m, /^ 10:00:05 {3}All of the comments have\n {12}an answer\.$/m);
+    has(tab("3"), /you\n {2}first line/);
+    has(tab("4"), /^ {2}opus-5-6 +\$20\.40$/m, /^ {4}1\.2k in, 220\.0k out$/m, /^ {4}12\.3M read from cache \(97%\)$/m, /^ {4}345\.6k written to it$/m, /^ {2}all +\$21\.40$/m, /^ {4}5\.0k tokens of context$/m, /^ {4}Bash +12 █+$/m, /^ {4}mcp__claude-in-chr… +6 █+$/m);
+    has(tab("5"), /^ {2}✓ Find every caller of the login\n {4}handler\n {4}completed · Explore · haiku-5-5\n {4}2m$/m, /^ {2}✗ –\n {4}failed$/m);
+    has(tab("6"), /^ {2}#1 {2}system\/turn$/m, /9\.0 KB$/m, /… and 5\.0 KB more/);
+  }
+});
+
+test("below 60 columns the block is a panel, and from 60 on a table", () => {
+  const lines = (columns) => open(KINDS, { columns, rows: 30 }).lines();
+  assert.ok(lines(59).some((l) => l.startsWith(" TIME↓ PROFILE TITLE DURATION COST")));
+  assert.ok(lines(60).some((l) => /^ {3}TIME↓ +TITLE/.test(l)));
+  // Keys, filters and tabs that don't fit go on: none is cut at 60 either.
+  const all = lines(60).join("\n");
+  for (const label of ["s Sort: time ↓", "enter Details", "q Close"]) assert.ok(all.includes(label), label);
+  for (let columns = 20; columns < 90; columns++) {
+    const controls = lines(columns).filter((l) => / (Search|Profile:|Status:|Sort:|Details|Focus|Copy ID|Close)( |$)/.test(l) && !l.includes("[Focus]"));
+    assert.ok(controls.length > 1 && controls.every((l) => !l.includes("…")), `at ${columns}: ${controls.join("|")}`);
+  }
+  const b = open(KINDS, { columns: 80, rows: 30 });
+  b.keys("down");
+  details(2)(b);
+  b.keys("4");
+  assert.match(b.lines().join("\n"), /opus-5-6 +\$3\.00/, "the table of the Context tab stacks when its last columns would be cut");
+});
+
+test("a block of any size is drawn, and one that can't be says so", () => {
+  for (let columns = 1; columns <= 62; columns++) {
+    for (const rows of [1, 2, 3, 5, 8, 12, 45]) {
+      const b = open(KINDS, { columns, rows });
+      fits(b, { columns, rows }, `the list at ${columns}×${rows}`);
+      b.keys("down");
+      details(2)(b);
+      for (const key of "123456") { b.keys(key, "end"); if (key === "6") b.view.setPage("k2", 0, PAGE(0)); fits(b, { columns, rows }, `tab ${key} at ${columns}×${rows}`); }
+    }
+  }
+  const b = open(KINDS, { columns: 36, rows: 12 });
+  details(1)(b);
+  // What can't be drawn is told by frame() alone, where the helper catches it.
+  const broken = (what) => {
+    b.view.resize(...what);
+    b.view.show();
+    assert.throws(() => b.view.frame(), Error);
+    b.view.setBroken("Can't show this");
+    b.view.resize(36, 12);
+    assert.match(b.lines().join("\n"), /Can't show this/);
+  };
+  broken([-5, 12]);
+  b.view.setScan({ project: { name: "app" }, sessions: [session(1, { prs: null })] });
+  broken([36, 12]);
+});
+
+test("the details leave out what isn't known of a session", () => {
+  const b = open([OLD], { rows: 40 });
+  b.keys("enter");
+  b.view.setDetail("k9", { ...read(OLD), duration: null, cost: null, added: null, turns: 0 });
+  assert.doesNotMatch(b.lines().join("\n"), /false|Duration|Cost|Lines/);
+});
+
 test("a note shows for a while", (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: NOW });
   const b = open([session(1)]);
