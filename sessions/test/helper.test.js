@@ -1,0 +1,235 @@
+"use strict";
+// Runs helper.js as the block does, with a stand-in for rex and for mcc.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const { once } = require("node:events");
+const fs = require("node:fs");
+const path = require("node:path");
+const { setTimeout: sleep } = require("node:timers/promises");
+const { world, id, typed, said, cost } = require("./fixtures.js");
+const { resumeCommand, folderOf } = require("../helper.js");
+
+// Logs its arguments, and answers from the file "rex.json": what each API method returns,
+// by the block it is about when that matters, and "fail", the commands that fail.
+const REX = `#!${process.execPath}
+const fs = require("node:fs"), path = require("node:path");
+const args = process.argv.slice(2);
+fs.appendFileSync(path.join(__dirname, "rex.log"), JSON.stringify(args) + "\\n");
+const { fail = [], ...api } = JSON.parse(fs.readFileSync(path.join(__dirname, "rex.json"), "utf8"));
+if (fail.includes(args[0])) { console.error("Error: " + args[0] + " was refused"); process.exit(1); }
+if (args[0] !== "api") process.exit(0);
+const at = args.indexOf("-s") > 0 ? 4 : 2;
+const [method, input] = [args[at], JSON.parse(args[at + 1])];
+const answer = api[method] ?? {};
+console.log(JSON.stringify(answer[input.block_id ?? input.queries?.[0] ?? args[3]] ?? answer));
+`;
+// Deletes the transcript in "delete", unless told to keep it.
+const MCC = `#!${process.execPath}
+const fs = require("node:fs"), path = require("node:path");
+fs.appendFileSync(path.join(__dirname, "mcc.log"), JSON.stringify(process.argv.slice(2)) + "\\n");
+const file = path.join(__dirname, "delete");
+if (fs.existsSync(file)) fs.rmSync(fs.readFileSync(file, "utf8"));
+else console.log("\\n◆ Clean transcripts\\n  ● nothing to delete (kept: 1 active in the last hour)");
+`;
+
+const SELF = "block:self", PANE = "block:pane";
+const place = (block, session) => ({ results: [{ status: "resolved", target: { block_id: block, session_id: session, window_id: "window:" + session } }] });
+
+async function start(t, rexAnswers = {}) {
+  const w = world(t);
+  const { at: repo } = w.repo("app");
+  const tool = (name, text) => { const file = w.write(path.join(w.dir, "bin", name), text); fs.chmodSync(file, 0o755); return file; };
+  const rex = tool("rex", REX), mcc = tool("mcc", MCC);
+  const answers = { "target.resolve": { [SELF]: place(SELF, "session:a"), [PANE]: place(PANE, "session:a") }, ...rexAnswers };
+  w.write(path.join(w.dir, "bin", "rex.json"), JSON.stringify(answers));
+  let child;
+  const got = [];
+  return {
+    w, repo,
+    log: (name) => { try { return fs.readFileSync(path.join(w.dir, "bin", name + ".log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } },
+    doomed: (file) => w.write(path.join(w.dir, "bin", "delete"), file),
+    // Starts the helper and opens a block on the project.
+    async open(more = {}) {
+      child = spawn(process.execPath, [path.join(__dirname, "..", "helper.js")], { env: { ...process.env, REX_SESSIONS_REX: rex, MCC_BIN: mcc, REX_SERVER: "unix:///here" }, stdio: ["pipe", "pipe", "inherit"] });
+      const exited = once(child, "exit");
+      t.after(async () => { child.kill(); await exited; });
+      let rest = "";
+      child.stdout.on("data", (d) => { rest += d; for (let i; (i = rest.indexOf("\n")) >= 0; rest = rest.slice(i + 1)) got.push(JSON.parse(rest.slice(0, i))); });
+      this.send({ type: "open", columns: 140, rows: 12, folder: repo, ...more });
+      this.exited = exited;
+    },
+    send: (m) => child.stdin.write(JSON.stringify({ id: SELF, ...m }) + "\n"),
+    press(...keys) { for (const key of keys) this.send({ type: "key", key }); },
+    end: () => child.stdin.end(),
+    // The first message from now on, or one already here, that `matches`.
+    async until(matches, what) {
+      for (let i = 0; i < 400; i++) {
+        const at = got.findIndex((m) => matches(m));
+        if (at >= 0) return got.splice(0, at + 1).at(-1);
+        await sleep(20);
+      }
+      assert.fail(`no ${what ?? matches}; last: ${JSON.stringify(got.at(-1))}`);
+    },
+    shows(what) { return this.until((m) => m.lines?.some((l) => what.test(l.map((p) => (typeof p === "string" ? p : p[0])).join(""))), what); },
+  };
+}
+const talk = (cwd) => [typed(cwd, 0, "hello"), said(cwd, 1, "hi"), { type: "ai-title", aiTitle: "Say hello" }, cost(1)];
+// A process that runs until the test ends, started in `block`.
+function claude(t, block) {
+  const env = { ...process.env, REX_SERVER: "unix:///spelled/another/way" };
+  delete env.REX_BLOCK;
+  if (block) env.REX_BLOCK = block;
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { env, stdio: "ignore" });
+  t.after(() => child.kill());
+  return child.pid;
+}
+
+test("it shows the project's sessions, and the changes on refresh", { timeout: 20000 }, async (t) => {
+  const h = await start(t);
+  h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
+  await h.open();
+  await h.shows(/Reading…/);
+  assert.deepEqual((await h.until((m) => m.roots)).roots, [h.repo]);
+  const frame = await h.shows(/Say hello .*\[Resume\]/);
+  assert.equal(frame.id, SELF);
+  assert.equal(frame.state.sort, "time");
+  h.w.transcript(h.w.claude, h.repo, 2, talk(h.repo));
+  h.send({ type: "refresh" });
+  await h.shows(/2 sessions/);
+  h.press("/");
+  assert.equal((await h.until((m) => m.ask)).ask.text, "");
+  h.send({ type: "answer", text: "nope" });
+  await h.shows(/No session matches/);
+  h.press("q");
+  assert.equal((await h.until((m) => m.quit)).quit, true);
+  h.end();
+  assert.deepEqual((await h.exited)[0], 0, "it ends with its stdin");
+});
+
+test("resume and fork open a split under the session's profile, in its folder", { timeout: 20000 }, async (t) => {
+  const h = await start(t);
+  const src = path.join(h.repo, "src"), konal = h.w.profile("cus_konal");
+  fs.mkdirSync(src);
+  h.w.mcc(`[profiles.konal]\ndir = "${konal}"\n`);
+  h.w.transcript(konal, src, 1, talk(src));
+  await h.open();
+  await h.shows(/konal/);
+  h.press("space");
+  await h.shows(/Resumed under konal/);
+  h.press("f");
+  await h.shows(/Forked under konal/);
+  const split = ["split", "-s", SELF, "-b", SELF, "--split=right", "-c", src, "--json", "--", path.join(h.w.dir, "bin", "mcc"), "run", "--profile", "konal", "--", "--resume", id(1)];
+  assert.deepEqual(h.log("rex"), [split, [...split, "--fork-session"]]);
+
+  h.w.running(konal, claude(t), { sessionId: id(1), cwd: src });
+  h.press("space");
+  await h.shows(/is running already/);
+  assert.equal(h.log("rex").length, 2, "one that started meanwhile isn't resumed");
+});
+
+test("a session whose folder is gone, or that Rex refuses, says so", { timeout: 20000 }, async (t) => {
+  const h = await start(t, { fail: ["split"] });
+  const gone = path.join(h.repo, "gone");
+  h.w.transcript(h.w.claude, gone, 1, talk(gone));
+  await h.open();
+  await h.shows(/Say hello/);
+  h.press("space");
+  await h.shows(/its folder is gone/);
+  fs.mkdirSync(gone);
+  h.press("space");
+  await h.shows(/Can't open a split: split was refused/);
+});
+
+test("focus goes to the pane the session runs in", { timeout: 20000 }, async (t) => {
+  const h = await start(t);
+  h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
+  h.w.running(h.w.claude, claude(t, PANE), { sessionId: id(1), cwd: h.repo });
+  await h.open();
+  await h.shows(/\[Focus\]/);
+  h.press("space");
+  while (!h.log("rex").some((a) => a[0] === "focus")) await sleep(20);
+  assert.deepEqual(h.log("rex").find((a) => a[0] === "focus"), ["focus", "-s", "session:a", PANE]);
+});
+
+test("a pane in another Rex session is shown there, or named", { timeout: 20000 }, async (t) => {
+  // Its process doesn't say which pane it's in, so every terminal is asked. The terminal
+  // knows only the program that started it: here, this test.
+  const terminal = { block_id: PANE, creator_name: "com.superlogical.terminal" };
+  const pid = claude(t);
+  const h = await start(t, {
+    fail: ["do"],
+    "target.resolve": { [SELF]: place(SELF, "session:a"), [PANE]: place(PANE, "session:b") },
+    "session.list": { sessions: [{ session_id: "session:a", label: "here" }, { session_id: "session:b", label: "there" }] },
+    "session.view": { "session:a": { windows: [] }, "session:b": { windows: [{ layers: [{ blocks: [{ ...terminal, block_id: "block:idle" }, terminal, { block_id: "block:x", creator_name: "other" }] }] }] } },
+    "block.method": { "block:idle": { foreground: { pid: 1 } }, [PANE]: { foreground: { pid: 999999 }, ancestors: [{ pid: process.pid }] } },
+  });
+  h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
+  h.w.running(h.w.claude, pid, { sessionId: id(1), cwd: h.repo });
+  await h.open();
+  await h.shows(/\[Focus\]/);
+  h.press("space");
+  await h.shows(/in the Rex session “there”/);
+  const did = h.log("rex");
+  assert.deepEqual(did.find((a) => a[0] === "focus"), ["focus", "-s", "session:b", PANE]);
+  assert.deepEqual(did.find((a) => a[0] === "do"), ["do", "session.select", "session_id=session:b", "window_id=window:session:b"]);
+});
+
+test("a live session outside Rex, or one that ended, says so", { timeout: 20000 }, async (t) => {
+  const h = await start(t, { "session.list": { sessions: [] } });
+  const pid = claude(t);
+  h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
+  h.w.running(h.w.claude, pid, { sessionId: id(1), cwd: h.repo, entrypoint: "claude-desktop" });
+  await h.open();
+  await h.shows(/\[Focus\]/);
+  h.press("space");
+  await h.shows(/runs outside this Rex, in the Claude app/);
+  fs.rmSync(path.join(h.w.claude, "sessions", pid + ".json"));
+  h.press("space");
+  await h.shows(/has ended/);
+  await h.shows(/\[Resume\]/);
+});
+
+test("delete goes through mcc, and only the transcript says whether it did", { timeout: 20000 }, async (t) => {
+  const h = await start(t);
+  const file = h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
+  await h.open();
+  await h.shows(/Say hello/);
+  h.press("x", "x");
+  await h.shows(/mcc kept it: 1 active in the last hour/);
+  h.doomed(file);
+  h.press("x", "x");
+  await h.shows(/Deleted “Say hello”/);
+  await h.shows(/Say hello .*prompts only/);
+  const clean = ["transcripts", "clean", "--session", id(1), "--account", "default", "--yes", "--no-color"];
+  assert.deepEqual(h.log("mcc"), [clean, clean]);
+});
+
+test("a session that started meanwhile isn't deleted", { timeout: 20000 }, async (t) => {
+  const h = await start(t);
+  h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
+  await h.open();
+  await h.shows(/\[Resume\]/);
+  h.w.running(h.w.claude, claude(t), { sessionId: id(1), cwd: h.repo });
+  h.press("x", "x");
+  await h.shows(/is running: it can't be deleted/);
+  assert.deepEqual(h.log("mcc"), []);
+});
+
+test("copy sends the full ID", { timeout: 20000 }, async (t) => {
+  const h = await start(t);
+  h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
+  await h.open();
+  await h.shows(/Say hello/);
+  h.press("c");
+  assert.equal((await h.until((m) => m.copy)).copy, id(1));
+});
+
+test("the command that resumes a session, with and without mcc", () => {
+  const s = { id: "I", profile: "work", dir: "/w", mcc: true };
+  assert.deepEqual(resumeCommand(s, false, "/bin/mcc"), ["/bin/mcc", "run", "--profile", "work", "--", "--resume", "I"]);
+  assert.deepEqual(resumeCommand({ ...s, mcc: false }, true, "/bin/mcc"), ["env", "CLAUDE_CONFIG_DIR=/w", "claude", "--resume", "I", "--fork-session"], "a profile mcc doesn't know");
+  assert.deepEqual(resumeCommand({ ...s, profile: "default" }, false, null), ["claude", "--resume", "I"]);
+  assert.equal(folderOf({ file: "/c/projects/-a-b/x.jsonl", cwd: "/a", cwds: ["/a", "/a/b"] }), "/a/b", "the folder its transcript is filed under");
+  assert.equal(folderOf({ file: "/c/projects/-z/x.jsonl", cwd: "/a", cwds: ["/a"] }), "/a");
+});

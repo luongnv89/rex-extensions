@@ -42,7 +42,8 @@ const clean = (text) => plain(text).replace(/\s+/g, " ").trim();
 
 // ── Profiles ────────────────────────────────────────────────────────────────
 
-// The profiles of mcc's config.toml, as { name, dir }: "[profiles.NAME]" and its "dir".
+// The profiles of mcc's config.toml, from "[profiles.NAME]" and its "dir". `mcc` says that
+// mcc can start it by that name.
 // `mcc list --json` says the same but looks every account up first, which takes seconds.
 function parseProfiles(toml) {
   const out = [];
@@ -57,7 +58,7 @@ function parseProfiles(toml) {
       if (dir) current.dir = value(dir[1], dir[2]);
     }
   }
-  return out.filter((p) => p.dir);
+  return out.filter((p) => p.dir).map((p) => ({ ...p, mcc: true }));
 }
 
 // Every Claude Code folder of this machine: the default profile's, those mcc knows, by
@@ -66,9 +67,9 @@ async function profiles() {
   const mcc = path.join(home(), ".mcc");
   const known = parseProfiles(await fsp.readFile(path.join(mcc, "config.toml"), "utf8").catch(() => ""));
   const list = [
-    { name: "default", dir: path.join(home(), ".claude") },
+    { name: "default", dir: path.join(home(), ".claude"), mcc: true },
     ...known.map((p) => ({ ...p, dir: p.dir.replace(/^~(?=\/|$)/, home()) })),
-    ...(await names(path.join(mcc, "profiles"))).map((name) => ({ name, dir: path.join(mcc, "profiles", name) })),
+    ...(await names(path.join(mcc, "profiles"))).map((name) => ({ name, dir: path.join(mcc, "profiles", name), mcc: false })),
   ];
   const seen = new Set();
   return list.filter((p) => {
@@ -403,7 +404,7 @@ async function scan(folder) {
 
   const found = new Map();
   const add = (id, p, data) => {
-    const s = { ...BLANK, ...data, id, profile: p.name, dir: p.dir, key: `${id} ${p.dir}` };
+    const s = { ...BLANK, ...data, id, profile: p.name, dir: p.dir, mcc: p.mcc ?? false, key: `${id} ${p.dir}` };
     found.set(s.key, s);
     return s;
   };
@@ -578,4 +579,4 @@ async function records(file, page = 0, per = 20, most = 4000) {
   return { page, pages, total, records: out };
 }
 
-module.exports = { scan, stats, detail, records, readTranscript, parseProfiles, profiles, project, inside, live, history, promptText, plain, clean, summaryFile, stateDir, home, run };
+module.exports = { scan, stats, detail, records, readTranscript, parseProfiles, profiles, project, inside, live, history, promptText, plain, clean, encoded, summaryFile, stateDir, home };
