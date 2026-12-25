@@ -3,7 +3,8 @@
 // block. A Lua plugin can keep only one command running, so this is the one for them all.
 //
 // Both ways, one JSON object a line. From the block on stdin:
-//   { id, type: "open", columns, rows, folder, state }   show the sessions of folder's project
+//   { id, type: "open", columns, rows, folder, opener, state }   show the sessions of folder's
+//                                  project, in the panel opened from the pane `opener`
 //   { id, type: "close" }
 //   { id, type: "resize", columns, rows } | { id, type: "key", key } | { id, type: "click", x, y }
 //   { id, type: "wheel", dy } | { id, type: "answer", text } | { id, type: "refresh" }
@@ -17,11 +18,12 @@ const path = require("node:path");
 const readline = require("node:readline");
 const reader = require("./reader.js");
 const { View, nameOf, RED, GREEN, YELLOW } = require("./view.js");
-const { Width } = require("./width.js");
+const { Width, blocksOf, windowOf } = require("./width.js");
 
 // How often the sessions are read again by themselves, only what changed, and the panes of the
 // panel's tab looked at.
 const EVERY_MS = 30000;
+const TERMINAL = "com.superlogical.terminal";
 // Rex starts it with the folder of its own command, which can be missing from PATH.
 const REX = process.env.REX_SESSIONS_REX || (process.env.REX_BIN_DIR ? path.join(process.env.REX_BIN_DIR, "rex") : "rex");
 
@@ -68,13 +70,22 @@ async function searchPanes(pid) {
   for (let at = pid; at > 1 && !line.has(at); at = parents.get(at)) line.add(at);
   const sessions = (await api("session.list", {}))?.sessions ?? [];
   const views = await Promise.all(sessions.map((s) => api("session.view", {}, s.session_id)));
-  const terminals = views.flatMap((v, i) => (v?.windows ?? []).flatMap((w) => (w.layers ?? []).flatMap((l) => l.blocks ?? [])).filter((b) => b.creator_name === "com.superlogical.terminal").map((b) => [b.block_id, sessions[i].session_id]));
+  const terminals = views.flatMap((v, i) => (v?.windows ?? []).flatMap((w) => (w.layers ?? []).flatMap((l) => l.blocks ?? [])).filter((b) => b.creator_name === TERMINAL).map((b) => [b.block_id, sessions[i].session_id]));
   const has = await Promise.all(terminals.map(async ([block_id, session]) => {
     const p = await api("block.method", { block_id, method: "process", args: {} }, session);
     return [p?.foreground, p?.child, ...(p?.ancestors ?? [])].some((one) => line.has(one?.pid));
   }));
   const at = has.indexOf(true);
   return at < 0 ? null : locate(terminals[at][0]);
+}
+
+// Where a session opens, as { block, side }: right of the pane the panel was opened from, else
+// of another terminal in the tab, never of a panel, which is too narrow. With neither, left of
+// this panel, which so keeps the tab's right edge.
+function anchorOf(view, panel, opener) {
+  const others = blocksOf(windowOf(view, panel)).filter((b) => b.block_id !== panel && !b.label?.startsWith("rex-"));
+  const pane = others.find((b) => b.block_id === opener) ?? others.find((b) => b.creator_name === TERMINAL);
+  return pane ? { block: pane.block_id, side: "right" } : { block: panel, side: "left" };
 }
 
 // ── mcc ─────────────────────────────────────────────────────────────────────
@@ -106,9 +117,10 @@ const busy = new Map();
 const RESUMED_MS = 10000, FORKED_MS = 1500;
 
 class Block {
-  constructor({ id, folder, columns, rows, state }) {
+  constructor({ id, folder, opener, columns, rows, state }) {
     this.id = id;
     this.folder = folder;
+    this.opener = opener;
     this.view = new View({
       draw: () => this.draw(),
       refresh: () => this.refresh(),
@@ -215,9 +227,10 @@ class Block {
     if (!fork && (await this.isLive(s))) { this.view.note(`“${nameOf(s)}” is running already.`, YELLOW); this.refresh(); return 0; }
     // Claude Code looks for a session among those of the folder it starts in.
     if (!s.folder || !fs.existsSync(s.folder)) { this.view.note(`Can't open it: its folder is gone (${s.folder}).`, RED); return 0; }
-    const r = await run(REX, ["split", "-s", this.id, "-b", this.id, "--split=right", "-c", s.folder, "--json", "--", ...resumeCommand(s, fork)]);
+    const { block, side } = anchorOf(await api("session.view", {}, this.id), this.id, this.opener);
+    const r = await run(REX, ["split", "-s", this.id, "-b", block, "--split=" + side, "-c", s.folder, "--json", "--", ...resumeCommand(s, fork)]);
     if (!r.ok) { this.view.note("Can't open a split: " + why(r, "rex"), RED); return 0; }
-    this.view.note(`${fork ? "Forked" : "Resumed"} under ${s.profile}, in the split on the right.`, GREEN);
+    this.view.note(`${fork ? "Forked" : "Resumed"} under ${s.profile}, in a new split.`, GREEN);
     this.width.split();
     // Claude Code needs a moment to say it runs.
     this.soon = setTimeout(() => this.refresh(false), 4000);
@@ -272,4 +285,4 @@ if (require.main === module) {
   }).on("close", () => process.exit(0));
 }
 
-module.exports = { resumeCommand, findMcc };
+module.exports = { resumeCommand, findMcc, anchorOf };

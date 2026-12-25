@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { world, id, typed, said, cost } = require("./fixtures.js");
-const { resumeCommand } = require("../helper.js");
+const { resumeCommand, anchorOf } = require("../helper.js");
 
 // Logs its arguments, and answers from the file "rex.json": what each API method returns,
 // by the block it is about when that matters, and "fail", the commands and methods that fail.
@@ -64,6 +64,11 @@ async function start(t, rexAnswers = {}) {
     press(...keys) { for (const key of keys) this.send({ type: "key", key }); },
     // Both presses of Delete, as far apart as a person's.
     async pressDelete() { this.press("x"); await sleep(1100); this.press("x"); },
+    // Until `what` is so, for a while.
+    async waits(check, what) {
+      for (let i = 0; i < 400; i++) { if (check()) return; await sleep(20); }
+      assert.fail("no " + what);
+    },
     end: () => child.stdin.end(),
     // The first message from now on, or one already here, that `matches`.
     async until(matches, what) {
@@ -137,8 +142,37 @@ test("resume and fork open a split under the session's profile, in its folder", 
   await h.shows(/Resumed under konal/);
   h.press("space", "x");
   await h.shows(/Still busy with “Say hello”/);
-  const split = ["split", "-s", SELF, "-b", SELF, "--split=right", "-c", src, "--json", "--", path.join(h.w.dir, "bin", "mcc"), "run", "--profile", "konal", "--", "--resume", id(1)];
+  const split = ["split", "-s", SELF, "-b", SELF, "--split=left", "-c", src, "--json", "--", path.join(h.w.dir, "bin", "mcc"), "run", "--profile", "konal", "--", "--resume", id(1)];
+  // This Rex doesn't say what is in the tab, so the panel is split, and keeps the right edge.
   assert.deepEqual(splits(h), [[...split, "--fork-session"], split]);
+});
+
+test("P5: resume and fork split the pane the panel was opened from, not the panel", { timeout: 20000 }, async (t) => {
+  const h = await start(t, { "session.view": view(pane("block:first"), pane(PANE)) });
+  h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
+  await h.open({ opener: PANE });
+  await h.shows(/Say hello/);
+  h.press("f");
+  await h.shows(/Forked under default, in a new split/);
+  await sleep(1600);
+  h.press("space");
+  await h.shows(/Resumed under default, in a new split/);
+  assert.deepEqual(splits(h).map((a) => a.slice(1, 6)), Array(2).fill(["-s", SELF, "-b", PANE, "--split=right"]));
+});
+
+test("P5: with its pane gone, another terminal of the tab is split, and the panel only when there's none", () => {
+  const anchor = (opener, ...blocks) => Object.values(anchorOf(view(...blocks), SELF, opener)).join(" ");
+  const mcc = pane("block:mcc", "rex-mcc"), github = pane("block:github", "rex-github"), other = pane("block:chart", "chart");
+  assert.equal(anchor(PANE, github, pane("block:first"), pane(PANE)), PANE + " right", "the opener");
+  assert.equal(anchor(PANE, github, other, pane("block:first"), pane("block:second")), "block:first right", "the first other terminal");
+  // A panel that is a terminal, as rex-github is.
+  assert.equal(anchor("block:github", { ...github, creator_name: "com.superlogical.terminal" }, pane("block:first")), "block:first right", "opened from another panel");
+  assert.equal(anchor("block:elsewhere", pane("block:first")), "block:first right", "an opener that is in another tab now");
+  assert.equal(anchor("block:chart", other), "block:chart right", "one that isn't a terminal");
+  assert.equal(anchor(PANE, github, mcc, other), SELF + " left", "no terminal");
+  assert.equal(anchor(PANE), SELF + " left", "nothing else in the tab");
+  assert.equal(anchor(undefined, { block_id: "block:bare", creator_name: "com.superlogical.terminal" }), "block:bare right", "a pane without a label");
+  assert.deepEqual(anchorOf(null, SELF, PANE), { block: SELF, side: "left" }, "a tab that can't be read");
 });
 
 test("a session is busy in every open tab, and a fork is held a moment too", { timeout: 20000 }, async (t) => {
@@ -321,20 +355,20 @@ test("enter opens a session's details, and its records", { timeout: 20000 }, asy
 test("the panel is fitted to its width when it opens, and a drag of its border is kept", { timeout: 20000 }, async (t) => {
   const h = await start(t, { "session.view": view(pane(PANE)), "block.method": { columns: 98 } });
   await h.open({ columns: 98 });
-  while (!calls(h, "session.resize_pane").length) await sleep(20);
+  await h.waits(() => calls(h, "session.resize_pane").length, "move of the border");
   const { ratio, ...move } = calls(h, "session.resize_pane")[0];
   assert.deepEqual(move, { session_id: "session:a", direction: "horizontal", before_block_id: PANE, after_block_id: SELF });
   assert.ok(Math.abs(ratio - 0.81) < 0.01, "38 of the tab's 200 columns: " + ratio);
   h.send({ type: "resize", columns: 36, rows: 12 });
   // The stand-in's border never moves. Once the fit is over, another place for it is a drag.
-  while (calls(h, "session.view").length < 2) await sleep(20);
+  await h.waits(() => calls(h, "session.view").length > 1, "look after the fit");
   await sleep(1000);
   const dragged = view(pane(PANE));
   dragged.windows[1].layers[0].layout.split.ratio = 0.7;
   h.w.write(path.join(h.w.dir, "bin", "rex.json"), JSON.stringify({ "session.view": dragged }));
   h.send({ type: "resize", columns: 48, rows: 12 });
   const kept = path.join(h.w.env.XDG_STATE_HOME, "rex-sessions", "width");
-  while (!fs.existsSync(kept)) await sleep(20);
+  await h.waits(() => fs.existsSync(kept), "width kept");
   assert.equal(fs.readFileSync(kept, "utf8"), "48");
 });
 
@@ -344,7 +378,7 @@ for (const fails of ["session.view", "session.resize_pane"]) {
     h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
     await h.open({ columns: 98 });
     await h.shows(/Say hello/);
-    while (!h.log("rex").some((a) => a.at(-2) === fails)) await sleep(20);
+    await h.waits(() => h.log("rex").some((a) => a.at(-2) === fails), "call of " + fails);
     h.press("enter");
     await h.shows(/Overview/);
     h.press("escape");
