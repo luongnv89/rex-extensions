@@ -216,6 +216,20 @@ test("a session that started meanwhile isn't deleted", { timeout: 20000 }, async
   assert.deepEqual(h.log("mcc"), []);
 });
 
+test("enter opens a session's details, and its records", { timeout: 20000 }, async (t) => {
+  const h = await start(t);
+  h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
+  await h.open({ rows: 40 });
+  await h.shows(/Say hello/);
+  h.press("enter");
+  await h.shows(new RegExp("ID +" + id(1)));
+  h.press("3");
+  await h.shows(/^ {2}hello/);
+  h.press("6");
+  const { state } = await h.shows(/page 1 of 1 · 4 records/);
+  assert.deepEqual([state.tab, state.open.startsWith(id(1))], [5, true], "what a restart opens again");
+});
+
 test("copy sends the full ID", { timeout: 20000 }, async (t) => {
   const h = await start(t);
   h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));

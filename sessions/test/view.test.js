@@ -15,7 +15,7 @@ const OLD = session(9, { status: "prompts", file: null, title: null, firstPrompt
 
 function open(sessions, size = {}) {
   const done = [];
-  const io = { draw() {}, refresh: () => done.push(["refresh"]), ask: (a) => done.push(["ask", a]), act: (what, s) => done.push([what, s.id]), quit: () => done.push(["quit"]) };
+  const io = { draw() {}, refresh: () => done.push(["refresh"]), ask: (a) => done.push(["ask", a]), act: (what, s) => done.push([what, s.id]), open: (s) => done.push(["open", s.id]), page: (s, n) => done.push(["page", n]), quit: () => done.push(["quit"]) };
   const view = new View(io, { columns: 130, rows: 12, ...size });
   view.setScan({ project: { name: "app" }, sessions });
   const lines = () => view.frame().map((row) => row.map((p) => (typeof p === "string" ? p : p[0])).join(""));
@@ -115,22 +115,20 @@ test("the selection moves, scrolls and survives a refresh", () => {
   assert.equal(b.chosen(), "Session 8", "a new session doesn't move it");
   b.view.setScan({ project: { name: "app" }, sessions: many(30).filter((s) => s.id !== "id-8") });
   assert.equal(b.chosen(), "Session 10", "when it's gone, the one in its place is selected");
-  b.click("Session 12");
-  assert.equal(b.chosen(), "Session 12", "a click selects");
 });
 
 test("each session offers what can be done with it", () => {
   const b = open([LIVE, session(2), OLD]);
   const offered = () => b.lines().at(-1).trim().split(/ {2,}/).join(" | ");
-  assert.equal(offered(), "space Focus | c Copy ID | q Close");
+  assert.equal(offered(), "enter Details | space Focus | c Copy ID | q Close");
   b.keys("f", "x", "x", "space");
   assert.deepEqual(b.done, [["focus", "id-1"]], "a live one isn't resumed, forked or deleted");
   b.keys("down");
-  assert.equal(offered(), "space Resume | f Fork | c Copy ID | x Delete | q Close");
+  assert.equal(offered(), "enter Details | space Resume | f Fork | c Copy ID | x Delete | q Close");
   b.keys("space", "f", "c");
   assert.deepEqual(b.done.splice(0), [["focus", "id-1"], ["resume", "id-2"], ["fork", "id-2"], ["copy", "id-2"]]);
   b.keys("down");
-  assert.equal(offered(), "c Copy ID | q Close");
+  assert.equal(offered(), "enter Details | c Copy ID | q Close");
   b.keys("space", "f", "x", "x");
   assert.deepEqual(b.done, [], "one with only its prompts can be copied, and no more");
   b.click("[Resume]");
@@ -176,6 +174,139 @@ test("the view comes back as it was", () => {
   const again = open([LIVE, session(2), OLD], { state: JSON.parse(JSON.stringify(b.view.state)) });
   assert.deepEqual(again.lines(), b.lines());
   assert.deepEqual(open([LIVE], { state: { sort: "nope", down: 3, status: "x", query: {}, profile: 4 } }).titles(), ["Session 1"], "what it can't use is left out");
+});
+
+// What reader.detail gives for a session, as rich as it gets.
+const T = new Date(2026, 0, 2, 10, 0, 5).getTime();
+const read = (s, more = {}) => ({
+  ...s, dir: "/c", cwd: "/work/app", start: T, end: T + 60000, turns: 2, worked: 90000, models: ["claude-opus-5-6"], effort: "high", branches: ["main", "fix"],
+  usage: { "claude-opus-5-6": { input: 100, output: 2000, cacheRead: 900, cacheWrite: 0, cost: 3 }, "claude-haiku-5-5": { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: 1 } },
+  added: 1200, removed: 3, edited: 4, errors: 1, compactions: 0, context: 5000, version: "2.1", from: { id: "before", via: "clear" }, tools: { Read: 1, Bash: 12 }, skills: { ship: 2, tidy: 1 },
+  prs: [{ number: 5, url: "https://github.com/o/r/pull/5" }],
+  prompts: [{ at: T, text: "first line\nsecond \x1b[31mline" }, { at: T + 5000, text: "again" }], recaps: [{ at: T + 3000, text: "We did it." }],
+  trace: [
+    { at: T, kind: "prompt", text: "first line" }, { at: T + 1000, kind: "tool", name: "Read", text: "/work/app/src/a.js", ms: 2000 }, { at: T + 2000, kind: "tool", name: "Bash", text: "List", ms: 20 },
+    { at: T + 3000, kind: "error", name: "Bash", text: "no such file" }, { at: T + 4000, kind: "reply", text: "Done." }, { at: T + 5000, kind: "turn", ms: 65000 }, { at: T + 86400000, kind: "recap", text: "We did it." }, { at: T + 86400000, kind: "compact", text: "" },
+  ],
+  agents: [{ id: "a", type: "Explore", description: "Look around", model: "claude-haiku-5-5", state: "completed", start: T, end: T + 120000 }, { id: "b", type: null, description: null, model: null, state: "failed", start: null, end: null }],
+  files: [{ name: "transcript", files: 1, bytes: 5400000 }, { name: "subagents", files: 2, bytes: 1000 }], gone: false, ...more,
+});
+const PAGE = (page, pages = 3) => ({ page, pages, total: 45, records: [{ n: page * 20 + 1, type: "system/turn", at: T, bytes: 9000, text: '{"type":"system"}', cut: 5000 }] });
+
+test("a row opens the details, and they go back to the list", () => {
+  const b = open([LIVE, session(2), OLD], { rows: 40 });
+  b.keys("down", "enter");
+  assert.deepEqual(b.done, [["open", "id-2"]]);
+  assert.match(b.lines()[0], /^ ‹ Back  Session 2 .* ended $/);
+  assert.match(b.lines().join("\n"), /Reading…/);
+  b.view.setDetail("k1", read(LIVE));
+  assert.match(b.lines().join("\n"), /Reading…/, "another session's details are not this one's");
+  b.view.setDetail("k2", read(session(2)));
+  assert.match(b.lines().join("\n"), /ID +id-2/);
+  b.keys("escape");
+  assert.equal(b.chosen(), "Session 2");
+  b.click("Session 1");
+  assert.match(b.lines()[0], /Session 1 .* ● live/, "a click on a row opens it too");
+  b.click("‹ Back");
+  assert.equal(b.titles().length, 3);
+  b.keys("home", "enter", "space", "x", "x", "c");
+  assert.deepEqual(b.done.slice(-2), [["focus", "id-1"], ["copy", "id-1"]], "the actions work there, and only those it has");
+});
+
+test("each tab shows its part, and nothing wider than the block", () => {
+  const b = open([session(2)], { rows: 60 });
+  b.keys("enter");
+  b.view.setDetail("k2", read(session(2, { title: "日本語".repeat(60) })));
+  const tab = (key) => { b.keys(key); return b.lines().join("\n"); };
+  const has = (text, ...wanted) => { for (const w of wanted) assert.match(text, w); };
+  has(tab("1"), /ID +id-2/, /Profile +work \(\/c\)/, /Models +opus-5-6/, /Effort +high/, /Branches +main, fix/, /Pull requests +#5  https:\/\/github.com\/o\/r\/pull\/5/, /Status +ended/,
+    /Cost +~\$2\.00/, /Tokens +110 in, 2\.0k out, 900 read from cache, 0 written/, /Lines +\+1,200 −3/, /Files edited +4/, /5\.4 MB  transcript/, /subagents \(2 files\)/, /Continues +before, after \/clear/, /1m working in 2 turns|2m working in 2 turns/);
+  const trace = tab("2");
+  has(trace, /Fri Jan 02 2026\n  10:00:05  ❯ first line/, /10:00:06    Read +src\/a\.js +2s /, /Bash +List *\n/, /✗ Bash: no such file/, /  Done\./, /⏱ turn of 1m/, /Sat Jan 03 2026\n.*※ We did it\./, /≡ context compacted/);
+  const prompt = tab("3");
+  has(prompt, /you\n  first line *\n  second  \[31mline/, /recap\n  We did it\./, /you\n  again/);
+  assert.ok(prompt.indexOf("We did it") < prompt.indexOf("again"), "recaps are where they happened");
+  has(tab("4"), /opus-5-6 +100 +0 +900 +90% +2\.0k +\$3\.00/, /all +110 +0 +900 +89% +2\.0k +\$4\.00/, /5\.0k tokens of context/, /ship ×2, tidy/, /Bash +12 █+\n +Read +1 █/);
+  has(tab("5"), /✓ completed +Explore +haiku-5-5 +2m +Look around/, /✗ failed +– +– +– +–/);
+  assert.match(tab("6"), /Reading…/);
+  assert.deepEqual(b.done.at(-1), ["page", 0], "the records are read when their tab opens");
+  for (const columns of [12, 40, 90]) {
+    b.view.resize(columns, 30);
+    b.view.setPage("k2", PAGE(0));
+    for (const key of "123456") { b.keys(key); for (const l of b.lines()) assert.ok(text.width(l) <= columns, `tab ${key} at ${columns}: ${l}`); }
+  }
+});
+
+test("the records go page by page", () => {
+  const b = open([session(2)], { rows: 20 });
+  b.keys("enter", "6");
+  b.view.setDetail("k2", read(session(2)));
+  b.view.setPage("k2", PAGE(0));
+  assert.match(b.lines().join("\n"), /#1  system\/turn  .*  9\.0 KB\n  {"type":"system"}\n  … and 5\.0 KB more[^]*page 1 of 3 · 45 records/);
+  assert.ok(!b.lines().at(-1).includes("Previous"));
+  b.keys("p", "n");
+  assert.deepEqual(b.done.at(-1), ["page", 1]);
+  b.view.setPage("k2", PAGE(1));
+  b.click("Next");
+  b.click("Previous");
+  assert.deepEqual(b.done.slice(-2), [["page", 2], ["page", 0]]);
+  b.view.setPage("k2", PAGE(2));
+  const asked = b.done.length;
+  b.keys("n");
+  assert.equal(b.done.length, asked, "there's none after the last");
+});
+
+test("tabs and scrolling, by key, click and wheel", () => {
+  const b = open([session(2)], { rows: 15 });
+  b.keys("enter");
+  b.view.setDetail("k2", read(session(2), { trace: Array.from({ length: 50 }, (_, i) => ({ at: T, kind: "reply", text: "step " + i })) }));
+  b.click("2 Trace");
+  assert.match(b.lines().at(-2), /1–10 of 51/);
+  b.view.wheel(1);
+  b.keys("down");
+  assert.match(b.lines()[3], /step 3/);
+  b.keys("end");
+  assert.match(b.lines()[12], /step 49/);
+  b.keys("pageup", "home", "right");
+  assert.match(b.lines().join("\n"), /recap/, "right goes to the next tab");
+  b.keys("shift+tab", "shift+tab");
+  assert.match(b.lines().join("\n"), /ID +id-2/);
+  b.keys("left");
+  assert.deepEqual(b.done.at(-1), ["page", 0], "and round, to the last");
+});
+
+test("a refresh keeps the details, read again when the session changed", () => {
+  const b = open([session(2, { size: 1 })], { rows: 40 });
+  b.keys("enter");
+  b.view.setDetail("k2", read(session(2, { size: 1 }), { end: session(2).end }));
+  b.keys("3");
+  const scan = (...sessions) => b.view.setScan({ project: { name: "app" }, sessions });
+  scan(session(2, { size: 1 }));
+  assert.equal(b.done.length, 1);
+  scan(session(2, { size: 2, status: "live" }));
+  assert.deepEqual(b.done.at(-1), ["open", "id-2"]);
+  assert.match(b.lines()[0], /● live/);
+  assert.match(b.lines().join("\n"), /again/, "what was read stays until then");
+  const state = JSON.parse(JSON.stringify(b.view.state));
+  const again = open([session(2)], { state, rows: 40 });
+  assert.deepEqual(again.done, [["open", "id-2"]], "after a restart it's open again");
+  again.view.setDetail("k2", read(session(2)));
+  assert.match(again.lines().join("\n"), /recap/, "on its tab");
+  scan(session(5));
+  assert.deepEqual(b.titles(), ["Session 5"], "when the session is gone, the list is back");
+});
+
+test("a session without its transcript shows what is left of it", () => {
+  const b = open([OLD], { rows: 40 });
+  b.keys("enter");
+  b.view.setDetail("k9", { ...OLD, dir: "/c", cwd: "/p", start: null, turns: 0, worked: 0, models: [], branches: [], usage: {}, tools: {}, skills: {}, added: null, prompts: OLD.typed, recaps: [], trace: [], agents: [], files: [], gone: true });
+  assert.match(b.lines().join("\n"), /transcript is gone[^]*Status +prompts only/);
+  b.keys("3");
+  assert.match(b.lines().join("\n"), /Fix the login *\n  and logout/);
+  b.keys("6");
+  assert.match(b.lines().join("\n"), /transcript is gone/);
+  for (const key of ["2", "4", "5"]) { b.keys(key); assert.ok(b.lines().length); }
+  assert.ok(!b.done.some(([what]) => what === "page"), "there are no records to ask for");
 });
 
 test("a note shows for a while", (t) => {

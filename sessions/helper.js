@@ -115,6 +115,8 @@ class Block {
       refresh: () => this.refresh(),
       ask: (ask) => this.say({ ask }),
       act: (what, s) => this.guard(() => this[what](s)),
+      open: (s) => this.guard(async () => this.view.setDetail(s.key, await reader.detail(s))),
+      page: (s, n) => this.guard(async () => this.view.setPage(s.key, await reader.records(s.file, n))),
       quit: () => this.say({ quit: true }),
     }, { columns, rows, state });
     this.timer = setInterval(() => this.refresh(false), EVERY_MS);
