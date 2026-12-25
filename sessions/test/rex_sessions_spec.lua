@@ -18,6 +18,14 @@ local function ours(id) return { block_id = id, flavor = BLOCK, label = "rex-ses
 -- A stub of Rex: the session's tabs, the folder of each terminal, the folders each of our
 -- blocks shows, and what the server can make.
 local windows, cwds, folders, creators, declared, run
+-- The folders that have .git.
+local repos
+local open = io.open
+io.open = function(path, ...)
+  local folder = path:match("^(.*)/%.git$")
+  if not folder then return open(path, ...) end
+  return repos[folder == "" and "/" or folder] and { close = function() end } or nil
+end
 local calls
 rex = {
   action = function(spec) run = spec.run; eq(spec.name, "claude_sessions", "the action's name") end,
@@ -44,6 +52,7 @@ end
 local function reset()
   windows, cwds, folders = { tab(shell("a")), tab(shell("b")) }, { a = "/work/app/src", b = "/work/other" }, {}
   creators = { { flavors = { { flavor = BLOCK } } } }
+  repos = { ["/work/app"] = true, ["/trees/app"] = true }
 end
 
 local PATH = package.path
@@ -86,12 +95,18 @@ eq(press().focused, "o", "a subfolder of its project")
 eq(calls["session.focus_block"].block_id, "o", "is shown there")
 cwds.a = "/trees/app"
 eq(press().focused, "o", "so is a worktree")
-for _, folder in ipairs({ "/work/app-old", "/work", "/work/other" }) do
+repos["/work/app/vendor/lib"] = true
+for _, folder in ipairs({ "/work/app-old", "/work", "/work/other", "/work/app/vendor/lib/src" }) do
   cwds.a = folder
   eq(press().opened, "new", folder .. " is another project")
 end
-folders.o = { "/" }
-eq(press().focused, "o", "everything is inside /")
+folders.o = { "/work/notes" }
+cwds.a = "/work/notes/"
+eq(press().focused, "o", "outside git, the same folder")
+cwds.a = "/work/notes/today"
+eq(press().opened, "new", "but not one below it")
+folders.o, cwds.a, repos = { "/" }, "/etc", { ["/"] = true }
+eq(press().focused, "o", "a repo at /")
 
 -- Servers that can't make the block.
 reset()

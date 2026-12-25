@@ -55,7 +55,7 @@ test("every width and height fits", () => {
   }
   const head = (columns) => open([LIVE], { columns }).lines()[2];
   assert.match(head(100), /TIME.*PROFILE.*TITLE.*DURATION.*COST/);
-  assert.ok(!head(72).includes("COST") && head(72).includes("DURATION"), "a narrow block leaves out the cost first");
+  assert.ok(!head(76).includes("COST") && head(76).includes("DURATION"), "a narrow block leaves out the cost first");
 });
 
 test("it sorts by each column, both ways, from the keyboard and by a click", () => {
@@ -113,15 +113,21 @@ test("the selection moves, scrolls and survives a refresh", () => {
   assert.equal(b.chosen(), "Session 8", "and a key goes back to the selected row");
   b.view.setScan({ project: { name: "app" }, sessions: [session(0), ...many(30)] });
   assert.equal(b.chosen(), "Session 8", "a new session doesn't move it");
-  b.view.setScan({ project: { name: "app" }, sessions: many(30).filter((s) => s.id !== "id-8") });
-  assert.equal(b.chosen(), "Session 10", "when it's gone, the one in its place is selected");
+  b.view.wheel(1);
+  b.view.wheel(1);
+  const top = b.titles()[0];
+  b.view.setScan({ project: { name: "app" }, sessions: [session(-1), session(0), ...many(30)] });
+  assert.equal(b.titles()[0], top, "nor the rows under the pointer, after the wheel");
+  b.view.setScan({ project: { name: "app" }, sessions: [session(-1), session(0), ...many(30)].filter((s) => s.id !== "id-8") });
+  b.keys("up", "down");
+  assert.equal(b.chosen(), "Session 9", "when it's gone, the one in its place is selected");
 });
 
 test("each session offers what can be done with it", () => {
   const b = open([LIVE, session(2), OLD]);
   const offered = () => b.lines().at(-1).trim().split(/ {2,}/).join(" | ");
   assert.equal(offered(), "enter Details | space Focus | c Copy ID | q Close");
-  b.keys("f", "x", "x", "space");
+  b.keys("f", "x", "space");
   assert.deepEqual(b.done, [["focus", "id-1"]], "a live one isn't resumed, forked or deleted");
   b.keys("down");
   assert.equal(offered(), "enter Details | space Resume | f Fork | c Copy ID | x Delete | q Close");
@@ -141,21 +147,53 @@ test("delete needs a second press, of the same session", (t) => {
   const b = open([session(1), session(2)]);
   b.keys("x");
   assert.deepEqual(b.done, []);
-  assert.match(b.lines().at(-1), /x again deletes it for good/);
+  t.mock.timers.tick(1100);
+  assert.match(b.lines().at(-1), /x again deletes/);
   b.keys("down", "x");
   assert.deepEqual(b.done, [], "another key takes the first press back");
   b.view.setScan({ project: { name: "app" }, sessions: [session(1), session(2)] });
   b.keys("x");
-  assert.deepEqual(b.done, [["delete", "id-2"]], "a refresh doesn't");
+  assert.match(b.lines().at(-1), /Delete for good\?/);
+  // The first repeat comes later than the rest.
+  for (const ms of [100, 500, ...Array(80).fill(30)]) { t.mock.timers.tick(ms); b.keys("x"); }
+  assert.deepEqual(b.done, [], "a double click isn't an answer, nor is a key held down");
+  t.mock.timers.tick(1100);
   b.keys("x");
-  t.mock.timers.tick(7000);
+  assert.deepEqual(b.done, [["delete", "id-2"]], "a refresh doesn't take it back");
+  b.keys("x");
+  t.mock.timers.tick(9000);
   b.keys("x");
   assert.equal(b.done.length, 1, "after a while the first press is forgotten");
+  t.mock.timers.tick(1100);
   b.click("x again deletes");
   assert.equal(b.done.length, 2, "it's a button too");
 });
 
+test("text can't reach the screen with a control character in it", () => {
+  const nasty = "a\x1b]52;c;eA==\x07b\u{202e}c\nd";
+  const b = open([session(1, { title: nasty, profile: nasty })], { rows: 40 });
+  const safe = () => { for (const l of b.lines()) assert.doesNotMatch(l, /[\p{Cc}\p{Cf}]/u); };
+  safe();
+  b.keys("enter");
+  b.view.setDetail("k1", read(session(1), { trace: [{ at: T, kind: "tool", name: nasty, text: nasty, ms: 1 }, { at: T, kind: "tool", name: null, text: "", ms: 1 }], removed: null, tools: { [nasty]: 1 }, agents: [{ id: "a", type: nasty, model: nasty, description: nasty, state: nasty, start: null, end: null }] }));
+  for (const key of "12345") { b.keys(key); safe(); }
+  b.view.setError(nasty);
+  safe();
+});
+
+test("everything a session offers fits in 80 columns, also while Delete waits", () => {
+  const b = open([session(1)], { columns: 80 });
+  assert.match(b.lines().at(-1), /q Close$/);
+  b.keys("x");
+  assert.match(b.lines().at(-1), /Delete for good\?  q Close$/);
+});
+
 test("errors have a way to try again", () => {
+  for (const columns of [1, 2, 3, 30]) {
+    const small = open([session(1)], { columns });
+    small.view.setError("something broke in a long way 日本語");
+    assert.ok(small.lines().every((l) => text.width(l) <= columns), "at " + columns);
+  }
   const b = open([session(1)]);
   b.view.setError("something broke");
   assert.deepEqual(b.lines().slice(0, 3), [" Claude Code sessions", " r try again · q close", " something broke"]);
@@ -179,7 +217,7 @@ test("the view comes back as it was", () => {
 // What reader.detail gives for a session, as rich as it gets.
 const T = new Date(2026, 0, 2, 10, 0, 5).getTime();
 const read = (s, more = {}) => ({
-  ...s, dir: "/c", cwd: "/work/app", start: T, end: T + 60000, turns: 2, worked: 90000, models: ["claude-opus-5-6"], effort: "high", branches: ["main", "fix"],
+  ...s, dir: "/c", folder: "/work/app", start: T, end: T + 60000, turns: 2, worked: 90000, models: ["claude-opus-5-6"], effort: "high", branches: ["main", "fix"],
   usage: { "claude-opus-5-6": { input: 100, output: 2000, cacheRead: 900, cacheWrite: 0, cost: 3 }, "claude-haiku-5-5": { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: 1 } },
   added: 1200, removed: 3, edited: 4, errors: 1, compactions: 0, context: 5000, version: "2.1", from: { id: "before", via: "clear" }, tools: { Read: 1, Bash: 12 }, skills: { ship: 2, tidy: 1 },
   prs: [{ number: 5, url: "https://github.com/o/r/pull/5" }],
@@ -227,13 +265,13 @@ test("each tab shows its part, and nothing wider than the block", () => {
   has(prompt, /you\n  first line *\n  second  \[31mline/, /recap\n  We did it\./, /you\n  again/);
   assert.ok(prompt.indexOf("We did it") < prompt.indexOf("again"), "recaps are where they happened");
   has(tab("4"), /opus-5-6 +100 +0 +900 +90% +2\.0k +\$3\.00/, /all +110 +0 +900 +89% +2\.0k +\$4\.00/, /5\.0k tokens of context/, /ship ×2, tidy/, /Bash +12 █+\n +Read +1 █/);
+  assert.ok(![...b.lines().join("")].some((c) => c === "\x1b"));
   has(tab("5"), /✓ completed +Explore +haiku-5-5 +2m +Look around/, /✗ failed +– +– +– +–/);
   assert.match(tab("6"), /Reading…/);
   assert.deepEqual(b.done.at(-1), ["page", 0], "the records are read when their tab opens");
   for (const columns of [12, 40, 90]) {
     b.view.resize(columns, 30);
-    b.view.setPage("k2", PAGE(0));
-    for (const key of "123456") { b.keys(key); for (const l of b.lines()) assert.ok(text.width(l) <= columns, `tab ${key} at ${columns}: ${l}`); }
+    for (const key of "123456") { b.keys(key); if (key === "6") b.view.setPage("k2", 0, PAGE(0)); for (const l of b.lines()) assert.ok(text.width(l) <= columns, `tab ${key} at ${columns}: ${l}`); }
   }
 });
 
@@ -241,19 +279,52 @@ test("the records go page by page", () => {
   const b = open([session(2)], { rows: 20 });
   b.keys("enter", "6");
   b.view.setDetail("k2", read(session(2)));
-  b.view.setPage("k2", PAGE(0));
+  b.view.setPage("k2", 0, PAGE(0));
   assert.match(b.lines().join("\n"), /#1  system\/turn  .*  9\.0 KB\n  {"type":"system"}\n  … and 5\.0 KB more[^]*page 1 of 3 · 45 records/);
   assert.ok(!b.lines().at(-1).includes("Previous"));
   b.keys("p", "n");
   assert.deepEqual(b.done.at(-1), ["page", 1]);
-  b.view.setPage("k2", PAGE(1));
-  b.click("Next");
+  b.view.setPage("k2", 1, PAGE(1));
   b.click("Previous");
-  assert.deepEqual(b.done.slice(-2), [["page", 2], ["page", 0]]);
-  b.view.setPage("k2", PAGE(2));
+  b.click("Next");
+  assert.deepEqual(b.done.slice(-2), [["page", 0], ["page", 2]]);
+  b.view.setPage("k2", 2, PAGE(2));
   const asked = b.done.length;
   b.keys("n");
   assert.equal(b.done.length, asked, "there's none after the last");
+});
+
+test("only the page asked for last is shown", () => {
+  const b = open([session(2, { size: 1, status: "live" })], { rows: 20 });
+  const shows = (n) => assert.match(b.lines().join("\n"), new RegExp("page " + n + " of 3"));
+  b.keys("enter", "6");
+  b.view.setDetail("k2", read(session(2, { size: 1, status: "live" })));
+  b.view.setPage("k2", 0, PAGE(0));
+  b.keys("n");
+  b.view.setScan({ project: { name: "app" }, sessions: [session(2, { size: 2, status: "live" })] });
+  assert.deepEqual(b.done.slice(-1), [["page", 1]], "a refresh asks for the one on its way, not the one on the screen");
+  b.view.setPage("k2", 0, PAGE(0));
+  b.view.setPage("k2", 1, PAGE(1));
+  shows(2);
+  b.view.setPage("k2", 0, PAGE(0));
+  shows(2);
+  b.keys("n");
+  b.view.setPage("k2", 2, { error: "EACCES: no" });
+  assert.match(b.lines().join("\n"), /Can't read the records: EACCES: no/);
+  assert.match(b.lines()[0], /Session 2/, "in its tab, and the rest stays");
+});
+
+test("a session that can't be read says so in every tab, and asks for no records", () => {
+  const locked = session(3, { status: "locked" });
+  const b = open([locked], { rows: 40 });
+  assert.match(b.lines()[3], /Session 3 .*can't be read/);
+  assert.equal(b.lines().at(-1).trim().split(/ {2,}/).join(" | "), "enter Details | c Copy ID | q Close");
+  b.keys("enter", "6");
+  b.view.setDetail("k3", { ...read(locked), prompts: [], recaps: [], trace: [], agents: [], files: [], gone: true });
+  for (const key of "156") { b.keys(key); assert.match(b.lines().join("\n"), /transcript can't be read/); }
+  assert.deepEqual(b.done, [["open", "id-3"]]);
+  b.keys("escape", "t", "t", "t", "t");
+  assert.match(b.lines()[1], /Status: can't be read/);
 });
 
 test("tabs and scrolling, by key, click and wheel", () => {
@@ -287,6 +358,19 @@ test("a refresh keeps the details, read again when the session changed", () => {
   assert.deepEqual(b.done.at(-1), ["open", "id-2"]);
   assert.match(b.lines()[0], /● live/);
   assert.match(b.lines().join("\n"), /again/, "what was read stays until then");
+  b.keys("6");
+  b.view.setPage("k2", 0, PAGE(0));
+  b.keys("n");
+  b.view.setPage("k2", 1, PAGE(1));
+  b.view.setDetail("k2", read(session(2, { size: 2, status: "live" })));
+  scan(session(2, { size: 3, status: "live" }));
+  assert.deepEqual(b.done.slice(-2), [["open", "id-2"], ["page", 1]], "the records too, on the page it's on");
+  b.keys("3");
+  scan(session(2, { size: 4, status: "live" }));
+  b.keys("6");
+  assert.deepEqual(b.done.at(-1), ["page", 0], "or when their tab opens");
+  assert.deepEqual(open([session(2)], { state: b.view.state }).done, [["open", "id-2"], ["page", 0]], "after a restart as well");
+  b.keys("3");
   const state = JSON.parse(JSON.stringify(b.view.state));
   const again = open([session(2)], { state, rows: 40 });
   assert.deepEqual(again.done, [["open", "id-2"]], "after a restart it's open again");
@@ -299,7 +383,7 @@ test("a refresh keeps the details, read again when the session changed", () => {
 test("a session without its transcript shows what is left of it", () => {
   const b = open([OLD], { rows: 40 });
   b.keys("enter");
-  b.view.setDetail("k9", { ...OLD, dir: "/c", cwd: "/p", start: null, turns: 0, worked: 0, models: [], branches: [], usage: {}, tools: {}, skills: {}, added: null, prompts: OLD.typed, recaps: [], trace: [], agents: [], files: [], gone: true });
+  b.view.setDetail("k9", { ...OLD, dir: "/c", folder: "/p", start: null, turns: 0, worked: 0, models: [], branches: [], usage: {}, tools: {}, skills: {}, added: null, prompts: OLD.typed, recaps: [], trace: [], agents: [], files: [], gone: true });
   assert.match(b.lines().join("\n"), /transcript is gone[^]*Status +prompts only/);
   b.keys("3");
   assert.match(b.lines().join("\n"), /Fix the login *\n  and logout/);
@@ -327,4 +411,11 @@ test("short forms", () => {
   assert.deepEqual([text.when(noon, noon), text.when(noon, new Date(2027, 1, 1).getTime()), text.when(null)], ["Jan  5 09:07", "2026-01-05", "–"]);
   assert.deepEqual(text.wrap("one two three\n\nabcdefghijkl 日本語", 8), ["one two", "three", "", "abcdefgh", "ijkl", "日本語"]);
   assert.equal(text.fit("日本語", 4), "日…");
+  // As Rex 1.1 counts them.
+  assert.deepEqual(["✅", "⚡", "🟢", "✔", "✔\u{fe0f}", "🇫🇷", "👍🏽", "e\u{301}", "a", "─", "한"].map(text.width), [2, 2, 2, 1, 2, 2, 2, 1, 1, 1, 2]);
+  assert.equal(text.fit("🇫🇷🇫🇷🇫🇷", 5), "🇫🇷🇫🇷…");
+  assert.equal(text.width("हिन्दी"), 4);
+  for (const word of ["ကြေးနန်း🇲🇲", "日本語", "👍🏽👍🏽", "e\u{301}e\u{301}e\u{301}"]) {
+    for (const columns of [0, 1, 2, 3]) assert.equal(text.wrap(word, columns).join(""), word, "every row takes something");
+  }
 });

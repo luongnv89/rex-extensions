@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { world, id, typed, said, cost } = require("./fixtures.js");
-const { resumeCommand, folderOf } = require("../helper.js");
+const { resumeCommand } = require("../helper.js");
 
 // Logs its arguments, and answers from the file "rex.json": what each API method returns,
 // by the block it is about when that matters, and "fail", the commands that fail.
@@ -61,6 +61,8 @@ async function start(t, rexAnswers = {}) {
     },
     send: (m) => child.stdin.write(JSON.stringify({ id: SELF, ...m }) + "\n"),
     press(...keys) { for (const key of keys) this.send({ type: "key", key }); },
+    // Both presses of Delete, as far apart as a person's.
+    async pressDelete() { this.press("x"); await sleep(1100); this.press("x"); },
     end: () => child.stdin.end(),
     // The first message from now on, or one already here, that `matches`.
     async until(matches, what) {
@@ -115,17 +117,75 @@ test("resume and fork open a split under the session's profile, in its folder", 
   h.w.transcript(konal, src, 1, talk(src));
   await h.open();
   await h.shows(/konal/);
-  h.press("space");
-  await h.shows(/Resumed under konal/);
   h.press("f");
   await h.shows(/Forked under konal/);
+  await sleep(1600);
+  // A double click, and a key while it opens: one split.
+  h.press("space", "space");
+  await h.shows(/Resumed under konal/);
+  h.press("space", "x");
+  await h.shows(/Still busy with “Say hello”/);
   const split = ["split", "-s", SELF, "-b", SELF, "--split=right", "-c", src, "--json", "--", path.join(h.w.dir, "bin", "mcc"), "run", "--profile", "konal", "--", "--resume", id(1)];
-  assert.deepEqual(h.log("rex"), [split, [...split, "--fork-session"]]);
+  assert.deepEqual(h.log("rex"), [[...split, "--fork-session"], split]);
 
-  h.w.running(konal, claude(t), { sessionId: id(1), cwd: src });
+});
+
+test("a session is busy in every open tab, and a fork is held a moment too", { timeout: 20000 }, async (t) => {
+  const h = await start(t);
+  h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
+  await h.open();
+  await h.shows(/Say hello/);
+  const other = { id: "block:other" };
+  h.send({ ...other, type: "open", columns: 140, rows: 12, folder: h.repo });
+  await h.until((m) => m.id === "block:other" && JSON.stringify(m.lines ?? "").includes("Say hello"), "the other block's list");
+  h.press("f", "f");
+  await h.shows(/Forked under default/);
+  h.press("f");
+  await h.shows(/Still busy/);
+  await sleep(1600);
+  h.press("space");
+  h.send({ ...other, type: "key", key: "space" });
+  await h.until((m) => m.id === "block:other" && JSON.stringify(m.lines ?? "").includes("Still busy"), "the other block's note");
+  await h.until((m) => m.id === SELF && JSON.stringify(m.lines ?? "").includes("Resumed under default"), "resumed");
+  // Once it shows as live, it can be focused at once.
+  h.w.running(h.w.claude, claude(t, PANE), { sessionId: id(1), cwd: h.repo });
+  h.send({ type: "refresh" });
+  await h.until((m) => m.id === SELF && JSON.stringify(m.lines ?? "").includes("[Focus]"), "live");
+  h.press("space");
+  while (!h.log("rex").some((a) => a[0] === "focus")) await sleep(20);
+  assert.equal(h.log("rex").filter((a) => a[0] === "split").length, 2);
+});
+
+test("one that started meanwhile isn't resumed", { timeout: 20000 }, async (t) => {
+  const h = await start(t);
+  h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
+  await h.open();
+  await h.shows(/\[Resume\]/);
+  h.w.running(h.w.claude, claude(t), { sessionId: id(1), cwd: h.repo });
   h.press("space");
   await h.shows(/is running already/);
-  assert.equal(h.log("rex").length, 2, "one that started meanwhile isn't resumed");
+  await h.shows(/\[Focus\]/);
+  assert.deepEqual(h.log("rex"), []);
+});
+
+test("details that can't be drawn leave the list, in every block", { timeout: 20000 }, async (t) => {
+  const h = await start(t);
+  h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
+  await h.open();
+  await h.shows(/Say hello/);
+  h.send({ id: "block:other", type: "open", columns: 90, rows: 9, folder: h.repo });
+  await h.until((m) => m.id === "block:other" && JSON.stringify(m.lines ?? "").includes("Say hello"), "the other block's list");
+  h.press("enter");
+  await h.shows(/Overview/);
+  // No block is this wide: the rule under the tabs can't be drawn.
+  h.send({ type: "resize", columns: -5, rows: 12 });
+  await h.until((m) => m.state && m.state.open === null, "the details closed, so a restart doesn't open them again");
+  h.send({ type: "resize", columns: 140, rows: 12 });
+  await h.shows(/Can't show this/);
+  h.press("r");
+  await h.shows(/Say hello .*\[Resume\]/);
+  h.send({ id: "block:other", type: "key", key: "t" });
+  await h.until((m) => m.id === "block:other" && m.lines, "the other block");
 });
 
 test("a session whose folder is gone, or that Rex refuses, says so", { timeout: 20000 }, async (t) => {
@@ -195,14 +255,31 @@ test("delete goes through mcc, and only the transcript says whether it did", { t
   const file = h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
   await h.open();
   await h.shows(/Say hello/);
-  h.press("x", "x");
+  await h.pressDelete();
   await h.shows(/mcc kept it: 1 active in the last hour/);
   h.doomed(file);
-  h.press("x", "x");
+  await h.pressDelete();
   await h.shows(/Deleted “Say hello”/);
   await h.shows(/Say hello .*prompts only/);
   const clean = ["transcripts", "clean", "--session", id(1), "--account", "default", "--yes", "--no-color"];
   assert.deepEqual(h.log("mcc"), [clean, clean]);
+});
+
+test("a session that profiles share is deleted for all of them", { timeout: 20000 }, async (t) => {
+  const h = await start(t);
+  const other = h.w.profile("other");
+  h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
+  fs.symlinkSync(path.join(h.w.claude, "projects"), path.join(other, "projects"));
+  await h.open();
+  await h.shows(/Say hello/);
+  await h.pressDelete();
+  await h.shows(/mcc kept it/);
+  assert.deepEqual(h.log("mcc")[0].slice(4, -2), ["--account", "default", "--account", "other"]);
+  await sleep(500); // the sessions are read again after a delete
+  h.w.running(other, claude(t), { sessionId: id(1), cwd: h.repo });
+  await h.pressDelete();
+  await h.shows(/is running: it can't be deleted/);
+  assert.equal(h.log("mcc").length, 1, "and not while one of them runs it");
 });
 
 test("a session that started meanwhile isn't deleted", { timeout: 20000 }, async (t) => {
@@ -211,7 +288,7 @@ test("a session that started meanwhile isn't deleted", { timeout: 20000 }, async
   await h.open();
   await h.shows(/\[Resume\]/);
   h.w.running(h.w.claude, claude(t), { sessionId: id(1), cwd: h.repo });
-  h.press("x", "x");
+  await h.pressDelete();
   await h.shows(/is running: it can't be deleted/);
   assert.deepEqual(h.log("mcc"), []);
 });
@@ -243,7 +320,4 @@ test("the command that resumes a session, with and without mcc", () => {
   const s = { id: "I", profile: "work", dir: "/w", mcc: true };
   assert.deepEqual(resumeCommand(s, false, "/bin/mcc"), ["/bin/mcc", "run", "--profile", "work", "--", "--resume", "I"]);
   assert.deepEqual(resumeCommand({ ...s, mcc: false }, true, "/bin/mcc"), ["env", "CLAUDE_CONFIG_DIR=/w", "claude", "--resume", "I", "--fork-session"], "a profile mcc doesn't know");
-  assert.deepEqual(resumeCommand({ ...s, profile: "default" }, false, null), ["claude", "--resume", "I"]);
-  assert.equal(folderOf({ file: "/c/projects/-a-b/x.jsonl", cwd: "/a", cwds: ["/a", "/a/b"] }), "/a/b", "the folder its transcript is filed under");
-  assert.equal(folderOf({ file: "/c/projects/-z/x.jsonl", cwd: "/a", cwds: ["/a"] }), "/a");
-});
+  assert.deepEqual(resumeCommand({ ...s, profile: "default" }, false, null), ["claude", "--resume", "I"]);});

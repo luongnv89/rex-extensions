@@ -9,6 +9,7 @@ Extensions for Rex, the terminal multiplexer. Each one is a folder with a Lua fi
 | --- | --- | --- |
 | [github](github/README.md) | The open pull requests and issues of the repo you're in, from GitHub or GitLab, in a side pane. Resolve an issue or review a pull request with an agent, from a button on each row, with the agent profile and prompt you choose, merge a pull request from its own Merge button, close an issue from its own Close button, and run one agent on the issues you check with Auto-pilot. | `cmd+shift+g` |
 | [mcc](mcc/README.md) | The 5-hour and weekly Claude Code usage of every [mcc](https://github.com/luongnv89/mcc) account, and the spend of its API-key profiles, in a strip along the bottom of the tab, with a button to look them up live, and the machine's CPU, memory, disk space, network speed and disk read/write speed. | `cmd+shift+u` |
+| [sessions](sessions/README.md) | Every Claude Code session of the project you're in, from every mcc profile, in a tab of its own: search them, see what each did and cost, and focus, resume, fork or delete one. Needs Rex Server 1.1. | `cmd+shift+o` |
 | [sidebar](sidebar/README.md) | Each tab's machine and folder before its title in the left sidebar, such as `devbox · api · Upgrade the driver`, so you can tell tabs apart when the title is cut off. Works over ssh. | `cmd+shift+l` |
 | [themes](themes/README.md) | Eight color themes converted from the pi-extensions themes, such as `aura`, `synthwave-84` and `zed-light`, with `install.js` to install one, several or all of them as Rex custom themes. | none |
 
@@ -61,6 +62,14 @@ Each extension's README explains every feature in full. This is the list.
 - **Machine stats:** every 5 seconds, on two lines: CPU, memory and disk space, then network speed and disk read/write speed. A narrow pane fits them on one line, with an online dot and a disk activity dot after the percents.
 - **Fits itself** to its accounts, collapses to one summary line, and opens under the github panel when the tab has one.
 
+### sessions: a project's Claude Code sessions in a tab
+
+- **Every session** of the project, its subfolders and its worktrees, in the default profile and every mcc profile, including those whose transcript Claude Code has deleted. ([Use](sessions/README.md#use))
+- **Stats:** how many sessions there are, how many are live, what they cost by Claude Code's own estimate, and the pull requests they made. The numbers outlive the transcripts.
+- **Sort, filter and search** by column, profile, status, title, prompt, ID, branch or pull request, from the keyboard or by click. ([The list](sessions/README.md#the-list))
+- **Focus** a live session's pane, **Resume** or **Fork** an ended one in a split under its own profile, copy its ID, or **Delete** it through mcc with a second press.
+- **Details** in six tabs: an overview, a timeline, your prompts, token and cache use, subagents and the raw records. ([The details](sessions/README.md#the-details))
+
 ### sidebar: which tab is which, in the left sidebar
 
 - **Sidebar labels** read machine, folder, then title, so the title is what gets cut when the line is too long. ([sidebar README](sidebar/README.md))
@@ -94,6 +103,7 @@ Run each extension's `install.js`:
 ```sh
 node ~/.config/rex/rex-extensions/github/install.js
 node ~/.config/rex/rex-extensions/mcc/install.js
+node ~/.config/rex/rex-extensions/sessions/install.js
 node ~/.config/rex/rex-extensions/sidebar/install.js
 ```
 
@@ -128,6 +138,7 @@ Press the extension's key in any Rex pane:
 | --- | --- | --- | --- |
 | github | `cmd+shift+g` | `github_panel` | **PR and Issue Panel** |
 | mcc | `cmd+shift+u` | `mcc_usage` | **mcc Usage Panel** |
+| sessions | `cmd+shift+o` | `claude_sessions` | **Claude Code Sessions** |
 | sidebar | `cmd+shift+l` | `sidebar_labels` | **Sidebar Labels** (turns them off or on; they run on their own) |
 
 Without the key, pick the extension in Rex's command palette, or run its action from a shell with `rex do ACTION`, such as `rex do mcc_usage`.
@@ -191,8 +202,8 @@ Each extension is configured by its key, which you pass to `install.js`, and by 
 | Variable | Used by | What it does |
 | --- | --- | --- |
 | `REX_CONFIG` | every `install.js` | The `init.lua` to edit. Else `$XDG_CONFIG_HOME/rex/init.lua`, else `~/.config/rex/init.lua`. |
-| `XDG_STATE_HOME` | github and mcc panels | Where the panel keeps its state files. Default `~/.local/state`. |
-| `MCC_BIN` | mcc and github panels | The full path to `mcc`, when it isn't on `PATH` or in the usual install folders. |
+| `XDG_STATE_HOME` | github and mcc panels, sessions | Where they keep their state files. Default `~/.local/state`. |
+| `MCC_BIN` | mcc and github panels, sessions | The full path to `mcc`, when it isn't on `PATH` or in the usual install folders. |
 | `REX_GITHUB_MOTION` | github panel | `off` stops the spinners and the press feedback, whatever Settings says. |
 | `REX_GITHUB_STARTUP_MS` | github panel | How long Resolve/Review waits for the agent to start, in ms. Default 3000. |
 
@@ -208,10 +219,10 @@ Each extension is configured by its key, which you pass to `install.js`, and by 
 
 ```
 rex-extensions/
-  github/ mcc/ sidebar/        one folder per extension
-  themes/                      color themes, convert.js and install.js
-  docs/                        architecture, development guide, changelog index
-  .github/                     CI workflow, issue and pull request templates
+  github/ mcc/ sessions/ sidebar/   one folder per extension
+  themes/                           color themes, convert.js and install.js
+  docs/                             architecture, development guide, changelog index
+  .github/                          CI workflow, issue and pull request templates
 ```
 
 Each extension folder holds:
@@ -243,7 +254,7 @@ rex do ./rex-github.lua --action github_panel
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how Rex loads an extension, the shared install flow, and the panel and watcher patterns.
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): requirements, tests, environment variables and debugging.
 - [docs/CHANGELOG.md](docs/CHANGELOG.md): where each extension's changelog is.
-- Each extension's README: [github](github/README.md), [mcc](mcc/README.md), [sidebar](sidebar/README.md), [themes](themes/README.md).
+- Each extension's README: [github](github/README.md), [mcc](mcc/README.md), [sessions](sessions/README.md), [sidebar](sidebar/README.md), [themes](themes/README.md).
 
 ## Contributing
 

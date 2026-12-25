@@ -64,9 +64,17 @@ local function blocks_of(window)
   return blocks
 end
 
-local function within(folder, root)
-  local base = root:gsub("/+$", "") .. "/"
-  return folder == root or folder:sub(1, #base) == base
+-- The project a folder is in: the nearest folder with .git, itself included, else itself.
+local function project_of(folder)
+  local at = folder:gsub("(.)/+$", "%1")
+  local root = at
+  while true do
+    local git = io.open((at == "/" and "" or at) .. "/.git")
+    if git then git:close(); return at end
+    local above = at:match("^(.*)/[^/]+$")
+    if not above then return root end
+    at = above == "" and "/" or above
+  end
 end
 
 local function toggle(ctx)
@@ -95,11 +103,12 @@ local function toggle(ctx)
   end
   if not folder then error("rex-sessions: can't tell which folder this tab is in. Focus a terminal in your project", 0) end
 
+  local project = project_of(folder)
   for _, window in ipairs(others) do
     for _, block in ipairs(blocks_of(window)) do
       if block.label == LABEL then
         for _, root in ipairs(method(ctx.session_id, block.block_id, "folders").folders or {}) do
-          if within(folder, root) then
+          if root == project then
             rex.call("session.focus_block", { session_id = ctx.session_id, block_id = block.block_id })
             return { focused = block.block_id }
           end

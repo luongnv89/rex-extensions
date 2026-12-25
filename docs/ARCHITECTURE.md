@@ -1,6 +1,6 @@
 # Architecture
 
-How the extensions hook into Rex. This is for contributors; for what each extension does and how to use it, see its README: [github](../github/README.md), [mcc](../mcc/README.md), [sidebar](../sidebar/README.md), [themes](../themes/README.md).
+How the extensions hook into Rex. This is for contributors; for what each extension does and how to use it, see its README: [github](../github/README.md), [mcc](../mcc/README.md), [sessions](../sessions/README.md), [sidebar](../sidebar/README.md), [themes](../themes/README.md).
 
 ## How Rex loads an extension
 
@@ -86,6 +86,17 @@ The full list of what each panel runs is in its README's "What it runs": [github
   - It never changes a session's label, because `rex -s NAME` finds sessions by it.
 - `lib.lua` holds the logic that makes no `rex` calls: finding the machine and folder, and building and reading labels.
 
+## Pattern C: block extension (sessions)
+
+sessions has no terminal version: `rex-sessions.lua` declares `rex_sessions_block.lua` with `rex.plugin`, and its action opens the flavor `com.luongnv.sessions.table` in a new tab with `session.new_window`. The rules under [The mcc panel as a block](#the-mcc-panel-as-a-block-experimental) hold for it too.
+
+`rex_sessions_block.lua` ⇄ `helper.js` (JSON lines), one process with a `Block` for each open tab, which has a `View`
+
+- **The block** only draws the lines it is sent, styles in them included, and passes on keys, clicks and sizes. It does three things the helper asks for: `copy`, `ask` (Rex's prompt) and `quit`. The view's state is saved with the block, so a restart of the server brings it back.
+- **The action** finds a project's tab by its label, then by asking each such block for its project's folders (the `folders` method): the focused pane's project, the nearest folder with `.git`, has to be one of them. A repo inside another so gets a tab of its own. When the server can't make the block, it says why.
+- **`reader.js`** lists the transcripts in every profile's `projects/`. Claude Code names a project's folder by turning every character but letters and digits into a dash, so the folder name only narrows the search, and the `cwd` inside the transcript decides: the one the folder is named after, as a session can move. A session is known by its ID and that `projects/` folder, which profiles can share (`mcc share`). A summary of each transcript is kept with the size and time of the file it came from: the same size and time means it isn't read again. Prompt history adds the sessions without a transcript, and `sessions/PID.json`, checked with `ps`, the live ones.
+- **Actions** run in `helper.js` through the `rex` and `mcc` commands. The list can be 30 seconds old, so each checks again whether the session is live, and a session is busy until its action is done, in every open tab. Focus takes the pane from `REX_BLOCK` in the process's environment, else from the terminals, one of which runs the process or a parent of it.
+
 ## Rex API surface
 
 The server must speak API revision 8 or later.
@@ -98,7 +109,8 @@ The server must speak API revision 8 or later.
 | `rex.call("session.view")` | github, mcc, sidebar | Read a session's windows, layers and blocks. |
 | `session.list_clients` (via `rex api call`) | github `panel.js` | Whether a phone is attached, for the touch layout. An error leaves the layout as it is. |
 | `rex.call("session.new_split")` | github, mcc | Open the panel. |
-| `rex.plugin`, `rex.block_type`, `rex.tui.style`, `rex.call("block_creator.list")` | mcc, when asked for | The panel as a block (Rex Server 1.1). |
+| `rex.call("session.new_window")`, `rex.call("session.focus_block")` | sessions | Open its tab, or go back to it. |
+| `rex.plugin`, `rex.block_type`, `rex.tui.style`, `rex.call("block_creator.list")` | sessions, and mcc when asked for | A block Rex draws (Rex Server 1.1). |
 | `rex.call("block.close")` | github, mcc | Close the panel. |
 | `rex.call("block.method", { method = "process" })` | github (Lua and `panel.js`), mcc `panel.js` | The program running in a pane, and its folder. |
 | `rex.call("session.list")` | sidebar | Every session, at start and when it's turned off. |
@@ -108,7 +120,8 @@ The server must speak API revision 8 or later.
 | `rex.on`, `rex.after`, `rex.every`, `rex.stop` | sidebar's watcher | Events, debounce, and the `off` check. |
 | `rex.exec`, `rex.exec.start`, `rex.json`, `rex.log` | sidebar | Run `ps`, `mkdir` and `hostname`; start the watcher; keep `tabs.json`; log a failed Rex call from the watcher at the `debug` level. |
 | `session.resize_pane` (via `rex api call`) | github and mcc `panel.js` | Fit the panel's width (github) or height (mcc). |
-| `rex api call`, `rex split` (CLI) | github and mcc `panel.js` | Talk to Rex from the panel; start the agent pane. |
+| `rex api call`, `rex split` (CLI) | github and mcc `panel.js`, sessions `helper.js` | Talk to Rex from the panel; start the agent pane, or resume a session. |
+| `target.resolve`, `session.list`, `session.view`, `block.method` `process` (via `rex api call`), `rex focus`, `rex do session.select` (CLI) | sessions `helper.js` | Find the pane of a live session, and go there. |
 
 ## Design principles
 
@@ -123,6 +136,7 @@ The server must speak API revision 8 or later.
 - `install.test.js` points `REX_<NAME>_REX` at a stand-in `rex` script, steered by `FAKE_REX_LOG` and `FAKE_REX_REJECT`, and `REX_CONFIG` at a temporary file.
 - `github/test/panel.test.js` replaces `child_process.spawn` and `execFile` to fake `git`, `gh`, `glab` and `rex`.
 - `mcc/test/block.test.js` runs `block-helper.js` with a stand-in panel, then with the real `panel.js` and a stand-in `mcc`, and `rex_mcc_block_spec.lua` against a stand-in for Rex's block API.
+- `sessions/test/reader.test.js` reads transcripts in a temporary home folder, `view.test.js` presses keys and clicks in frames with no Rex, and `helper.test.js` runs `helper.js` with a stand-in `rex` and `mcc`. `lua.test.js` runs its two Lua specs.
 - `github` and `mcc` run `test/rex_<name>_spec.lua` under Lua 5.1 or LuaJIT through `test/rex_<name>.test.js`. `sidebar` runs its three specs, with a stand-in `rex` for the watcher and the loader, through `test/lua.test.js`.
 
 How to run them is in [DEVELOPMENT.md](DEVELOPMENT.md#run-the-checks).
