@@ -340,14 +340,14 @@ test("only the page asked for last is shown", () => {
 test("a session that can't be read says so in every tab, and asks for no records", () => {
   const locked = session(3, { status: "locked" });
   const b = open([locked], { rows: 40 });
-  assert.match(b.lines()[3], /Session 3 .*can't be read/);
+  assert.match(b.lines().join("\n"), /Session 3 .*can't be read/);
   assert.equal(b.lines().at(-1).trim().split(/ {2,}/).join(" | "), "enter Details | c Copy ID | q Close");
   b.keys("enter", "6");
   b.view.setDetail("k3", { ...read(locked), prompts: [], recaps: [], trace: [], agents: [], files: [], gone: true });
   for (const key of "156") { b.keys(key); assert.match(b.lines().join("\n"), /transcript can't be read/); }
   assert.deepEqual(b.done, [["open", "id-3"]]);
   b.keys("escape", "t", "t", "t", "t");
-  assert.match(b.lines()[1], /Status: can't be read/);
+  assert.match(b.lines().join("\n"), /Status: can't be read/);
 });
 
 test("tabs and scrolling, by key, click and wheel", () => {
@@ -521,15 +521,104 @@ test("in a panel the time is a short one when the profiles need its room", (t) =
   assert.equal(under(["customer-one", "customer-two"], 41)[2], "   2025-12-31   2h12 $21.40+ customer-two", "and in a wider panel");
 });
 
-test("no number of the stats is cut in a panel", () => {
-  const list = [LIVE, ...Array.from({ length: 1233 }, (_, i) => session(i + 2, { cost: 100, prs: [{ number: i, url: "u" + i }] }))];
-  for (const columns of [20, 24, 30, 36, 39, 45, 50, 59, 60, 65]) {
-    const top = open(list, { columns, rows: 45 }).lines().slice(0, 8).join("\n");
-    const b = open(list, { columns, rows: 45 }), rows = b.lines().findIndex((l) => l.includes("/ Search"));
-    b.view.setReading();
-    assert.equal(b.lines().findIndex((l) => l.includes("/ Search")), rows, "reading again moves no row at " + columns);
-    for (const part of ["1,234 sessions", "1234 full", "1 live", "~$123,300", "1,233 PRs"]) assert.ok(top.includes(part), `${part} at ${columns}: ${top}`);
+// The digits of figures.js, to read what a tall block draws large.
+const SHAPES = ["▄▄▄█ ██▄█", "▄▄  █ ▄█▄", "▄▄▄▄▄██▄▄", "▄▄▄ ▄█▄▄█", "▄ ▄█▄█  █", "▄▄▄█▄▄▄▄█", "▄▄▄█▄▄█▄█", "▄▄▄  █  █", "▄▄▄█▄██▄█", "▄▄▄█▄█▄▄█"];
+// The rows with large numbers: where they start, how many there are, and the numbers.
+function large(lines) {
+  const at = lines.findIndex((l) => l.includes("▄")), rows = lines.slice(at).findIndex((l) => !/[▄█]/.test(l));
+  if (at < 0) return { rows: 0, numbers: [] };
+  let read = "";
+  for (let x = 0; x < Math.max(...lines.slice(at, at + 3).map((l) => l.length));) {
+    const cell = lines.slice(at, at + 3).map((l) => l.slice(x, x + 3).padEnd(3)), digit = SHAPES.indexOf(cell.join(""));
+    read += digit >= 0 ? digit : cell.map((l) => l[0]).join("").trim() || " ";
+    x += digit >= 0 ? 3 : 1;
   }
+  return { at, rows, numbers: read.trim().split(/ {2,}/).map((n) => n.replaceAll(" ", "")) };
+}
+const lots = (n) => [LIVE, ...Array.from({ length: n - 1 }, (_, i) => session(i + 2, { cost: 100, prs: [{ number: i, url: "u" + i }] }))];
+
+test("the stats are the largest part of the view when it opens, at every width", () => {
+  const at = (columns, rows = 45) => open(lots(26), { columns, rows }).lines();
+  for (const [columns, numbers, below] of [
+    [36, ["26", "~$2,500"], [/^ sessions +cost *$/, /^ 26 full · 1 live · 25 PRs *$/]],
+    [60, ["26", "26", "1", "~$2,500", "25"], [/^ sessions +full +live +cost +PRs *$/]],
+    [130, ["26", "26", "1", "~$2,500", "25"], [/^ sessions +full transcripts +live +cost +pull requests *$/]],
+  ]) {
+    const lines = at(columns), found = large(lines);
+    assert.deepEqual(found, { at: 1, rows: 3, numbers }, "right below the project's name at " + columns);
+    below.forEach((want, i) => assert.match(lines[4 + i], want));
+    assert.match(lines[4 + below.length], /^─+$/);
+    assert.ok(lines.slice(5 + below.length).every((l) => !/[▄█]/.test(l)), "nothing else is that large");
+  }
+  assert.equal(large(at(36, 23)).rows, 0, "a short block has more use for the rows");
+  assert.match(at(36, 23).slice(0, 3).join("|"), /^ app {2}26 sessions .*\| 26 full · 1 live · ~\$2,500 · 25 PRs\|/);
+});
+
+test("no number of the stats is cut in a panel", () => {
+  const list = lots(1234);
+  for (const columns of [20, 24, 30, 36, 39, 45, 50, 59, 60, 65]) {
+    for (const rows of [45, 23]) {
+      const b = open(list, { columns, rows }), lines = b.lines(), filters = lines.findIndex((l) => l.includes("/ Search")), { numbers } = large(lines);
+      b.view.setReading();
+      assert.equal(b.lines().findIndex((l) => l.includes("/ Search")), filters, "reading again moves no row at " + columns);
+      assert.equal(numbers[0], rows === 45 ? "1,234" : undefined);
+      const top = lines.slice(0, filters).join("\n");
+      for (const [i, part] of ["1,234 sessions", "~$123,300"].entries()) assert.ok(numbers[i] === part.split(" ")[0] || top.includes(part), `${part} at ${columns}: ${top}`);
+      for (const part of ["1,234 full", "1 live", "1,233 PRs"]) assert.ok(top.includes(part), `${part} at ${columns}: ${top}`);
+    }
+  }
+});
+
+test("large numbers are whole or not there, and nothing moves below them", () => {
+  const long = "word ".repeat(60);
+  for (const list of [[LIVE], lots(40), lots(1234)]) {
+    for (let columns = 12; columns <= 140; columns += columns < 40 && list.length < 1000 ? 1 : 9) {
+      for (const rows of [24, 26, 45]) {
+        for (const query of ["", "session"]) {
+          const b = open(list, { columns, rows, state: { query } }), what = `${list.length} at ${columns}×${rows} "${query}"`;
+          const above = () => b.view.aroundList().top.length, first = above();
+          fits(b, { columns, rows }, what);
+          const { rows: high } = large(b.lines());
+          assert.ok(high === 0 || high === 3, what);
+          assert.ok(b.lines().some((l) => l.startsWith("›")), what + ": a session shows");
+          b.keys("down");
+          assert.equal(above(), first, what + ": the selection moves");
+          if (high) { b.view.note(long); assert.equal(above(), first, what + ": a note"); assert.equal(large(b.lines()).rows, 3, what); }
+        }
+      }
+    }
+  }
+});
+
+test("every key does the same below large numbers as without them", () => {
+  const after = (rows, key) => {
+    const b = open(KINDS, { columns: 36, rows });
+    b.keys("down", key);
+    return { done: b.done.map(([what, of]) => (what === "ask" ? what : [what, of])), state: b.view.state, chosen: b.view.chosen, asks: b.lines().join("").includes("Delete for good?") };
+  };
+  for (const key of ["up", "down", "k", "j", "home", "end", "enter", "space", "f", "c", "x", "/", "p", "t", "s", "o", "r", "q"]) assert.deepEqual(after(45, key), after(23, key), key);
+});
+
+test("a session's numbers open its overview as the project's open the list", () => {
+  const overview = (columns, rows, more, s = session(2, { duration: 22080000, cost: 31.32, partial: true })) => {
+    const b = open([s], { columns, rows });
+    b.keys("enter");
+    b.view.setDetail("k2", read(s, more));
+    fits(b, { columns, rows }, "the overview");
+    return b.lines();
+  };
+  const narrow = overview(36, 45), wide = overview(130, 45);
+  assert.deepEqual(large(narrow).numbers, ["6h08", "~$31.32+"]);
+  assert.match(narrow[large(narrow).at - 1], /^─+$/, "at the top of the tab");
+  assert.match(narrow.join("\n"), /^ duration +cost *\n 2 turns · 2 prompts · 1 PR *$/m);
+  assert.deepEqual(large(wide).numbers, ["6h08", "~$31.32+", "2", "2", "1"]);
+  assert.match(wide.join("\n"), /^ duration +cost +turns +prompts +pull request *$/m);
+  for (const lines of [narrow, wide, overview(36, 23)]) assert.match(lines.join("\n"), /Duration\n? +6h08, of which 2m working/, "what they mean stays below");
+  assert.equal(large(overview(36, 23)).rows, 0);
+  // Nothing was said in it yet: no numbers, and no rows for them.
+  const empty = overview(36, 30, { turns: 0, prompts: [], prs: [] }, session(2, { duration: null, cost: null }));
+  assert.equal(large(empty).rows, 0);
+  assert.match(empty.join("\n"), /─\n *\n {2}Title/);
 });
 
 test("a panel's footer grows with a note, and the selected session stays above it", (t) => {
