@@ -14,7 +14,7 @@
 // are those rex_sessions_block.lua knows.
 const { stats, plain } = require("./reader.js");
 const { TABS, some } = require("./detail.js");
-const { NARROW, width, fit, wrap, clip, joined, padEnd, padStart, when, lasted, dollars } = require("./text.js");
+const { NARROW, width, fit, wrap, clip, joined, padEnd, padStart, clock, when, lasted, dollars } = require("./text.js");
 
 const BOLD = "1", REVERSE = "7", DIM = "90", RED = "31", GREEN = "32", YELLOW = "33", CYAN = "36";
 // How long Delete waits for its second press, and how long a note stays. A second press
@@ -56,6 +56,15 @@ const COLUMNS = {
   cost: { label: "COST", of: (s) => s.cost, down: true },
 };
 const ORDER = Object.keys(COLUMNS);
+
+// When a session was last active, in at most 7 cells: "14:05" today, "Dec 24" within about a
+// year, and "2025-01" before that.
+function briefly(ms) {
+  const now = Date.now();
+  if (!ms) return "–";
+  if (new Date(ms).toDateString() === new Date(now).toDateString()) return clock(ms);
+  return now - ms < 300 * 86400000 ? when(ms, ms).slice(0, 6) : when(ms, now).slice(0, 7);
+}
 
 // What a search looks in: a session's titles, prompts, ID, profile, branches and pull requests.
 const searched = (s) => [s.title, s.firstPrompt, ...(s.typed ?? []).map((p) => p.text), s.id, s.profile, ...s.branches, ...s.prs.map((p) => "#" + p.number)]
@@ -523,22 +532,23 @@ class View {
   // The style of a title: dim when the session can't be read any more.
   shade(s) { return s.file && s.status !== "locked" ? "" : DIM; }
 
-  // How wide the duration, the cost and the profile are in the narrow list, and the gap between
-  // them: the same for every row, as in a table.
+  // How wide the time, the duration and the cost are in the narrow list, and the gap between them:
+  // the same for every row, as in a table. The time is a short one when the profiles need its room.
   sizes() {
     const all = this.scan?.sessions ?? [], widest = (of) => Math.max(0, ...all.map((s) => width(of(s))));
     const sizes = { duration: widest((s) => lasted(s.duration)), cost: widest((s) => dollars(s.cost, s.partial)) };
-    const gap = 3 + 12 + sizes.duration + sizes.cost + widest((s) => s.profile) + 3 * 2 <= this.columns ? 2 : 1;
-    return { ...sizes, gap: " ".repeat(gap) };
+    const fits = (time, gap) => 3 + time + sizes.duration + sizes.cost + widest((s) => s.profile) + 3 * gap <= this.columns;
+    const time = fits(12, 1) ? 12 : 7;
+    return { ...sizes, time, gap: " ".repeat(fits(time, 2) ? 2 : 1) };
   }
 
   // A session in a narrow block: its title and button, and the rest below.
-  sessionRows(s, { duration, cost, gap }) {
+  sessionRows(s, { time, duration, cost, gap }) {
     const on = s.key === this.chosen, live = s.status === "live", button = this.buttonOf(s);
     // Without room for some of the title too, the button goes: its key stays.
     const right = this.columns - width(button[0]) >= 12 ? [button, [" "]] : [];
     const title = this.ends([[on ? "›" : " ", CYAN], [live ? "●" : " ", GREEN], [" "], [nameOf(s), on ? BOLD : this.shade(s)]], right);
-    const under = this.row().add("   ").add(padEnd(live ? "now" : when(s.end), 12), live ? GREEN : DIM)
+    const under = this.row().add("   ").add(padEnd(live ? "now" : time < 12 ? briefly(s.end) : when(s.end), time), live ? GREEN : DIM)
       .add([padStart(lasted(s.duration), duration), padStart(dollars(s.cost, s.partial), cost), s.profile].map((one) => gap + one).join(""), DIM);
     return [this.opens(title, s), this.opens(under, s)];
   }

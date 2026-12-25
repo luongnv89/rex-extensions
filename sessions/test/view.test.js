@@ -490,7 +490,7 @@ test("a session takes two rows in a panel: its title and button, and the rest be
   assert.match(lines[at("Session 1")], /^›● Session 1 +\[Focus\] $/);
   assert.match(lines[at("Session 1") + 1], /^ {3}now +1m +– default/);
   assert.match(lines[at("Fix the login redirect")], /^ {3}Fix the login redirect +\[Resume\] $/);
-  assert.match(lines[at("Fix the login redirect") + 1], /^ {3}\w{3} [ \d]\d \d\d:\d\d 2h12 \$36\.88\+ work/);
+  assert.match(lines[at("Fix the login redirect") + 1], /^ {3}(\d\d:\d\d {2}|\w{3} [ \d]\d ) 2h12 \$36\.88\+ work/);
   assert.match(lines[at("fix the login")], / prompts only $/);
   assert.match(lines[at("Locked away")], / can't be read $/);
   b.view.click(5, at("Fix the login redirect") + 1);
@@ -499,6 +499,26 @@ test("a session takes two rows in a panel: its title and button, and the rest be
   const long = open(many(40), { columns: 36, rows: 20 });
   long.view.wheel(1);
   assert.match(long.lines().find((l) => l.includes("[Resume]")), /Session 3 /, "the wheel goes about three rows at a time");
+});
+
+test("in a panel the time is a short one when the profiles need its room", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 0, 3, 12, 0).getTime() });
+  const ends = [new Date(2026, 0, 3, 9, 5), new Date(2025, 11, 31, 22, 26), new Date(2025, 0, 5, 8, 0), new Date(2024, 5, 1, 8, 0)].map((d) => d.getTime());
+  const under = (profiles, columns = 36) => {
+    const list = ends.map((end, i) => session(i + 1, { end, profile: profiles[i % 2], duration: 7920000, cost: 21.4, partial: true }));
+    const b = open([...list, session(9, { status: "live", profile: profiles[0], duration: null, cost: null })], { columns, rows: 45 }), lines = b.lines();
+    return lines.flatMap((l, i) => (/\[(Focus|Resume)\]/.test(l) ? [lines[i + 1].trimEnd()] : []));
+  };
+  assert.deepEqual(under(["customer-one", "customer-two"]), [
+    "   now        –       – customer-one",
+    "   09:05   2h12 $21.40+ customer-one",
+    "   Dec 31  2h12 $21.40+ customer-two",
+    "   2025-01 2h12 $21.40+ customer-one",
+    "   2024-06 2h12 $21.40+ customer-two",
+  ]);
+  assert.equal(under(["personal", "personal-2"])[2], "   Dec 31  2h12 $21.40+ personal-2");
+  assert.equal(under(["work", "home"])[1], "   Jan  3 09:05  2h12  $21.40+  work", "the whole of it when there's room");
+  assert.equal(under(["customer-one", "customer-two"], 41)[2], "   2025-12-31   2h12 $21.40+ customer-two", "and in a wider panel");
 });
 
 test("no number of the stats is cut in a panel", () => {
