@@ -66,7 +66,7 @@ What shaped it, as of 1.1.0-preview.2:
 - `self:input{ title, text }` asks for a line of text on the block's bottom row and returns it, or `nil` on Escape. The block's other callbacks wait until then.
 - `self:copy(text)` sends `clipboard_written`, as a terminal's own copy does, and the app puts the text on the clipboard.
 - Clicks and the wheel both reach `on.mouse`: `{ kind = "press", button, x, y }`, counted from 1, and `{ kind = "wheel", dy }`.
-- A command a plugin starts has `REX_BIN_DIR` and `REX_SERVER` in its environment, so it can run `"$REX_BIN_DIR/rex"` on the server that holds the block, for sessions other than the block's own too.
+- A command a plugin starts has `REX_SERVER` in its environment, but not always `REX_BIN_DIR` (1.1.0-preview.2 leaves it out), so it has to find `rex` itself, as `findRex` in the sessions `helper.js` does. That `rex` then works on the server that holds the block, for sessions other than the block's own too.
 - To see a block without the app, `rex capture -b BLOCK` prints what it draws and `rex send-key -b BLOCK KEY` presses a key in it.
 
 The full list of what each panel runs is in its README's "What it runs": [github](../github/README.md#what-it-runs), [mcc](../mcc/README.md#what-it-runs).

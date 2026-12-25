@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { world, id, typed, said, cost } = require("./fixtures.js");
-const { resumeCommand, anchorOf } = require("../helper.js");
+const { resumeCommand, findRex, anchorOf } = require("../helper.js");
 
 // Logs its arguments, and answers from the file "rex.json": what each API method returns,
 // by the block it is about when that matters, and "fail", the commands and methods that fail.
@@ -469,6 +469,23 @@ test("copy sends the full ID", { timeout: 20000 }, async (t) => {
   await h.shows(/Say hello/);
   h.press("c");
   assert.equal((await h.until((m) => m.copy)).copy, id(1));
+});
+
+test("rex is found without REX_BIN_DIR and with a PATH that doesn't have it", (t) => {
+  const w = world(t);
+  const tool = (...at) => { const file = w.write(path.join(w.dir, ...at, "rex"), ""); fs.chmodSync(file, 0o755); return file; };
+  const none = path.join(w.dir, "none"), home = process.env.HOME;
+  t.after(() => { process.env.HOME = home; });
+  process.env.HOME = path.join(w.dir, "mac");
+  assert.equal(findRex({ PATH: none }), "rex", "nowhere");
+  const app = tool("mac", "Library", "Application Support", "com.superlogical.rex", "RexServer", "Versions", "Current", "Rex Server.app", "Contents", "MacOS");
+  assert.equal(findRex({ PATH: none }), app, "the app's");
+  assert.equal(findRex({ PATH: none, REX_BIN_DIR: none }), app, "a REX_BIN_DIR without it");
+  const onPath = tool("path");
+  assert.equal(findRex({ PATH: none + path.delimiter + path.dirname(onPath) }), onPath);
+  const given = tool("given");
+  assert.equal(findRex({ PATH: path.dirname(onPath), REX_BIN_DIR: path.dirname(given) }), given);
+  assert.equal(findRex({ REX_SESSIONS_REX: "/my/rex", REX_BIN_DIR: path.dirname(given) }), "/my/rex");
 });
 
 test("the command that resumes a session, with and without mcc", () => {

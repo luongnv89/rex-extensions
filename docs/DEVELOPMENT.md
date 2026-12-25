@@ -93,7 +93,7 @@ cd github && node --test --experimental-test-coverage
 | `REX_THEMES_REX`, `REX_THEMES_DEFAULTS` | `themes/install.js` | The `rex` and macOS `defaults` binaries to call. The tests point them at stand-in scripts. |
 | `REX_BLOCK`, `REX_SESSION` | github and mcc `panel.js` | Set by Rex in the panel's pane: the block the panel is in, and (older Rex only) its session. Without `REX_SESSION`, the panel asks Rex for the session holding `REX_BLOCK`. |
 | `REX_GITHUB_STARTUP_MS` | github `panel.js` | How long Resolve/Review waits for the agent to start, in ms. Default 3000. |
-| `REX_BIN_DIR`, `REX_SERVER` | sessions `helper.js` | Set by Rex for what a plugin starts: the folder of its `rex` command, and the server it runs in. |
+| `REX_BIN_DIR`, `REX_SERVER` | sessions `helper.js` | The folder of Rex's `rex` command, and the server it runs in. Rex sets `REX_SERVER` for what a plugin starts, but not always `REX_BIN_DIR`: without it the helper looks for `rex` on `PATH`, then in the Rex app's server folder. |
 | `MCC_BIN` | mcc and github `panel.js`, sessions `helper.js` | The full path to `mcc`, when it isn't on `PATH` or in the usual install folders. The github panel passes over one that isn't the full path of an executable file. |
 | `REX_GITHUB_MCC_SYSTEM_DIRS` | github `panel.js` | Tests only: replaces `/opt/homebrew/bin` and `/usr/local/bin` among the folders the panel looks for `mcc` in, so the tests never find the machine's own mcc. |
 | `FAKE_REX_LOG`, `FAKE_REX_REJECT`, `FAKE_REX_LOCK` | `test/install.test.js` | Control the stand-in `rex`: where it logs its calls, whether `rex config check` rejects the extension's lines, and the file or folder that can't be written after that. |

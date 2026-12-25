@@ -25,8 +25,23 @@ const { Width, blocksOf, windowOf } = require("./width.js");
 // panel's tab looked at.
 const EVERY_MS = 30000;
 const TERMINAL = "com.superlogical.terminal";
-// Rex starts it with the folder of its own command, which can be missing from PATH.
-const REX = process.env.REX_SESSIONS_REX || (process.env.REX_BIN_DIR ? path.join(process.env.REX_BIN_DIR, "rex") : "rex");
+
+// The first of `dirs` with the command `name`, as a path to it, or null.
+function find(name, dirs) {
+  for (const dir of dirs.filter(Boolean)) {
+    const file = path.join(dir, name);
+    try { fs.accessSync(file, fs.constants.X_OK); if (fs.statSync(file).isFile()) return file; } catch {}
+  }
+  return null;
+}
+const onPath = (env) => (env.PATH || "").split(path.delimiter);
+
+// The rex command: $REX_SESSIONS_REX, else the one in $REX_BIN_DIR, on PATH or of the Rex app on
+// macOS. Rex sets REX_BIN_DIR in its terminals, but not always for what a plugin starts, and the
+// login shell's PATH doesn't have it.
+const APP = ["Library", "Application Support", "com.superlogical.rex", "RexServer", "Versions", "Current", "Rex Server.app", "Contents", "MacOS"];
+const findRex = (env = process.env) => env.REX_SESSIONS_REX || (find("rex", [env.REX_BIN_DIR, ...onPath(env), path.join(reader.home(), ...APP)]) ?? "rex");
+const REX = findRex();
 
 const say = (message) => process.stdout.write(JSON.stringify(message) + "\n");
 
@@ -37,7 +52,7 @@ const run = (cmd, args, timeout = 10000) => new Promise((resolve) => {
 });
 
 // A command's own words for why it failed, in one line.
-const why = (r, name) => (r.missing ? name + " isn't installed" : reader.clean(r.output.split("\n").map((l) => l.trim()).find((l) => /error|fail|can't|cannot|refus/i.test(l)) ?? r.stderr) || name + " failed").replace(/^error:\s*/i, "");
+const why = (r, name) => (r.missing ? `can't find the ${name} command` : reader.clean(r.output.split("\n").map((l) => l.trim()).find((l) => /error|fail|can't|cannot|refus/i.test(l)) ?? r.stderr) || name + " failed").replace(/^error:\s*/i, "");
 
 // A session's name in a note, cut to leave room for the words that say what happened: the longest
 // note takes three rows of a panel then. The list and the details show all of it.
@@ -99,12 +114,7 @@ function anchorOf(view, panel, opener) {
 // The mcc binary: $MCC_BIN, else PATH, else the places mcc's installers use.
 function findMcc(env = process.env) {
   if (env.MCC_BIN) return env.MCC_BIN;
-  const dirs = [...(env.PATH || "").split(path.delimiter), path.join(reader.home(), ".local", "bin"), path.join(reader.home(), ".cargo", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
-  for (const dir of dirs.filter(Boolean)) {
-    const file = path.join(dir, "mcc");
-    try { fs.accessSync(file, fs.constants.X_OK); if (fs.statSync(file).isFile()) return file; } catch {}
-  }
-  return null;
+  return find("mcc", [...onPath(env), path.join(reader.home(), ".local", "bin"), path.join(reader.home(), ".cargo", "bin"), "/opt/homebrew/bin", "/usr/local/bin"]);
 }
 
 // The command that opens a session again under its own profile, or a copy of it.
@@ -291,4 +301,4 @@ if (require.main === module) {
   }).on("close", () => process.exit(0));
 }
 
-module.exports = { resumeCommand, findMcc, anchorOf };
+module.exports = { resumeCommand, findMcc, findRex, anchorOf };

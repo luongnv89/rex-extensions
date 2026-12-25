@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- **Resume, Fork and Focus find Rex.** They failed with "rex isn't installed" where Rex starts the panel's helper without `REX_BIN_DIR` and the login shell's `PATH` doesn't have `rex`. They now also look in the Rex app's own folder. The panel keeping its width needed this too.
 - **The details leave out what isn't known ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** A session without a duration, cost or changed lines said "false" for them.
 
 ## 0.1.0 (2026-12-25)
