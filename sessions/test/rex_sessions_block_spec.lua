@@ -57,8 +57,8 @@ dofile(MODULE)
 -- A block of the declared type, as Rex makes one, and one draw of it. `asked` and `copied`
 -- are what it asked for and copied, and `reply` what is typed in its prompt.
 local asked, copied, reply
-local function make(id, folder, state)
-  local self = setmetatable({ id = id, options = folder and { folder = folder }, state = state or {}, redraws = 0 }, { __index = function(_, k)
+local function make(id, folder, state, opener)
+  local self = setmetatable({ id = id, options = folder and { folder = folder, opener = opener }, state = state or {}, redraws = 0 }, { __index = function(_, k)
     if k == "after" then return function(b, _, fn) later(function() fn(b) end) end end
     if k == "redraw" then return function(b) b.redraws = b.redraws + 1 end end
     if k == "input" then return function(_, ask) asked = ask; return reply end end
@@ -82,7 +82,7 @@ end
 local function last(h) return h.sent[#h.sent] end
 
 -- Opening: the helper starts once, with the login PATH once Rex has it.
-local a = make("block:a", "/work/app", { view = { sort = "cost" } })
+local a = make("block:a", "/work/app", { view = { sort = "cost" } }, "block:pane")
 run()
 eq(#helpers, 1, "the first block starts the helper")
 local h = helpers[1]
@@ -94,6 +94,7 @@ eq(draw(a, 80, 9)[1], " Claude Code sessions  Loading…", "loading")
 eq(last(h).type, "open", "the first draw opens the view")
 eq(last(h).columns, 80, "with the block's size")
 eq(last(h).folder, "/work/app", "for the folder it was opened with")
+eq(last(h).opener, "block:pane", "and the pane it was opened from, which Resume splits")
 eq(last(h).state.sort, "cost", "as it was before a restart")
 draw(a, 60, 9)
 eq(last(h).type, "resize", "a new size is sent")
@@ -140,10 +141,7 @@ run()
 eq(last(h).type, "answer", "leaving the prompt is an answer too")
 eq(last(h).text, nil, "with no text")
 
--- Methods: the folders, by which the action finds a project's block, and refresh.
-eq(table.concat(Type.methods.folders.run(a).folders, " "), "/work/app", "the folder, before the project is known")
-h:say({ id = "block:a", roots = { "/work/app", "/work/tree" } })
-eq(table.concat(Type.methods.folders.run(a).folders, " "), "/work/app /work/app /work/tree", "and every folder of the project after")
+-- Its method.
 eq(Type.methods.refresh.run(a).ok, true, "refresh")
 eq(last(h).type, "refresh", "refresh reaches the helper")
 

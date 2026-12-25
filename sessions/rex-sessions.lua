@@ -1,20 +1,25 @@
 -- rex-sessions: the Claude Code sessions of the project you're in, from every mcc profile,
--- in a tab of their own.
+-- in a side panel.
 --
 -- Load it from init.lua, then bind a key to its action:
 --
 --   dofile("/path/to/rex-extensions/sessions/rex-sessions.lua")
 --   rex.bind("cmd+shift+o", "claude_sessions")
 --
--- The action opens a tab with the sessions of the project the focused pane is in. In that
--- tab it closes it again, and from another tab it goes back to the one that shows the
--- project. The tab holds a block Rex draws itself, which needs Rex Server 1.1. It is the
--- block labelled "rex-sessions", so no state is kept anywhere to find it again.
+-- The action opens the panel on the right of the focused pane's tab, about as wide as Rex's
+-- sidebar, with the sessions of the project that pane is in, or closes it when that tab
+-- already has one. The panel is a block Rex draws itself, which needs Rex Server 1.1. It is
+-- the block labelled "rex-sessions", so no state is kept anywhere to find it again.
 
 local LABEL = "rex-sessions"
 local TERMINAL = "com.superlogical.terminal.shell"
 -- The block rex_sessions_block.lua declares.
 local BLOCK = "com.luongnv.sessions.table"
+-- The panel's width in columns: about Rex's sidebar (291pt at 8pt a column).
+local COLUMNS = 36
+-- Its share of the tab when the tab's width in columns can't be read, and the
+-- most and least it takes of a tab, so neither side gets too narrow to use.
+local WIDTH, MOST, LEAST = 0.33, 0.5, 0.15
 
 -- This file's folder: the plugin and its helper sit next to it.
 local here = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/[^/]*$") or "."
@@ -55,40 +60,59 @@ local function cwd_of(session_id, block_id)
   return (proc.foreground or {}).cwd or (proc.child or {}).cwd
 end
 
--- Every block of `window`, in tiled and floating layers alike.
-local function blocks_of(window)
-  local blocks = {}
-  for _, layer in ipairs(window.layers or {}) do
-    for _, block in ipairs(layer.blocks or {}) do blocks[#blocks + 1] = block end
+-- The window holding `block_id`, in tiled and floating layers alike, and its blocks.
+local function find_window(view, block_id)
+  for _, window in ipairs(view.windows or {}) do
+    local blocks, mine = {}, false
+    for _, layer in ipairs(window.layers or {}) do
+      for _, block in ipairs(layer.blocks or {}) do
+        blocks[#blocks + 1] = block
+        mine = mine or block.block_id == block_id
+      end
+    end
+    if mine then return window, blocks end
   end
-  return blocks
+  return nil, {}
 end
 
--- The project a folder is in: the nearest folder with .git, itself included, else itself.
-local function project_of(folder)
-  local at = folder:gsub("(.)/+$", "%1")
-  local root = at
-  while true do
-    local git = io.open((at == "/" and "" or at) .. "/.git")
-    if git then git:close(); return at end
-    local above = at:match("^(.*)/[^/]+$")
-    if not above then return root end
-    at = above == "" and "/" or above
+-- The layout of a window's tiled layer, or nil.
+local function layout_of(window)
+  for _, layer in ipairs(window.layers or {}) do
+    if layer.kind == "tiled" and layer.layout then return layer.layout end
   end
+  return nil
+end
+
+-- The layout's root: a whole-tab split puts the panel at the tab's right edge.
+local function root_of(layout)
+  if not layout then return nil end
+  return (layout.split and layout.split.split_id) or layout.block_id
+end
+
+-- The rect of `block_id` in a layout tree, as fractions of the layer: { x, y, w, h }.
+local function rect_of(node, block_id)
+  if not node then return nil end
+  if node.block_id == block_id then return node.rect end
+  if node.split then return rect_of(node.split.before, block_id) or rect_of(node.split.after, block_id) end
+  return nil
+end
+
+-- The panel's share of the tab: COLUMNS of the tab's columns, read from the focused
+-- block's columns and its share of the tab. WIDTH when either can't be read.
+local function share(ctx, layout)
+  local columns = method(ctx.session_id, ctx.block_id, "size").columns
+  local rect = rect_of(layout, ctx.block_id)
+  if not columns or columns <= 0 or not rect or not rect[3] or rect[3] <= 0 then return WIDTH end
+  return math.max(LEAST, math.min(MOST, COLUMNS / (columns / rect[3])))
 end
 
 local function toggle(ctx)
   local view = rex.call("session.view", { session_id = ctx.session_id })
-  local mine, others = nil, {}
-  for _, window in ipairs(view.windows or {}) do
-    local focused = false
-    for _, block in ipairs(blocks_of(window)) do focused = focused or block.block_id == ctx.block_id end
-    if focused then mine = window else others[#others + 1] = window end
-  end
-  if not mine then error("rex-sessions: no tab holds the focused pane", 0) end
+  local window, blocks = find_window(view, ctx.block_id)
+  if not window then error("rex-sessions: no tab holds the focused pane", 0) end
 
   local closed = 0
-  for _, block in ipairs(blocks_of(mine)) do
+  for _, block in ipairs(blocks) do
     if block.label == LABEL then
       rex.call("block.close", { session_id = ctx.session_id, block_id = block.block_id })
       closed = closed + 1
@@ -98,34 +122,26 @@ local function toggle(ctx)
 
   -- The focused pane's folder, else that of another terminal in the tab.
   local folder = cwd_of(ctx.session_id, ctx.block_id)
-  for _, block in ipairs(blocks_of(mine)) do
+  for _, block in ipairs(blocks) do
     if not folder and block.flavor == TERMINAL then folder = cwd_of(ctx.session_id, block.block_id) end
   end
   if not folder then error("rex-sessions: can't tell which folder this tab is in. Focus a terminal in your project", 0) end
 
-  local project = project_of(folder)
-  for _, window in ipairs(others) do
-    for _, block in ipairs(blocks_of(window)) do
-      if block.label == LABEL then
-        for _, root in ipairs(method(ctx.session_id, block.block_id, "folders").folders or {}) do
-          if root == project then
-            rex.call("session.focus_block", { session_id = ctx.session_id, block_id = block.block_id })
-            return { focused = block.block_id }
-          end
-        end
-      end
-    end
-  end
-
   local why = refusal()
   if why then error("rex-sessions: " .. why, 0) end
-  local opened, err = rex.call("session.new_window", {
+  local layout = layout_of(window)
+  local opened, err = rex.call("session.new_split", {
     session_id = ctx.session_id,
-    window_label = "Sessions",
+    anchor_id = root_of(layout) or ctx.block_id,
+    direction = "horizontal",
+    side = "after",
+    ratio = 1 - share(ctx, layout),
     focus = true,
-    layout = { block = { flavor = BLOCK, label = LABEL, options = { folder = folder } } },
+    -- The panel opens sessions beside its opener.
+    layout = { block = { flavor = BLOCK, label = LABEL, options = { folder = folder, opener = ctx.block_id } } },
   })
-  if not opened then error("rex-sessions: can't open the tab: " .. tostring(err), 0) end
+  if not opened then error("rex-sessions: can't open the panel: " .. tostring(err), 0) end
+  -- Rex's app may even out the tab's splits right after: width.js then fits the panel's width.
   return { opened = opened.block_ids and opened.block_ids[1] }
 end
 
