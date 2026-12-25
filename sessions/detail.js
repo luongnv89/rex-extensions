@@ -138,13 +138,16 @@ function context(d, columns) {
   field(rows, "Skills", most(d.skills).map(([name, n]) => name + (n > 1 ? ` ×${n}` : "")).join(", ") || "none", columns);
   rows.push([]);
   // The tools' names, how often each was used, and a bar for that, which a long name leaves room
-  // for. In a narrow block their label is above them.
+  // for. In a narrow block their label is above them, and so is a name too long for that, whole:
+  // the tools of an MCP server differ only at the end.
   const tools = most(d.tools), top = tools[0]?.[1] ?? 1, before = narrow ? 4 : 17, number = narrow ? String(top).length + 2 : 7;
-  const widest = Math.max(4, ...tools.map(([name]) => Math.min(narrow ? Infinity : 40, columns - before - number - 9, width(name))));
+  const beside = Math.max(4, Math.min(narrow ? Infinity : 40, columns - before - number - 9)), above = (name) => narrow && width(clean(name)) > beside;
+  const widest = Math.max(4, ...tools.map(([name]) => (above(name) ? 0 : Math.min(beside, width(name)))));
   const room = Math.max(0, Math.min(40, columns - widest - before - number - 2));
   if (narrow && tools.length) rows.push([["  Tools", DIM]]);
   for (const [i, [name, n]] of tools.entries()) {
-    rows.push([[padEnd(narrow || i ? "" : "  Tools", before), DIM], [padEnd(fit(clean(name), widest), widest)], [padStart(String(n), number) + " "], ["█".repeat(Math.max(1, Math.round((n / top) * room))), CYAN]]);
+    if (above(name)) for (const line of wrap(clean(name), columns - before)) rows.push([[" ".repeat(before) + line]]);
+    rows.push([[padEnd(narrow || i ? "" : "  Tools", before), DIM], [padEnd(above(name) ? "" : fit(clean(name), widest), widest)], [padStart(String(n), number) + " "], ["█".repeat(Math.max(1, Math.round((n / top) * room))), CYAN]]);
   }
   if (!tools.length) field(rows, "Tools", "none", columns);
   return rows;

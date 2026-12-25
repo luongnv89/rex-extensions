@@ -577,7 +577,7 @@ test("each tab can be read in a panel", () => {
     has(tab("1"), /^00000000-0000-4000-8000-000000000002$/m, /^ {2}Status +ended$/m, /^ {2}Cost\n {4}~\$21\.40, Claude Code's own\n {4}estimate$/m, /^ {2}Effort +high$/m, /^ {2}Pull requests\n {4}#5\n {4}https:\/\/github\.com\/o\/r\/pull\/5$/m, /^ {5,}5\.4 MB {2}transcript$/m, /subagents \(2 files\)$/m);
     has(tab("2"), /^ 10:00:05 ❯ word word word word word\n {12}word word word word word\n {12}word.*…$/m, /^ 10:00:05 {3}Read src\/a\.js +2s $/m, /^ 10:00:05 ✗ Bash: no such file or\n {12}directory$/m, /^ 10:00:05 {3}All of the comments have\n {12}an answer\.$/m);
     has(tab("3"), /you\n {2}first line/);
-    has(tab("4"), /^ {2}opus-5-6 +\$20\.40$/m, /^ {4}1\.2k in, 220\.0k out$/m, /^ {4}12\.3M read from cache \(97%\)$/m, /^ {4}345\.6k written to it$/m, /^ {2}all +\$21\.40$/m, /^ {4}5\.0k tokens of context$/m, /^ {4}Bash +12 █+$/m, /^ {4}mcp__claude-in-chr… +6 █+$/m);
+    has(tab("4"), /^ {2}opus-5-6 +\$20\.40$/m, /^ {4}1\.2k in, 220\.0k out$/m, /^ {4}12\.3M read from cache \(97%\)$/m, /^ {4}345\.6k written to it$/m, /^ {2}all +\$21\.40$/m, /^ {4}5\.0k tokens of context$/m, /^ {4}Bash +12 █+$/m, /^ {4}mcp__claude-in-chrome__navigate\n {9,}6 █+$/m);
     has(tab("5"), /^ {2}✓ Find every caller of the login\n {4}handler\n {4}completed · Explore · haiku-5-5\n {4}2m$/m, /^ {2}✗ –\n {4}failed$/m);
     has(tab("6"), /^ {2}#1 {2}system\/turn$/m, /9\.0 KB$/m, /… and 5\.0 KB more/);
   }
@@ -615,6 +615,27 @@ test("the tables of the details can be read from 60 columns on", () => {
     b.keys("5");
     const tasks = b.lines().map((l) => l.trim()).join(" ");
     assert.equal(tasks.split("Find every caller").length - 1, 2, "tasks at " + columns);
+  }
+});
+
+test("in a panel each tool of an MCP server shows its whole name, with its count", () => {
+  const tools = { "mcp__claude-in-chrome__navigate": 40, "mcp__claude-in-chrome__computer": 30, "mcp__claude-in-chrome__read_page": 20, "mcp__claude_ai_Google_Calendar__list_events": 9, "mcp__claude_ai_Google_Calendar__create_event": 8, Bash: 7 };
+  for (let columns = 20; columns < 60; columns++) {
+    const b = open([session(2)], { columns, rows: 80 });
+    b.keys("enter");
+    b.view.setDetail("k2", read(session(2), { tools }));
+    b.keys("4");
+    const lines = b.lines(), rows = lines.slice(lines.findIndex((l) => /^ {2}Tools *$/.test(l)) + 1);
+    // A name goes on over as many rows as it takes, up to the one with its count and bar.
+    const shown = {};
+    let name = "";
+    for (const row of rows) {
+      const [, text, n] = /^ {4}(\S*) +(\d+) █+ *$/.exec(row) ?? [null, row.trim()];
+      name += text;
+      if (n) { shown[name] = Number(n); name = ""; }
+      if (Object.keys(shown).length === 6) break;
+    }
+    assert.deepEqual(shown, tools, "at " + columns);
   }
 });
 
