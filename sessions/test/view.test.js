@@ -550,8 +550,21 @@ test("the stats are the largest part of the view when it opens, at every width",
     assert.match(lines[4 + below.length], /^─+$/);
     assert.ok(lines.slice(5 + below.length).every((l) => !/[▄█]/.test(l)), "nothing else is that large");
   }
-  assert.equal(large(at(36, 23)).rows, 0, "a short block has more use for the rows");
+  assert.equal(large(at(36, 24)).rows, 3, "from 24 rows on");
+  assert.equal(large(at(36, 23)).rows, 0, "a shorter block has more use for the rows");
   assert.match(at(36, 23).slice(0, 3).join("|"), /^ app {2}26 sessions .*\| 26 full · 1 live · ~\$2,500 · 25 PRs\|/);
+});
+
+test("the live count is green while a session is live, large and as text", () => {
+  for (const [sessions, live, label] of [[[LIVE, session(2)], "32", "32"], [[session(2)], "1", "90"]]) {
+    for (const rows of [45, 23]) {
+      const pieces = open(sessions, { columns: 130, rows }).view.frame().slice(0, 5).flat().filter(Array.isArray);
+      const at = pieces.findIndex(([text]) => /^ *live *$/.test(text));
+      assert.equal(pieces[at][1], label, "its label at " + rows);
+      // Large, the count is in the rows above, as many pieces before it as there are figures.
+      assert.equal(pieces[rows === 45 ? at - 5 : at - 1][1], live, "the count at " + rows);
+    }
+  }
 });
 
 test("no number of the stats is cut in a panel", () => {
@@ -615,6 +628,9 @@ test("a session's numbers open its overview as the project's open the list", () 
   assert.match(wide.join("\n"), /^ duration +cost +turns +prompts +pull request *$/m);
   for (const lines of [narrow, wide, overview(36, 23)]) assert.match(lines.join("\n"), /Duration\n? +6h08, of which 2m working/, "what they mean stays below");
   assert.equal(large(overview(36, 23)).rows, 0);
+  const b = open([session(2)], { columns: 36, rows: 23 });
+  details(2)(b);
+  for (const [rows, high] of [[23, 0], [24, 3], [23, 0]]) { b.view.resize(36, rows); assert.equal(large(b.lines()).rows, high, "after a resize to " + rows); }
   // Nothing was said in it yet: no numbers, and no rows for them.
   const empty = overview(36, 30, { turns: 0, prompts: [], prs: [] }, session(2, { duration: null, cost: null }));
   assert.equal(large(empty).rows, 0);
