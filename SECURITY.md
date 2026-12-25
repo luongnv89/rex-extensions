@@ -50,4 +50,4 @@ Rex runs `init.lua`, these extensions and their panels as your user, with no san
 - **github panel:** anything in a pull request, issue, label, branch name or URL from GitHub/GitLab that runs a command, escapes the terminal, or opens something other than an `http(s)` URL. Also anything in Resolve/Review that puts remote text into the agent's prompt.
 - **mcc panel:** anything that exposes an account's OAuth token. The panel itself sends nothing; `mcc` does the lookups.
 
-The github, mcc and sidebar READMEs list exactly what they run and write, under "What it runs". A behaviour not described there is a bug worth reporting.
+The github, mcc, sessions and sidebar READMEs list exactly what they run and write, under "What it runs". A behaviour not described there is a bug worth reporting.

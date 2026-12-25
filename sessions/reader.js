@@ -14,7 +14,6 @@ const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
-const readline = require("node:readline");
 
 // Raise it when a summary gets a new field, so old ones are read again.
 const VERSION = 1;
@@ -97,17 +96,17 @@ const inside = (roots, dir) => typeof dir === "string" && roots.some((r) => dir 
 // Claude Code's folder name for a project: every other character becomes a dash, so
 // "a/b" and "a-b" get the same name. Only the folder inside a transcript tells them apart.
 const encoded = (dir) => dir.replace(/[^A-Za-z0-9]/g, "-");
-function mayHold(name, roots) {
-  return roots.some((root) => {
-    const at = encoded(root);
-    // Names over 200 characters are cut, with a hash at the end.
-    return name === at || name.startsWith(at + "-") || (at.length > 200 && name.startsWith(at.slice(0, 200)));
-  });
-}
+// Names over 200 characters are cut, with a hash at the end.
+const filedAs = (name, dir) => { const at = encoded(dir); return name === at || (at.length > 200 && name.startsWith(at.slice(0, 200))); };
+const mayHold = (name, roots) => roots.some((root) => filedAs(name, root) || name.startsWith(encoded(root) + "-"));
+
+// The folder a session belongs to, and can be resumed in: a session can move, as into a
+// worktree, and its transcript is then filed under the new one.
+const folderIn = (file, cwds) => cwds.find((dir) => filedAs(path.basename(path.dirname(file)), dir)) ?? cwds[0] ?? null;
 
 // ── Transcripts ─────────────────────────────────────────────────────────────
 
-const blocksOf = (content) => (Array.isArray(content) ? content : typeof content === "string" ? [{ type: "text", text: content }] : []);
+const blocksOf = (content) => (Array.isArray(content) ? content.filter(Boolean) : typeof content === "string" ? [{ type: "text", text: content }] : []);
 
 // Commands that say nothing about what a session is for.
 const PLUMBING = /^\/(clear|exit|quit|resume|login|model)\b/;
@@ -152,11 +151,35 @@ function toolText(input) {
 
 const resultText = (content) => clean(blocksOf(content).map((b) => b.text ?? "").join(" ").slice(0, 600).replace(/<\/?tool_use_error>/g, ""));
 
+// A file's lines, a list for each part read of it. One longer than any text can be, or close
+// to it, is left out: readline would throw where nothing can catch it.
+const LONGEST = 64 << 20;
+async function* linesOf(file) {
+  let parts = [], size = 0; // the line that goes on in the next part
+  for await (const chunk of fs.createReadStream(file, { highWaterMark: 1 << 20 })) {
+    const lines = [];
+    let from = 0;
+    for (let i = chunk.indexOf(10); i >= 0; i = chunk.indexOf(10, from)) {
+      size += i - from;
+      parts.push(chunk.subarray(from, i));
+      if (size <= LONGEST) lines.push((parts.length > 1 ? Buffer.concat(parts) : parts[0]).toString("utf8"));
+      parts = [];
+      size = 0;
+      from = i + 1;
+    }
+    size += chunk.length - from;
+    if (size <= LONGEST) parts.push(chunk.subarray(from));
+    else parts = [];
+    yield lines;
+  }
+  if (size && size <= LONGEST) yield [Buffer.concat(parts).toString("utf8")];
+}
+
 // Reads a transcript. With `full`, also what only the detail view shows: every prompt,
 // recap, tool call, error and turn. Returns null when it can't be read.
 async function readTranscript(file, full = false) {
   const s = {
-    cwd: null, cwds: [], start: null, end: null, version: null, entrypoint: null, branches: [], models: [], effort: null,
+    cwds: [], start: null, end: null, version: null, entrypoint: null, branches: [], models: [], effort: null,
     prs: [], asked: 0, turns: 0, worked: 0, compactions: 0, errors: 0, tools: {}, skills: {}, edited: 0,
     firstPrompt: null, title: null, from: null, duration: null, cost: null, partial: false, added: null, removed: null, usage: {}, context: null,
   };
@@ -179,7 +202,7 @@ async function readTranscript(file, full = false) {
       if (s.start === null || at < s.start) s.start = at;
       if (s.end === null || at > s.end) s.end = at;
     }
-    if (r.cwd) cwds.add(r.cwd);
+    if (typeof r.cwd === "string") cwds.add(r.cwd);
     if (r.gitBranch && r.gitBranch !== "HEAD") branches.add(r.gitBranch);
     if (r.version) s.version = r.version;
     if (r.entrypoint) s.entrypoint ??= r.entrypoint;
@@ -257,15 +280,19 @@ async function readTranscript(file, full = false) {
   };
 
   try {
-    for await (const line of readline.createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity })) {
-      // Copies of what was sent to the model, which nothing here needs.
-      if (!line || line.startsWith('{"type":"api-request-blob"')) continue;
-      const r = json(line); // the last line of a live session can be half written
-      if (r && typeof r === "object") read(r);
+    for await (const lines of linesOf(file)) {
+      for (const line of lines) {
+        // Copies of what was sent to the model, which nothing here needs.
+        if (!line || line.startsWith('{"type":"api-request-blob"')) continue;
+        const r = json(line); // the last line of a live session can be half written
+        if (!r || typeof r !== "object") continue;
+        // A record of a shape no one expected is left out, not the whole transcript.
+        try { read(r); } catch {}
+      }
     }
   } catch { return null; }
 
-  Object.assign(s, { cwds: [...cwds], cwd: [...cwds][0] ?? null, branches: [...branches], models: [...models], prs: [...prs.values()], edited: edited.size });
+  Object.assign(s, { cwds: [...cwds], branches: [...branches], models: [...models], prs: [...prs.values()], edited: edited.size });
   s.title = clean(given || made) || null;
   if (recorded) {
     s.cost = recorded.totalCostUSD ?? null;
@@ -276,6 +303,7 @@ async function readTranscript(file, full = false) {
   if (recorded?.modelUsage && !s.partial) {
     // Claude Code's own totals, which count subagents too.
     for (const [model, u] of Object.entries(recorded.modelUsage)) {
+      if (!u) continue;
       s.usage[model] = { input: u.inputTokens || 0, output: u.outputTokens || 0, cacheRead: u.cacheReadInputTokens || 0, cacheWrite: u.cacheCreationInputTokens || 0, cost: u.costUSD ?? null };
     }
   } else {
@@ -292,22 +320,35 @@ async function readTranscript(file, full = false) {
   return full ? { ...s, ...more } : s;
 }
 
-// The folder a transcript was started in, from its first records, without reading it all.
-async function startedIn(file) {
-  const input = fs.createReadStream(file);
+// The folder a transcript belongs to, reading no more of it than that takes: most are of the
+// folder they were started in.
+const placed = new Map(); // of transcripts that aren't the project's: file → size, time and folder
+async function placeOf(file, stat) {
+  const old = placed.get(file);
+  if (old?.size === stat.size && old.mtime === stat.mtimeMs) return old.folder;
+  const cwds = new Set();
   try {
-    for await (const line of readline.createInterface({ input, crlfDelay: Infinity })) {
-      const cwd = line.includes('"cwd"') ? json(line)?.cwd : null;
-      if (cwd) return cwd;
+    read: for await (const lines of linesOf(file)) {
+      for (const line of lines) {
+        const cwd = line.includes('"cwd"') ? json(line)?.cwd : null;
+        if (typeof cwd !== "string") continue;
+        cwds.add(cwd);
+        if (filedAs(path.basename(path.dirname(file)), cwd)) break read;
+      }
     }
-  } catch {} finally { input.destroy(); }
-  return null;
+  } catch { return null; }
+  const folder = folderIn(file, [...cwds]);
+  placed.set(file, { size: stat.size, mtime: stat.mtimeMs, folder });
+  return folder;
 }
 
 // ── Summaries ───────────────────────────────────────────────────────────────
 
-// One small file for each transcript, named by its session and Claude Code folder.
-const summaryFile = (id, dir) => path.join(stateDir(), "summaries", id + "-" + crypto.createHash("sha1").update(real(dir)).digest("hex").slice(0, 8) + ".json");
+const hash = (text) => crypto.createHash("sha1").update(text).digest("hex").slice(0, 8);
+// One small file for each transcript, named by its session and the folder of transcripts it's in.
+const summaryFile = (id, store) => path.join(stateDir(), "summaries", `${id}-${hash(store)}.json`);
+// Where a profile keeps its transcripts. Profiles can share one (`mcc share`).
+const storeOf = (dir) => real(path.join(dir, "projects"));
 
 async function keep(file, data) {
   const next = `${file}.${process.pid}.tmp`;
@@ -367,98 +408,123 @@ async function each(items, work) {
 
 // A session of which only its prompts, or only its process, is known.
 const BLANK = {
-  cwd: null, cwds: [], start: null, end: null, version: null, entrypoint: null, branches: [], models: [], effort: null,
+  folder: null, cwds: [], start: null, end: null, version: null, entrypoint: null, branches: [], models: [], effort: null,
   prs: [], asked: 0, turns: 0, worked: 0, compactions: 0, errors: 0, tools: {}, skills: {}, edited: 0,
   firstPrompt: null, title: null, from: null, duration: null, cost: null, partial: false, added: null, removed: null, usage: {}, context: null,
-  shared: false, file: null, size: null, status: "prompts",
+  file: null, size: null, status: "prompts",
 };
 
+// The project's folders, with those of worktrees that are gone: the sessions that ran there
+// are still its own. One whose path is there again is another project's now.
+async function withOldTrees(here) {
+  const file = path.join(stateDir(), "projects", hash(here.root) + ".json");
+  const known = await readJson(file);
+  const had = Array.isArray(known?.roots) ? known.roots.filter((r) => typeof r === "string") : [];
+  const roots = [...here.roots, ...had.filter((r) => !here.roots.includes(r) && !fs.existsSync(r))];
+  if (roots.length > 1 && (roots.length !== had.length || roots.some((r) => !had.includes(r)))) await keep(file, { root: here.root, roots });
+  return { ...here, roots };
+}
+
 // Every session of the project `folder` is in, last active first. `status` is "live", "done"
-// (ended, with its transcript) or "prompts" (its transcript is gone).
+// (ended, with its transcript), "prompts" (its transcript is gone) or "locked" (it's there and
+// can't be read).
 async function scan(folder) {
-  const here = await project(folder);
+  const here = await withOldTrees(await project(folder));
   const list = await profiles();
   const [summaries, past, now] = await Promise.all([
     kept(),
     Promise.all(list.map((p) => history(p.dir, here.roots))),
     Promise.all(list.map((p) => live(p.dir))),
   ]);
-  list.forEach((p, i) => { p.past = past[i]; p.now = now[i]; });
-
-  // Profiles can share one folder of transcripts (`mcc share`).
+  // By store: a session is one of a store, whichever of its profiles ran it.
   const stores = new Map();
-  for (const p of list) {
-    const at = real(path.join(p.dir, "projects"));
+  list.forEach((p, i) => {
+    const at = storeOf(p.dir);
     if (!stores.has(at)) stores.set(at, []);
-    stores.get(at).push(p);
-  }
-  const transcripts = [];
-  for (const [store, sharing] of stores) {
-    for (const name of (await names(store)).filter((n) => mayHold(n, here.roots))) {
-      for (const f of await names(path.join(store, name))) {
-        const id = f.endsWith(".jsonl") ? f.slice(0, -6) : "";
-        if (UUID.test(id)) transcripts.push({ id, file: path.join(store, name, f), sharing });
-      }
-    }
-  }
+    stores.get(at).push({ ...p, past: past[i], now: now[i] });
+  });
 
   const found = new Map();
-  const add = (id, p, data) => {
-    const s = { ...BLANK, ...data, id, profile: p.name, dir: p.dir, mcc: p.mcc ?? false, key: `${id} ${p.dir}` };
+  const add = (id, store, data, owner) => {
+    const sharing = stores.get(store) ?? [];
+    // The profile that runs it, else the one that typed in it last.
+    const last = (p) => p.past.get(id)?.prompts.at(-1)?.at ?? -1;
+    const p = sharing.find((one) => one.now.some((l) => l.sessionId === id)) ?? [...sharing].sort((a, b) => last(b) - last(a))[0] ?? owner;
+    const s = { ...BLANK, ...data, id, store, key: `${id} ${store}`, profile: p.name, dir: p.dir, mcc: p.mcc ?? false, accounts: sharing.map((one) => one.name) };
     found.set(s.key, s);
     return s;
   };
-  let reads = 0, unread = 0;
-  await each(transcripts, async ({ id, file, sharing }) => {
-    // A shared transcript is the profile's that runs it, else the one's that typed in it.
-    const p = sharing.find((one) => one.now.some((l) => l.sessionId === id)) ?? sharing.find((one) => one.past.has(id)) ?? sharing[0];
-    const at = summaryFile(id, p.dir);
+
+  const transcripts = [];
+  for (const store of stores.keys()) {
+    for (const name of (await names(store)).filter((n) => mayHold(n, here.roots))) {
+      for (const f of await names(path.join(store, name))) {
+        const id = f.endsWith(".jsonl") ? f.slice(0, -6) : "";
+        if (UUID.test(id)) transcripts.push({ id, store, name, file: path.join(store, name, f) });
+      }
+    }
+  }
+  let reads = 0;
+  await each(transcripts, async ({ id, store, name, file }) => {
+    const at = summaryFile(id, store);
     const stat = await fsp.stat(file).catch(() => null);
     if (!stat) return;
     let entry = summaries.get(at);
     if (entry?.v !== VERSION || entry.file !== file || entry.size !== stat.size || entry.mtime !== stat.mtimeMs) {
-      // Of a project with a similar folder name, only the start is read.
-      const cwd = await startedIn(file);
-      if (cwd && !inside(here.roots, cwd)) return;
-      const summary = await readTranscript(file);
-      if (!summary) { unread++; return; }
+      const place = await placeOf(file, stat);
+      if (place && !inside(here.roots, place)) return;
+      const summary = await readTranscript(file).catch(() => null);
+      if (!summary) {
+        // Whose it is, only what was kept, the prompts or its folder's name can tell.
+        const mine = entry?.summary ? inside(here.roots, folderIn(file, entry.summary.cwds)) : stores.get(store).some((p) => p.past.has(id)) || here.roots.some((r) => filedAs(name, r));
+        if (mine) add(id, store, { ...entry?.summary, folder: entry?.summary ? folderIn(file, entry.summary.cwds) : null, file, size: stat.size, end: entry?.summary?.end ?? stat.mtimeMs, status: "locked" });
+        return;
+      }
       reads++;
-      entry = { v: VERSION, id, profile: p.name, dir: p.dir, file, size: stat.size, mtime: stat.mtimeMs, summary };
-      if (summary.cwd) await keep(at, entry);
+      const p = stores.get(store)[0];
+      entry = { v: VERSION, id, store, profile: p.name, dir: p.dir, file, size: stat.size, mtime: stat.mtimeMs, summary };
+      if (summary.cwds.length) await keep(at, entry);
     }
-    if (inside(here.roots, entry.summary.cwd)) add(id, p, { ...entry.summary, file, size: stat.size, shared: sharing.length > 1, status: "done" });
+    const place = folderIn(file, entry.summary.cwds);
+    if (inside(here.roots, place)) add(id, store, { ...entry.summary, folder: place, file, size: stat.size, status: "done" });
   });
 
   // Transcripts that were here once.
   for (const entry of summaries.values()) {
-    if (!entry?.summary || !inside(here.roots, entry.summary.cwd) || fs.existsSync(entry.file)) continue;
-    const p = list.find((one) => one.dir === entry.dir) ?? { name: entry.profile, dir: entry.dir };
-    if (![...found.values()].some((s) => s.id === entry.id && s.dir === p.dir)) add(entry.id, p, entry.summary);
+    if (!entry?.summary || !entry.store || found.has(`${entry.id} ${entry.store}`) || fs.existsSync(entry.file)) continue;
+    const place = folderIn(entry.file, entry.summary.cwds);
+    if (inside(here.roots, place)) add(entry.id, entry.store, { ...entry.summary, folder: place }, { name: entry.profile, dir: entry.dir });
   }
 
-  for (const p of list) {
-    const known = (id) => [...found.values()].find((s) => s.id === id && (s.dir === p.dir || s.shared));
-    for (const [id, h] of p.past) {
-      const times = h.prompts.map((x) => x.at).filter(Boolean);
-      const texts = h.prompts.map((x) => clean(x.text)).filter(Boolean);
-      const start = times.length ? Math.min(...times) : null, end = times.length ? Math.max(...times) : null;
-      const s = known(id) ?? add(id, p, { cwd: h.cwd, cwds: [h.cwd], asked: h.prompts.length, start, end, duration: end - start || null });
-      s.typed = h.prompts;
-      s.firstPrompt ??= texts.find((t) => !PLUMBING.test(t)) ?? texts[0] ?? null;
+  for (const [store, sharing] of stores) {
+    for (const p of sharing) {
+      for (const [id, h] of p.past) {
+        const s = found.get(`${id} ${store}`) ?? add(id, store, { folder: h.cwd, cwds: [h.cwd] });
+        s.typed = [...(s.typed ?? []), ...h.prompts].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+      }
+      for (const l of p.now) {
+        // One in which nothing was said yet has no transcript.
+        const s = found.get(`${l.sessionId} ${store}`) ?? (inside(here.roots, l.cwd) ? add(l.sessionId, store, { folder: l.cwd, cwds: [l.cwd], start: l.startedAt ?? null, end: l.updatedAt ?? l.startedAt ?? null }) : null);
+        if (!s) continue;
+        s.status = "live";
+        s.live = { pid: l.pid, state: l.status ?? null, entrypoint: l.entrypoint ?? null };
+        s.title ??= clean(l.name) || null;
+      }
     }
-    for (const l of p.now) {
-      let s = known(l.sessionId);
-      // One in which nothing was said yet has no transcript.
-      if (!s && inside(here.roots, l.cwd)) s = add(l.sessionId, p, { cwd: l.cwd, cwds: [l.cwd], start: l.startedAt ?? null, end: l.updatedAt ?? l.startedAt ?? null });
-      if (!s) continue;
-      s.status = "live";
-      s.live = { pid: l.pid, state: l.status ?? null, entrypoint: l.entrypoint ?? null };
-      s.title ??= clean(l.name) || null;
-    }
+  }
+  for (const s of found.values()) {
+    if (!s.typed) continue;
+    const texts = s.typed.map((p) => clean(p.text)).filter(Boolean), times = s.typed.map((p) => p.at).filter(Boolean);
+    s.firstPrompt ??= texts.find((t) => !PLUMBING.test(t)) ?? texts[0] ?? null;
+    if (s.asked) continue;
+    s.asked = s.typed.length;
+    s.start ??= times[0] ?? null;
+    s.end ??= times.at(-1) ?? null;
+    s.duration ??= s.end - s.start || null;
   }
 
   const sessions = [...found.values()].sort((a, b) => (b.end ?? 0) - (a.end ?? 0));
-  return { project: here, sessions, reads, unread };
+  return { project: here, sessions, reads };
 }
 
 // The numbers over all of a project's sessions.
@@ -466,7 +532,7 @@ function stats(sessions) {
   const priced = sessions.filter((s) => s.cost !== null);
   return {
     sessions: sessions.length,
-    full: sessions.filter((s) => s.file).length,
+    full: sessions.filter((s) => s.file && s.status !== "locked").length,
     live: sessions.filter((s) => s.status === "live").length,
     cost: priced.length ? priced.reduce((sum, s) => sum + s.cost, 0) : null,
     prs: new Set(sessions.flatMap((s) => s.prs.map((p) => p.url))).size,
@@ -535,7 +601,7 @@ async function detail(session) {
   for (const e of await fsp.readdir(dir, { withFileTypes: true }).catch(() => [])) {
     if (e.isDirectory()) files.push({ name: e.name, ...(await sizeOf(path.join(dir, e.name))) });
   }
-  return { ...session, ...read, title: read.title ?? session.title, agents: await subagents(dir, read, session.status === "live"), files, gone: false };
+  return { ...session, ...read, title: read.title ?? session.title, firstPrompt: read.firstPrompt ?? session.firstPrompt, agents: await subagents(dir, read, session.status === "live"), files, gone: false };
 }
 
 // ── Records ─────────────────────────────────────────────────────────────────
@@ -564,13 +630,13 @@ async function records(file, page = 0, per = 20, most = 4000) {
   const handle = await fsp.open(file);
   try {
     for (let n = page * per; n < Math.min(total, (page + 1) * per); n++) {
-      const bytes = starts[n + 1] - starts[n];
-      const { buffer } = await handle.read(Buffer.alloc(bytes), 0, bytes, starts[n]);
+      const bytes = starts[n + 1] - starts[n], whole = bytes <= LONGEST;
+      const { buffer } = await handle.read(Buffer.alloc(whole ? bytes : most), 0, whole ? bytes : most, starts[n]);
       const line = buffer.toString("utf8").trimEnd();
-      const r = json(line);
+      const r = whole ? json(line) : null;
       const kind = r?.subtype ?? r?.attachment?.type;
       out.push({
-        n: n + 1, type: r ? [r.type, kind].filter(Boolean).join("/") : "not JSON", at: (r?.timestamp && Date.parse(r.timestamp)) || null, bytes,
+        n: n + 1, type: r ? [r.type, kind].filter(Boolean).join("/") : whole ? "not JSON" : "too long to read", at: (r?.timestamp && Date.parse(r.timestamp)) || null, bytes,
         // A cut can go through a character: drop what is left of it.
         text: bytes > most ? buffer.toString("utf8", 0, most).replace(/\u{fffd}+$/u, "") : line, cut: Math.max(0, bytes - most),
       });
@@ -579,4 +645,4 @@ async function records(file, page = 0, per = 20, most = 4000) {
   return { page, pages, total, records: out };
 }
 
-module.exports = { scan, stats, detail, records, readTranscript, parseProfiles, profiles, project, inside, live, history, promptText, plain, clean, encoded, summaryFile, stateDir, home };
+module.exports = { scan, stats, detail, records, readTranscript, parseProfiles, profiles, project, inside, live, history, promptText, plain, clean, summaryFile, storeOf, stateDir, home };

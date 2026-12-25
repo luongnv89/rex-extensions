@@ -5,7 +5,7 @@ How to work on the extensions: what you need, how to run the checks CI runs, how
 ## Requirements
 
 - **Node 20 or later.** Pull requests are checked on Node 20; every merge to `main` tests Node 20, 22 and 24. There is no `package.json` and nothing to `npm install`.
-- **Lua 5.1 or LuaJIT**, for the github, mcc and sidebar Lua tests. `test/rex_<name>.test.js` runs `test/rex_<name>_spec.lua` with the first of `lua5.1`, `luajit` or `lua` it finds on the `PATH`.
+- **Lua 5.1 or LuaJIT**, for the github, mcc, sessions and sidebar Lua tests. `test/rex_<name>.test.js` runs `test/rex_<name>_spec.lua` with the first of `lua5.1`, `luajit` or `lua` it finds on the `PATH`.
   - With no Lua on the `PATH`, that test is **skipped, not failed**, so a green local run can hide a broken `rex-<name>.lua`. Check that the run reports 0 skipped.
   - A plain `lua` may be 5.4 or later, which accepts code that 5.1 rejects. Prefer `lua5.1` or `luajit` (`brew install luajit`, `apt install lua5.1`). CI uses `lua5.1`.
 - **Rex** on macOS or Linux, with a server that speaks API revision 8 or later (`rex version` shows it). You only need it to try a change by hand; the automated tests don't.
@@ -16,11 +16,13 @@ How to work on the extensions: what you need, how to run the checks CI runs, how
 | --- | --- | --- |
 | github | panel | `rex-github.lua`, `panel.js`, `profiles.cjs`, `install.js`, `docs/preview.svg` |
 | mcc | panel | `rex-mcc.lua`, `panel.js`, `rex_mcc_block.lua`, `block-helper.js`, `install.js` |
+| sessions | block | `rex-sessions.lua`, `rex_sessions_block.lua`, `helper.js`, `reader.js`, `view.js`, `detail.js`, `text.js`, `install.js` |
 | sidebar | watcher | `rex-sidebar.lua`, `watcher.lua`, `lib.lua`, `install.js` |
 | themes | theme files | one Ghostty theme file per theme, `convert.js`, `install.js` (imports them with the app's `client.theme.import`; no `init.lua` lines) |
 
 - `rex-<name>.lua` is the file `init.lua` loads with `dofile`. It registers the extension's action.
 - `panel.js` is the program a panel extension runs in its pane.
+- sessions has no `panel.js`: Rex draws its block with `rex_sessions_block.lua`, and `helper.js` decides what it shows. `reader.js` reads the files, and `view.js` and `detail.js` hold the layout and make no Rex calls, so plain tests cover them.
 - `watcher.lua` is the background script a watcher extension runs with `rex do`. `lib.lua` holds its logic that makes no `rex` calls.
 - `install.js` adds the extension to `init.lua`, or takes it out with `--remove`.
 - `test/` holds the `node --test` tests. Each folder also has a `README.md` and a `CHANGELOG.md`.
@@ -74,6 +76,7 @@ cd github && node --test --experimental-test-coverage
 - Run an extension's action from your clone: `rex do ./rex-<name>.lua --action <action>`, such as `rex do ./rex-github.lua --action github_panel` in `github/`.
 - A change to `panel.js` shows the next time the panel opens. A change to a `.lua` file that `init.lua` loads needs `rex config reload`.
 - sidebar's watcher renames the tabs of every session, so try it on a throwaway server, not the one you work in: `rex server run --listen unix://DIR/rex.sock --state-dir DIR/state --config DIR/init.lua`, with `REX_SERVER=unix://DIR/rex.sock` and `REX_SIDEBAR_STATE=DIR/sidebar` set for it and for the `rex` commands you test with.
+- sessions opens a block, which only the server's own `init.lua` can declare, so try it on such a throwaway server too, with the `dofile` of your clone's `rex-sessions.lua` in its `init.lua`. Keep its folder's path short: a Unix socket's can have 103 bytes. `rex send-key -b BLOCK KEY` presses a key and `rex capture -b BLOCK` prints what it draws. It reads your real sessions, and `x` twice deletes one for real.
 - `node panel.js` runs the github or mcc panel in any terminal, outside a Rex pane.
 
 ## Environment variables
@@ -82,15 +85,16 @@ cd github && node --test --experimental-test-coverage
 | --- | --- | --- |
 | `REX_CONFIG` | every `install.js` | The `init.lua` to edit. Else `$XDG_CONFIG_HOME/rex/init.lua`, else `~/.config/rex/init.lua`. |
 | `XDG_CONFIG_HOME` | every `install.js` | See `REX_CONFIG`. |
-| `XDG_STATE_HOME` | github and mcc `panel.js` | Where the panel keeps its state files. Default `~/.local/state`. |
-| `REX_GITHUB_REX`, `REX_MCC_REX`, `REX_SIDEBAR_REX` | `install.js`, `panel.js` for github and mcc, and `rex-sidebar.lua` | The `rex` binary to call. The tests point it at a stand-in script. |
-| `REX_GITHUB_NO_RELOAD`, `REX_MCC_NO_RELOAD`, `REX_SIDEBAR_NO_RELOAD` | `install.js` | When set, skip `rex config reload`. For sidebar, `--remove` then leaves the watcher alone too. |
+| `XDG_STATE_HOME` | github and mcc `panel.js`, sessions `reader.js` | Where they keep their state files. Default `~/.local/state`. |
+| `REX_GITHUB_REX`, `REX_MCC_REX`, `REX_SESSIONS_REX`, `REX_SIDEBAR_REX` | `install.js`, `panel.js` for github and mcc, sessions `helper.js`, and `rex-sidebar.lua` | The `rex` binary to call. The tests point it at a stand-in script. |
+| `REX_GITHUB_NO_RELOAD`, `REX_MCC_NO_RELOAD`, `REX_SESSIONS_NO_RELOAD`, `REX_SIDEBAR_NO_RELOAD` | `install.js` | When set, skip `rex config reload`. For sidebar, `--remove` then leaves the watcher alone too. |
 | `REX_SIDEBAR_STATE` | sidebar | The watcher's state folder. Default `~/.local/state/rex-sidebar`, whatever `XDG_STATE_HOME` says: the server may not see what your shell exports, and both have to find it. |
 | `REX_SIDEBAR_NO_START` | `rex-sidebar.lua` | When set, loading the file doesn't start the watcher. `install.js` sets it for `rex config check`, which runs `init.lua`. |
 | `REX_THEMES_REX`, `REX_THEMES_DEFAULTS` | `themes/install.js` | The `rex` and macOS `defaults` binaries to call. The tests point them at stand-in scripts. |
 | `REX_BLOCK`, `REX_SESSION` | github and mcc `panel.js` | Set by Rex in the panel's pane: the block the panel is in, and (older Rex only) its session. Without `REX_SESSION`, the panel asks Rex for the session holding `REX_BLOCK`. |
 | `REX_GITHUB_STARTUP_MS` | github `panel.js` | How long Resolve/Review waits for the agent to start, in ms. Default 3000. |
-| `MCC_BIN` | mcc and github `panel.js` | The full path to `mcc`, when it isn't on `PATH` or in the usual install folders. The github panel passes over one that isn't the full path of an executable file. |
+| `REX_BIN_DIR`, `REX_SERVER` | sessions `helper.js` | Set by Rex for what a plugin starts: the folder of its `rex` command, and the server it runs in. |
+| `MCC_BIN` | mcc and github `panel.js`, sessions `helper.js` | The full path to `mcc`, when it isn't on `PATH` or in the usual install folders. The github panel passes over one that isn't the full path of an executable file. |
 | `REX_GITHUB_MCC_SYSTEM_DIRS` | github `panel.js` | Tests only: replaces `/opt/homebrew/bin` and `/usr/local/bin` among the folders the panel looks for `mcc` in, so the tests never find the machine's own mcc. |
 | `FAKE_REX_LOG`, `FAKE_REX_REJECT`, `FAKE_REX_LOCK` | `test/install.test.js` | Control the stand-in `rex`: where it logs its calls, whether `rex config check` rejects the extension's lines, and the file or folder that can't be written after that. |
 
@@ -117,7 +121,7 @@ Oxlint checks JavaScript on commit, with its correctness rules (`.oxlintrc.json`
 ## Add an extension
 
 1. Create the folder `<name>/` with `rex-<name>.lua`, which registers one `rex.action({ name, title, description, category, keywords, run })`.
-2. Copy `install.js` from the closest pattern: github or mcc for a panel, sidebar for a watcher. Change `REX`'s environment variable (`REX_<NAME>_REX`), `ACTION`, `MODULE`, `CANDIDATES`, `MARKER`, the tree URL in `block()`, the file and action names in `loadsModule`, `isPanel` and `namesPanel` (in mcc, with the `rex_mcc` option name; in sidebar, in `hostsLine`, `isLoad`, `isSidebar`, `namesSidebar`, `statementHosts`, `findHosts`, `withHosts` and the hosts error in `main`, with the `rex_sidebar` option name), and the other `REX_<NAME>_*` variables.
+2. Copy `install.js` from the closest pattern: github or mcc for a panel, sessions for a block, sidebar for a watcher. Change `REX`'s environment variable (`REX_<NAME>_REX`), `ACTION`, `MODULE`, `CANDIDATES`, `MARKER`, the tree URL in `block()`, the file and action names in `loadsModule`, `isPanel` and `namesPanel` (in mcc, with the `rex_mcc` option name; in sidebar, in `hostsLine`, `isLoad`, `isSidebar`, `namesSidebar`, `statementHosts`, `findHosts`, `withHosts` and the hosts error in `main`, with the `rex_sidebar` option name), and the other `REX_<NAME>_*` variables.
 3. Write tests in `<name>/test/`, starting from a copy of the closest `install.test.js`. `scripts/run-tests.sh` runs every folder that has a `test/` folder, so neither it nor `ci.yml` needs a change.
 4. Write a `README.md` with Install, Use, Needs, What it runs, Troubleshooting or Limits, and Remove, and a `CHANGELOG.md` that starts with `## Unreleased`.
 5. Add a row to both tables in the root [README](../README.md).

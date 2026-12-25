@@ -12,19 +12,21 @@
 //
 // A frame is a list of rows, a row a list of pieces: text, or [text, SGR codes]. The codes
 // are those rex_sessions_block.lua knows.
-const { stats } = require("./reader.js");
+const { stats, plain } = require("./reader.js");
 const { TABS, some } = require("./detail.js");
-const { width, fit, padEnd, padStart, when, lasted, dollars } = require("./text.js");
+const { width, fit, wrap, padEnd, padStart, when, lasted, dollars } = require("./text.js");
 
 const BOLD = "1", REVERSE = "7", DIM = "90", RED = "31", GREEN = "32", YELLOW = "33", CYAN = "36";
-// How long Delete waits for its second press, and how long a note stays.
-const ARMED_MS = 6000, NOTE_MS = 8000;
+// How long Delete waits for its second press, and how long a note stays. A second press
+// sooner than SURE_MS is a double click or a key held down, not an answer.
+const ARMED_MS = 6000, NOTE_MS = 8000, SURE_MS = 400;
 
 // One row, filled from the left. A piece can have something a click on it does.
 class Row {
   constructor(room) { this.room = room; this.x = 0; this.pieces = []; this.hits = []; }
   add(text, style = "", act = null) {
-    text = fit(text, this.room - this.x);
+    // The one place all text goes through: none of it can hold a control character after.
+    text = fit(plain(text), this.room - this.x);
     if (!text) return this;
     const w = width(text);
     if (act) this.hits.push([this.x, this.x + w, act]);
@@ -36,8 +38,8 @@ class Row {
 }
 
 const nameOf = (s) => s.title ?? s.firstPrompt ?? "(no prompt yet)";
-const STATUS = { live: "live", done: "ended", prompts: "prompts only" };
-const STATUSES = [null, "live", "done", "prompts"];
+const STATUS = { live: "live", done: "ended", prompts: "prompts only", locked: "can't be read" };
+const STATUSES = [null, "live", "done", "prompts", "locked"];
 
 // The table's columns: what a sort compares, and whether the most comes first.
 const COLUMNS = {
@@ -86,7 +88,8 @@ class View {
   resize(columns, rows) { this.columns = columns; this.rows = rows; this.show(); }
 
   setScan(scan) {
-    const at = this.shown().findIndex((s) => s.key === this.chosen);
+    const before = this.shown(), at = before.findIndex((s) => s.key === this.chosen);
+    const seen = at < 0 || (at >= this.top && at < this.top + this.room()), first = before[this.top]?.key;
     this.scan = scan;
     this.error = null;
     this.reading = false;
@@ -96,10 +99,24 @@ class View {
     if (this.detail) {
       const s = this.current(), known = this.detail.data;
       if (!s) this.back();
-      else if (!known || known.size !== s.size || known.end !== s.end || known.status !== s.status) this.io.open(s);
+      else if (!known || known.size !== s.size || known.end !== s.end || known.status !== s.status) {
+        this.io.open(s);
+        // The page it's on, read again where it is. On another tab, it's read when Data opens.
+        if (this.onData && s.file) this.io.page(s, this.detail.page?.page ?? 0);
+        else this.detail.page = null;
+      }
     }
-    this.show();
+    // The rows stay where they are, under the pointer too, unless the list is at its start.
+    const same = this.top > 0 ? list.findIndex((s) => s.key === first) : 0;
+    if (same >= 0) this.top = same;
+    if (seen) this.show();
+    else this.io.draw();
   }
+
+  get onData() { return Boolean(this.detail) && TABS[this.detail.tab][0] === "Data"; }
+
+  // The frame couldn't be drawn. The list can, where the details were the trouble.
+  setBroken(message) { this.detail = null; this.setError(message); }
 
   setDetail(key, data) {
     if (this.detail?.key !== key) return; // another was opened meanwhile
@@ -212,7 +229,7 @@ class View {
     const d = this.detail;
     d.tab = (tab + TABS.length) % TABS.length;
     d.top = 0;
-    if (TABS[d.tab][0] === "Data" && !d.page) this.turn(0);
+    if (this.onData && !d.page) this.turn(0);
     this.io.draw();
   }
 
@@ -240,7 +257,7 @@ class View {
   }
 
   detailKey(name) {
-    const { tab, page } = this.detail, turns = TABS[tab][0] === "Data" && page;
+    const { tab, page } = this.detail, turns = this.onData && page;
     const most = Math.max(1, this.room() - 1);
     if (/^[1-9]$/.test(name) && TABS[name - 1]) return this.goTo(name - 1);
     switch (name) {
@@ -275,8 +292,9 @@ class View {
 
   act(what, s = this.selected()) {
     if (!s || !this.actions(s).some(([, , name]) => name === what)) return;
+    if (what === "delete" && this.isArmed(s) && Date.now() - this.armed.at < SURE_MS) { this.armed.at = Date.now(); return; }
     if (what === "delete" && !this.isArmed(s)) {
-      this.armed = { key: s.key, until: Date.now() + ARMED_MS };
+      this.armed = { key: s.key, at: Date.now(), until: Date.now() + ARMED_MS };
       const timer = setTimeout(() => { this.io.draw(); }, ARMED_MS + 10);
       timer.unref?.();
       return this.io.draw();
@@ -354,7 +372,7 @@ class View {
 
   errorRows() {
     const rows = [this.row().add(" Claude Code sessions", BOLD), this.row().add(" r try again", CYAN, () => this.refresh()).add(" · ", DIM).add("q close", CYAN, () => this.io.quit())];
-    for (let text = this.error; text; text = text.slice(this.columns - 2)) rows.push(this.row().add(" " + text.slice(0, this.columns - 2), RED));
+    for (const line of wrap(plain(this.error), this.columns - 2)) rows.push(this.row().add(" " + line, RED));
     return rows;
   }
 
@@ -395,7 +413,7 @@ class View {
   // duration, then the profile, so there's always room for the title.
   layout() {
     const names = Math.min(14, Math.max(7, ...(this.scan?.sessions ?? []).map((s) => width(s.profile))));
-    const sizes = { time: 12, profile: names, duration: 9, cost: 8, action: 12 };
+    const sizes = { time: 12, profile: names, duration: 9, cost: 8, action: 13 };
     const has = ["time", "profile", "duration", "cost", "action"];
     const rest = () => this.columns - 4 - has.reduce((sum, c) => sum + sizes[c] + 2, 0);
     for (const c of ["cost", "duration", "profile", "time"]) if (rest() < 20) has.splice(has.indexOf(c), 1);
@@ -427,12 +445,12 @@ class View {
       line.to(x);
       if (c === "time") line.add(padEnd(s.status === "live" ? "now" : when(s.end), w), s.status === "live" ? GREEN : style || DIM);
       if (c === "profile") line.add(padEnd(fit(s.profile, w), w), style);
-      if (c === "title") line.add(padEnd(fit(nameOf(s), w), w), style || (s.status === "prompts" ? DIM : ""));
+      if (c === "title") line.add(padEnd(fit(nameOf(s), w), w), style || (s.file && s.status !== "locked" ? "" : DIM));
       if (c === "duration") line.add(padStart(lasted(s.duration), w), style || DIM);
       if (c === "cost") line.add(padStart(dollars(s.cost, s.partial), w), style || DIM);
       if (c !== "action") continue;
       const [action] = this.actions(s);
-      if (s.status === "prompts") line.add("prompts only", DIM);
+      if (!action || action[2] === "copy") line.add(STATUS[s.status], DIM);
       else line.add(`[${action[1]}]`, on ? REVERSE : CYAN, () => press(action[2]));
     }
     line.to(this.columns);
@@ -472,7 +490,7 @@ class View {
     while (rows.length < this.rows - 2) rows.push(this.row());
     const more = [];
     let place = body.length > room ? `${d.top + 1}–${Math.min(d.top + room, body.length)} of ${body.length}` : "";
-    if (TABS[d.tab][0] === "Data" && d.page && !d.data?.gone) {
+    if (this.onData && d.page && !d.data?.gone) {
       place = `page ${d.page.page + 1} of ${d.page.pages} · ${some(d.page.total, "record")}`;
       if (d.page.page > 0) more.push(["p", "Previous", () => this.turn(d.page.page - 1)]);
       if (d.page.page < d.page.pages - 1) more.push(["n", "Next", () => this.turn(d.page.page + 1)]);

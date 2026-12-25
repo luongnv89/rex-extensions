@@ -10,6 +10,7 @@ labels: bug
 
 - [ ] github
 - [ ] mcc
+- [ ] sessions
 - [ ] sidebar
 - [ ] themes
 

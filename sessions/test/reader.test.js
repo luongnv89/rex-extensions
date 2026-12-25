@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { world, id, at, typed, said, result, cost } = require("./fixtures.js");
+const { world, id, at, encoded, typed, said, result, cost } = require("./fixtures.js");
 const reader = require("../reader.js");
 
 const by = (scan, n) => scan.sessions.find((s) => s.id === id(n));
@@ -61,10 +61,17 @@ test("profiles that share their sessions show each once", async (t) => {
   w.transcript(one, repo, 1, talk(repo));
   fs.symlinkSync(path.join(one, "projects"), path.join(two, "projects"));
   w.history(two, [{ display: "hello", project: repo, sessionId: id(1), timestamp: 1 }]);
-  const { sessions } = await reader.scan(repo);
-  assert.equal(sessions.length, 1);
-  assert.equal(sessions[0].profile, "two", "the one that typed in it");
-  assert.equal(sessions[0].shared, true);
+  const only = async () => { const { sessions } = await reader.scan(repo); assert.equal(sessions.length, 1); return sessions[0]; };
+  const first = await only();
+  assert.deepEqual([first.profile, first.accounts], ["two", ["one", "two"]], "it's the one's that typed in it");
+  w.history(one, [{ display: "later", project: repo, sessionId: id(1), timestamp: 2 }]);
+  const later = await only();
+  assert.deepEqual([later.profile, later.key, later.typed.length], ["one", first.key, 2], "or typed in it last, and it's the same session");
+  w.running(two, process.pid, { sessionId: id(1), cwd: repo });
+  assert.deepEqual([(await only()).profile, (await only()).key], ["two", first.key], "or runs it");
+  fs.rmSync(path.join(two, "sessions"), { recursive: true });
+  fs.rmSync(first.file);
+  assert.deepEqual([(await only()).status, (await only()).asked], ["prompts", 1], "still once when its transcript is gone");
 });
 
 test("live sessions are the ones whose process runs", async (t) => {
@@ -141,6 +148,31 @@ test("work after the last recorded cost makes it a lower bound", async (t) => {
   assert.equal(s.usage["claude-opus-5-6"].output, 40, "tokens are counted from the messages");
 });
 
+test("a record of an odd shape doesn't cost the rest", async (t) => {
+  const w = world(t);
+  const file = w.transcript(w.claude, "/p", 1, [
+    typed("/p", 0, "hello"), null, 5, [], {}, { type: "user", message: null }, { type: "assistant", message: { content: [null] } }, { type: "assistant", message: { model: "m", content: {} } },
+    { type: "system", subtype: "away_summary", content: null }, { type: "file-history-snapshot", snapshot: null }, { type: "attachment", attachment: null }, { type: "derived-from", sessions: {} },
+    { type: "ai-title", aiTitle: null }, said("/p", 3, "done"), cost(1, { modelUsage: { x: null } }),
+  ]);
+  for (const full of [false, true]) {
+    const s = await reader.readTranscript(file, full);
+    assert.deepEqual([s.asked, s.cost, s.end - s.start], [1, 1, 180000]);
+  }
+});
+
+test("lines are read whole, however long, and one no text can hold is left out", async (t) => {
+  const w = world(t);
+  const file = w.transcript(w.claude, "/p", 1, [typed("/p", 0, "é".repeat(3 << 20)), said("/p", 3, "done")]);
+  assert.deepEqual([(await reader.readTranscript(file, true)).prompts[0].text.length], [3 << 20]);
+  const handle = fs.openSync(file, "a");
+  for (let i = 0; i < 66; i++) fs.writeSync(handle, "x".repeat(1 << 20));
+  fs.writeSync(handle, "\n" + JSON.stringify({ type: "ai-title", aiTitle: "After" }));
+  fs.closeSync(handle);
+  assert.equal((await reader.readTranscript(file)).title, "After");
+  assert.deepEqual((await reader.records(file)).records.map((r) => r.type), ["user", "assistant", "too long to read", "ai-title"]);
+});
+
 test("only transcripts that changed are read again", async (t) => {
   const w = world(t);
   const { at: repo } = w.repo("app");
@@ -152,7 +184,7 @@ test("only transcripts that changed are read again", async (t) => {
   const scan = await reader.scan(repo);
   assert.equal(scan.reads, 1, "a half-written last line is no trouble");
   assert.equal(by(scan, 1).title, "New");
-  assert.equal(fs.statSync(reader.summaryFile(id(1), w.claude)).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(reader.summaryFile(id(1), reader.storeOf(w.claude))).mode & 0o777, 0o600);
 });
 
 test("a session's summary is still there after its transcript is deleted", async (t) => {
@@ -172,11 +204,43 @@ test("a session's summary is still there after its transcript is deleted", async
 test("a transcript that can't be read leaves the others", { skip: process.getuid?.() === 0 && "root reads everything" }, async (t) => {
   const w = world(t);
   const { at: repo } = w.repo("app");
-  const file = w.transcript(w.claude, repo, 1, talk(repo));
+  const file = w.transcript(w.claude, repo, 1, [...talk(repo), { type: "ai-title", aiTitle: "Mine" }]);
   w.transcript(w.claude, repo, 2, talk(repo));
+  w.transcript(w.claude, repo + "-old", 3, talk(repo + "-old"));
+  await reader.scan(repo);
+  fs.appendFileSync(file, "\n");
   fs.chmodSync(file, 0);
+  fs.chmodSync(path.join(w.claude, "projects", encoded(repo + "-old"), id(3) + ".jsonl"), 0);
+  fs.chmodSync(w.transcript(w.claude, repo, 4, talk(repo)), 0);
   const scan = await reader.scan(repo);
-  assert.deepEqual([scan.sessions.map((s) => s.id), scan.unread], [[id(2)], 1]);
+  assert.deepEqual([1, 2, 4].map((n) => by(scan, n).status), ["locked", "done", "locked"], "they are listed, and not as gone");
+  assert.equal(by(scan, 1).title, "Mine", "with what was kept");
+  assert.equal(scan.sessions.length, 3, "another project's isn't");
+  assert.equal(reader.stats(scan.sessions).full, 1);
+  assert.equal((await reader.detail(by(scan, 1))).gone, true);
+});
+
+test("a session that moved belongs where its transcript is filed", async (t) => {
+  const w = world(t);
+  const a = w.repo("a").at, b = w.repo("b").at;
+  w.transcript(w.claude, b, 1, [typed(a, 0, "hello"), said(b, 1, "moved")]);
+  assert.deepEqual((await reader.scan(a)).sessions, []);
+  const [s] = (await reader.scan(b)).sessions;
+  assert.deepEqual([s.id, s.folder], [id(1), b], "and is resumed there");
+});
+
+test("the sessions of a worktree that is gone stay", async (t) => {
+  const w = world(t);
+  const { at: repo, git } = w.repo("app");
+  const tree = path.join(w.dir, "feature");
+  git("worktree", "add", "-q", tree);
+  w.transcript(w.claude, tree, 1, talk(tree));
+  await reader.scan(repo);
+  git("worktree", "remove", "--force", tree);
+  assert.equal((await reader.scan(repo)).sessions.length, 1);
+  assert.equal((await reader.scan(repo)).sessions.length, 1, "each time");
+  w.repo("feature");
+  assert.equal((await reader.scan(repo)).sessions.length, 0, "until another project is there");
 });
 
 test("stats count a pull request once and leave unknown costs out", () => {

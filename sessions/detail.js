@@ -12,7 +12,8 @@ const some = (n, one, more = one + "s") => `${n.toLocaleString("en-US")} ${n ===
 const most = (counts) => Object.entries(counts).sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1));
 const model = (name) => (name ?? "–").replace(/^claude-/, "");
 const nothing = (text) => [[], [["  " + text, DIM]]];
-const GONE = "Its transcript is gone, so only what was kept of it shows.";
+const GONE = "Its transcript is gone, so only what was kept of it shows.", LOCKED = "Its transcript can't be read, so only what was kept of it shows.";
+const missing = (d) => (d.status === "locked" ? LOCKED : GONE);
 
 // A label, and its text beside it on as many rows as it takes.
 function field(rows, label, text, columns, style = "") {
@@ -25,12 +26,12 @@ const sum = (usage, key) => Object.values(usage).reduce((n, u) => n + u[key], 0)
 function overview(d, columns) {
   const rows = [[]];
   const add = (label, text, style) => field(rows, label, text, columns, style);
-  if (d.gone) rows.push([["  " + GONE, YELLOW]], []);
+  if (d.gone) rows.push([["  " + missing(d), YELLOW]], []);
   add("Title", d.title ?? d.firstPrompt);
   add("ID", d.id, BOLD);
   add("Profile", `${d.profile} (${d.dir})`);
   const state = d.live && [d.live.state, `process ${d.live.pid}`, d.live.entrypoint].filter(Boolean).join(", ");
-  add("Status", d.status === "live" ? `live (${state})` : d.status === "done" ? "ended" : "prompts only", d.status === "live" ? GREEN : "");
+  add("Status", d.status === "live" ? `live (${state})` : d.status === "done" ? "ended" : d.status === "locked" ? "can't be read" : "prompts only", d.status === "live" ? GREEN : "");
   add("Active", d.start && `${when(d.start)} to ${when(d.end)}`);
   add("Duration", d.duration !== null && lasted(d.duration) + (d.turns ? `, of which ${lasted(d.worked)} working in ${some(d.turns, "turn")}` : ""));
   rows.push([]);
@@ -38,13 +39,13 @@ function overview(d, columns) {
   add("Effort", d.effort);
   add("Cost", d.cost !== null && `~${dollars(d.cost, d.partial)}, Claude Code's own estimate` + (d.partial ? ", without what was done since it last closed" : ""));
   if (Object.keys(d.usage).length) add("Tokens", `${count(sum(d.usage, "input"))} in, ${count(sum(d.usage, "output"))} out, ${count(sum(d.usage, "cacheRead"))} read from cache, ${count(sum(d.usage, "cacheWrite"))} written to it`);
-  add("Lines", d.added !== null && `+${d.added.toLocaleString("en-US")} −${d.removed.toLocaleString("en-US")}`);
+  add("Lines", d.added !== null && `+${d.added.toLocaleString("en-US")} −${(d.removed ?? 0).toLocaleString("en-US")}`);
   add("Files edited", d.edited ? String(d.edited) : null);
   add("Prompts", String(d.prompts.length));
   add("Errors", d.errors ? some(d.errors, "tool call") + " failed" : null);
   add("Compacted", d.compactions ? some(d.compactions, "time") : null);
   rows.push([]);
-  add("Folder", d.cwd);
+  add("Folder", d.folder);
   add("Branches", d.branches.join(", "));
   d.prs.forEach((p, i) => add(i ? "" : "Pull requests", `#${p.number}  ${p.url}`));
   add("Continues", d.from && `${d.from.id}${d.from.via ? `, after /${d.from.via}` : ""}`);
@@ -59,21 +60,21 @@ function trace(d, columns) {
   if (!d.trace.length) return nothing("Nothing happened in it yet.");
   const rows = [];
   // Paths as short as they can be, so that their ends fit.
-  const near = (text) => (d.cwd ? text.replaceAll(d.cwd + "/", "") : text).replaceAll(home() + "/", "~/");
+  const near = (text) => (d.folder ? text.replaceAll(d.folder + "/", "") : text).replaceAll(home() + "/", "~/");
   let last = null;
   for (const e of d.trace) {
     if (e.at && day(e.at) !== last) { last = day(e.at); rows.push([["  " + last, BOLD]]); }
     const time = [padEnd(e.at ? "  " + seconds(e.at) : "", 12), DIM];
     if (e.kind === "prompt") rows.push([time, ["❯ " + e.text, "1;36"]]);
     if (e.kind === "reply") rows.push([time, ["  " + e.text]]);
-    if (e.kind === "error") rows.push([time, ["✗ " + (e.name ? e.name + ": " : "") + (e.text || "failed"), RED]]);
+    if (e.kind === "error") rows.push([time, ["✗ " + (e.name ? clean(e.name) + ": " : "") + (e.text || "failed"), RED]]);
     if (e.kind === "turn") rows.push([time, ["⏱ turn of " + lasted(e.ms), DIM]]);
     if (e.kind === "recap") rows.push([time, ["※ " + e.text, MAGENTA]]);
     if (e.kind === "compact") rows.push([time, ["≡ context compacted", YELLOW]]);
     if (e.kind === "tool") {
       // How long it took, at the end of the row, when it was a second or more.
       const took = e.ms >= 1000 ? " " + lasted(e.ms) + " " : "";
-      const name = padEnd("  " + fit(e.name, 14), 17), room = Math.max(0, columns - 12 - 17 - width(took));
+      const name = padEnd("  " + fit(clean(e.name) || "?", 14), 17), room = Math.max(0, columns - 12 - 17 - width(took));
       rows.push([time, [name, GREEN], [padEnd(fit(near(e.text), room), room), DIM], [took, YELLOW]]);
     }
   }
@@ -124,8 +125,8 @@ function context(d, columns) {
 const STATES = { completed: ["✓", GREEN], running: ["●", CYAN], failed: ["✗", RED], killed: ["✗", RED], stopped: ["■", YELLOW] };
 
 function tasks(d) {
-  if (!d.agents.length) return nothing(d.gone ? GONE : "It started no subagents.");
-  const cells = d.agents.map((a) => [a.state, clean(a.type) || "–", model(clean(a.model) || null), a.start ? lasted((a.state === "running" ? Date.now() : a.end) - a.start) : "–", clean(a.description) || "–"]);
+  if (!d.agents.length) return nothing(d.gone ? missing(d) : "It started no subagents.");
+  const cells = d.agents.map((a) => [clean(a.state) || "unknown", clean(a.type) || "–", model(clean(a.model) || null), a.start ? lasted((a.state === "running" ? Date.now() : a.end) - a.start) : "–", clean(a.description) || "–"]);
   const head = ["STATE", "TYPE", "MODEL", "TIME", "DESCRIPTION"];
   const sizes = head.map((h, i) => Math.min(24, Math.max(width(h), ...cells.map((c) => width(c[i])))));
   const row = (c, mark, style) => [["  " + mark + " ", style], [padEnd(c[0], sizes[0] + 2), style], ...[1, 2, 3].map((i) => [padEnd(fit(c[i], sizes[i]), sizes[i] + 2), style === DIM ? DIM : ""]), [c[4], style === DIM ? DIM : BOLD]];
@@ -133,7 +134,7 @@ function tasks(d) {
 }
 
 function data(d, columns, page) {
-  if (d.gone) return nothing(GONE);
+  if (d.gone) return nothing(missing(d));
   if (!page) return nothing("Reading…");
   const rows = [];
   for (const r of page.records) {

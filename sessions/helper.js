@@ -95,16 +95,13 @@ function resumeCommand(s, fork, mcc = findMcc()) {
   return s.profile === "default" ? ["claude", ...args] : ["env", "CLAUDE_CONFIG_DIR=" + s.dir, "claude", ...args];
 }
 
-// Claude Code looks for a session among those of the folder it starts in, and a session
-// can move: the folder is the one its transcript is filed under.
-function folderOf(s) {
-  const filed = path.basename(path.dirname(s.file));
-  return s.cwds.find((dir) => reader.encoded(dir) === filed) ?? s.cwd;
-}
-
 // ── Blocks ──────────────────────────────────────────────────────────────────
 
 const blocks = new Map(); // block ID → Block
+// Sessions something is being done with, in any block, and until when: a second press, or
+// one in another block, would do it twice. A resumed one counts until it shows as live.
+const busy = new Map();
+const RESUMED_MS = 10000, FORKED_MS = 1500;
 
 class Block {
   constructor({ id, folder, columns, rows, state }) {
@@ -114,12 +111,12 @@ class Block {
       draw: () => this.draw(),
       refresh: () => this.refresh(),
       ask: (ask) => this.say({ ask }),
-      act: (what, s) => this.guard(() => this[what](s)),
+      act: (what, s) => this.guard(() => this.act(what, s)),
       open: (s) => this.guard(async () => this.view.setDetail(s.key, await reader.detail(s))),
       page: (s, n) => this.guard(async () => this.view.setPage(s.key, await reader.records(s.file, n))),
       quit: () => this.say({ quit: true }),
     }, { columns, rows, state });
-    this.timer = setInterval(() => this.refresh(false), EVERY_MS);
+    this.timer = setInterval(() => this.refresh(false, false), EVERY_MS);
     this.draw();
     this.refresh();
   }
@@ -132,7 +129,13 @@ class Block {
     if (this.drawing) return;
     this.drawing = setImmediate(() => {
       this.drawing = null;
-      const next = { lines: this.view.frame(), state: this.view.state };
+      let lines;
+      try { lines = this.view.frame(); } catch (e) {
+        // Not the details again, here or after a restart. What says so is simple enough to draw.
+        this.view.setBroken("Can't show this: " + e.message);
+        lines = this.view.frame();
+      }
+      const next = { lines, state: this.view.state };
       const text = JSON.stringify(next);
       if (text !== this.sent) this.say(next);
       this.sent = text;
@@ -144,10 +147,11 @@ class Block {
     try { return await work(); } catch (e) { this.view.setError(e.message); }
   }
 
-  async refresh(told = true) {
+  // Reads the sessions again. `told` says so on the screen. One that `must` happen, while the
+  // sessions are being read already, starts after that: what changed may have been read before.
+  async refresh(told = true, must = true) {
     if (told) this.view.setReading();
-    // One asked for while the sessions are being read starts after that.
-    if (this.reading) { this.again ||= told; return; }
+    if (this.reading) { this.again ||= must; return; }
     this.reading = true;
     await this.guard(async () => {
       const scan = await reader.scan(this.folder);
@@ -156,17 +160,29 @@ class Block {
       this.view.setScan(scan);
     });
     this.reading = false;
-    if (this.again && !this.closed) { this.again = false; await this.refresh(); }
+    if (this.again && !this.closed) { this.again = false; await this.refresh(false); }
   }
 
   // Whether the session runs now, asked again: the list can be half a minute old.
   async isLive(s) {
-    const all = (await reader.profiles()).filter((p) => p.dir === s.dir || s.shared);
+    const all = (await reader.profiles()).filter((p) => reader.storeOf(p.dir) === s.store);
     const live = await Promise.all(all.map((p) => reader.live(p.dir)));
     return live.flat().find((l) => l.sessionId === s.id) ?? null;
   }
 
   // ── Actions ───────────────────────────────────────────────────────────────
+
+  async act(what, s) {
+    if (what === "copy") return this.copy(s);
+    const until = busy.get(s.id) ?? 0;
+    if (until > Date.now() && !(until < Infinity && s.status === "live")) return this.view.note(`Still busy with “${nameOf(s)}”. Try again in a moment.`, YELLOW);
+    busy.set(s.id, Infinity);
+    let hold = 0;
+    try { hold = (await this[what](s)) || 0; } finally {
+      if (hold) busy.set(s.id, Date.now() + hold);
+      else busy.delete(s.id);
+    }
+  }
 
   copy(s) {
     this.say({ copy: s.id });
@@ -175,7 +191,7 @@ class Block {
 
   async focus(s) {
     const live = await this.isLive(s);
-    if (!live) { this.view.note(`“${nameOf(s)}” has ended.`, YELLOW); return this.refresh(); }
+    if (!live) { this.view.note(`“${nameOf(s)}” has ended.`, YELLOW); this.refresh(); return; }
     const pane = (await paneOf(live.pid)) ?? (await searchPanes(live.pid));
     if (!pane) return this.view.note(`“${nameOf(s)}” runs outside this Rex${live.entrypoint === "claude-desktop" ? ", in the Claude app" : ""} (process ${live.pid}).`, YELLOW);
     const r = await run(REX, ["focus", "-s", pane.session_id, pane.block_id]);
@@ -188,34 +204,36 @@ class Block {
     this.view.note(`It's in the Rex session “${name ?? pane.session_id}”, now on its pane. Switch there to see it.`, YELLOW);
   }
 
+  // Both return how long the session stays busy after.
   resume(s) { return this.open(s, false); }
   fork(s) { return this.open(s, true); }
 
   async open(s, fork) {
-    if (!fork && (await this.isLive(s))) { this.view.note(`“${nameOf(s)}” is running already.`, YELLOW); return this.refresh(); }
-    const folder = folderOf(s);
-    if (!fs.existsSync(folder)) return this.view.note(`Can't open it: its folder is gone (${folder}).`, RED);
-    const r = await run(REX, ["split", "-s", this.id, "-b", this.id, "--split=right", "-c", folder, "--json", "--", ...resumeCommand(s, fork)]);
-    if (!r.ok) return this.view.note("Can't open a split: " + why(r, "rex"), RED);
+    if (!fork && (await this.isLive(s))) { this.view.note(`“${nameOf(s)}” is running already.`, YELLOW); this.refresh(); return 0; }
+    // Claude Code looks for a session among those of the folder it starts in.
+    if (!s.folder || !fs.existsSync(s.folder)) { this.view.note(`Can't open it: its folder is gone (${s.folder}).`, RED); return 0; }
+    const r = await run(REX, ["split", "-s", this.id, "-b", this.id, "--split=right", "-c", s.folder, "--json", "--", ...resumeCommand(s, fork)]);
+    if (!r.ok) { this.view.note("Can't open a split: " + why(r, "rex"), RED); return 0; }
     this.view.note(`${fork ? "Forked" : "Resumed"} under ${s.profile}, in the split on the right.`, GREEN);
     // Claude Code needs a moment to say it runs.
     this.soon = setTimeout(() => this.refresh(false), 4000);
+    return fork ? FORKED_MS : RESUMED_MS;
   }
 
   async delete(s) {
-    if (await this.isLive(s)) { this.view.note(`“${nameOf(s)}” is running: it can't be deleted.`, YELLOW); return this.refresh(); }
+    if (await this.isLive(s)) { this.view.note(`“${nameOf(s)}” is running: it can't be deleted.`, YELLOW); this.refresh(); return; }
     const mcc = findMcc();
     if (!mcc) return this.view.note("Can't delete it: mcc isn't installed.", RED);
     this.view.note(`Deleting “${nameOf(s)}”…`);
-    // mcc refuses to delete for one of several profiles that share the session.
-    const r = await run(mcc, ["transcripts", "clean", "--session", s.id, ...(s.shared ? [] : ["--account", s.profile]), "--yes", "--no-color"], 60000);
+    // mcc deletes a session that profiles share only when it's told all of them.
+    const r = await run(mcc, ["transcripts", "clean", "--session", s.id, ...s.accounts.flatMap((name) => ["--account", name]), "--yes", "--no-color"], 60000);
     // It ends well when it kept the session too, so only the file says what happened.
     if (!fs.existsSync(s.file)) this.view.note(`Deleted “${nameOf(s)}”.`, GREEN);
     else {
       const kept = r.output.match(/\bkept: ([^)\n]+)/)?.[1];
       this.view.note(kept ? `mcc kept it: ${kept}.` : "It wasn't deleted: " + (r.ok ? "mcc found nothing to delete." : why(r, "mcc")), RED);
     }
-    return this.refresh(false);
+    this.refresh(false);
   }
 }
 
@@ -250,4 +268,4 @@ if (require.main === module) {
   }).on("close", () => process.exit(0));
 }
 
-module.exports = { resumeCommand, folderOf, findMcc };
+module.exports = { resumeCommand, findMcc };

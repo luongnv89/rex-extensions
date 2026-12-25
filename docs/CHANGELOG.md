@@ -6,6 +6,7 @@ Each extension is versioned on its own and keeps its own changelog, which is the
 | --- | --- |
 | github | [github/CHANGELOG.md](../github/CHANGELOG.md) |
 | mcc | [mcc/CHANGELOG.md](../mcc/CHANGELOG.md) |
+| sessions | [sessions/CHANGELOG.md](../sessions/CHANGELOG.md) |
 | sidebar | [sidebar/CHANGELOG.md](../sidebar/CHANGELOG.md) |
 | themes | [themes/CHANGELOG.md](../themes/CHANGELOG.md) |
 
