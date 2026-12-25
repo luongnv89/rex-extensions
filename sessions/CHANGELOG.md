@@ -8,6 +8,7 @@
 
 ### Changed
 
+- **The numbers stand out ([#170](https://github.com/luongnv89/rex-extensions/issues/170)).** The sessions and what they cost are drawn three rows high at the top of the panel, with the full transcripts, the live ones and the pull requests below them, or all five side by side in a wide one. A session's **Overview** opens the same way, with its duration and cost. A panel of fewer than 24 rows keeps the numbers on its first lines, in bold.
 - **The sessions open in a side panel ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** The **Claude Code Sessions** action opens a panel on the right of the current tab, as rex-github does, instead of a tab of its own. In that tab the key closes it, and each tab has its own panel.
 - **Laid out for a panel ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** Below 60 columns a session takes two rows, and the details stack what stands side by side in a wide block. The filters, keys and tabs wrap instead of being cut, at any width.
 - **Resume and Fork open next to your pane ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** They split the pane you opened the panel from, else another terminal of the tab, and the panel only when there is none.
