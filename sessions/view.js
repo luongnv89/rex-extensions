@@ -427,11 +427,11 @@ class View {
   }
 
   // What there is to click in a row, each item a list of pieces, on as many rows as it takes:
-  // an item is cut only when it's wider than the block.
+  // an item is cut only when it's wider than the block. One with a `least` is given that much room.
   flow(items) {
     const rows = [this.row()];
     for (const item of items) {
-      const line = rows.at(-1), size = width(plain(item.map(([text]) => text).join("")).trimEnd());
+      const line = rows.at(-1), size = Math.max(item.least ?? 0, width(plain(item.map(([text]) => text).join("")).trimEnd()));
       if (line.x && line.x + size > this.columns) rows.push(this.row());
       for (const piece of item) rows.at(-1).add(...piece);
     }
@@ -599,11 +599,11 @@ class View {
     return [...rows, ...bottom];
   }
 
-  // What was said last, and `place`. In a narrow block it's one or the other, and what was said
-  // takes up to three rows.
+  // What was said last, and `place`. In a narrow block, or without room for both in a row, it's
+  // one or the other, and what was said takes up to three rows.
   noteRows(place) {
     const { text, style } = this.said ?? {};
-    if (this.narrow && text) return clip(plain(text), this.columns - 2, 3).map((line) => this.row().add(" " + line, style));
+    if (text && (this.narrow || width(plain(text)) + width(place) + 3 > this.columns)) return clip(plain(text), this.columns - 2, 3).map((line) => this.row().add(" " + line, style));
     return [this.ends(text ? [[" " + text, style]] : [], place ? [[place + " ", DIM]] : [])];
   }
 
@@ -614,8 +614,9 @@ class View {
       ...(s ? first : []).map(([key, label, act]) => [[" "], [key, CYAN, act], [` ${label} `, "", act], [" "]]),
       ...(s ? this.actions(s) : []).map(([key, label, what]) => {
         const act = () => this.act(what, s);
-        if (what === "delete" && asked) return [[" "], [asked, asked === SURE ? "7;31" : RED, act], [" "]];
-        return [[" "], [key, CYAN, act], [` ${label} `, "", act], [" "]];
+        const item = what === "delete" && asked ? [[" "], [asked, asked === SURE ? "7;31" : RED, act], [" "]] : [[" "], [key, CYAN, act], [` ${label} `, "", act], [" "]];
+        // Delete stays where it is while it asks: a second click there is the answer.
+        return what === "delete" ? Object.assign(item, { least: 1 + Math.max(width(ASK), width(SURE)) }) : item;
       }),
       [[" "], ["q", CYAN, () => this.io.quit()], [" Close", "", () => this.io.quit()]],
     ];

@@ -18,6 +18,7 @@ const path = require("node:path");
 const readline = require("node:readline");
 const reader = require("./reader.js");
 const { View, nameOf, RED, GREEN, YELLOW } = require("./view.js");
+const { fit } = require("./text.js");
 const { Width, blocksOf, windowOf } = require("./width.js");
 
 // How often the sessions are read again by themselves, only what changed, and the panes of the
@@ -37,6 +38,11 @@ const run = (cmd, args, timeout = 10000) => new Promise((resolve) => {
 
 // A command's own words for why it failed, in one line.
 const why = (r, name) => (r.missing ? name + " isn't installed" : reader.clean(r.output.split("\n").map((l) => l.trim()).find((l) => /error|fail|can't|cannot|refus/i.test(l)) ?? r.stderr) || name + " failed").replace(/^error:\s*/i, "");
+
+// A session's name in a note, cut to leave room for the words that say what happened: the longest
+// note takes three rows of a panel then. The list and the details show all of it.
+const NAME = 24;
+const called = (s) => `“${fit(reader.clean(nameOf(s)), NAME)}”`;
 
 // ── Rex ─────────────────────────────────────────────────────────────────────
 
@@ -190,7 +196,7 @@ class Block {
   async act(what, s) {
     if (what === "copy") return this.copy(s);
     const until = busy.get(s.id) ?? 0;
-    if (until > Date.now() && !(until < Infinity && s.status === "live")) return this.view.note(`Still busy with “${nameOf(s)}”. Try again in a moment.`, YELLOW);
+    if (until > Date.now() && !(until < Infinity && s.status === "live")) return this.view.note(`Still busy with ${called(s)}. Try again in a moment.`, YELLOW);
     busy.set(s.id, Infinity);
     let hold = 0;
     try { hold = (await this[what](s)) || 0; } finally {
@@ -206,9 +212,9 @@ class Block {
 
   async focus(s) {
     const live = await this.isLive(s);
-    if (!live) { this.view.note(`“${nameOf(s)}” has ended.`, YELLOW); this.refresh(); return; }
+    if (!live) { this.view.note(`${called(s)} has ended.`, YELLOW); this.refresh(); return; }
     const pane = (await paneOf(live.pid)) ?? (await searchPanes(live.pid));
-    if (!pane) return this.view.note(`“${nameOf(s)}” runs outside this Rex${live.entrypoint === "claude-desktop" ? ", in the Claude app" : ""} (process ${live.pid}).`, YELLOW);
+    if (!pane) return this.view.note(`${called(s)} runs outside this Rex${live.entrypoint === "claude-desktop" ? ", in the Claude app" : ""} (process ${live.pid}).`, YELLOW);
     const r = await run(REX, ["focus", "-s", pane.session_id, pane.block_id]);
     if (!r.ok) return this.view.note("Can't go to its pane: " + why(r, "rex"), RED);
     if ((await locate(this.id))?.session_id === pane.session_id) return;
@@ -224,7 +230,7 @@ class Block {
   fork(s) { return this.open(s, true); }
 
   async open(s, fork) {
-    if (!fork && (await this.isLive(s))) { this.view.note(`“${nameOf(s)}” is running already.`, YELLOW); this.refresh(); return 0; }
+    if (!fork && (await this.isLive(s))) { this.view.note(`${called(s)} is running already.`, YELLOW); this.refresh(); return 0; }
     // Claude Code looks for a session among those of the folder it starts in.
     if (!s.folder || !fs.existsSync(s.folder)) { this.view.note(`Can't open it: its folder is gone (${s.folder}).`, RED); return 0; }
     const { block, side } = anchorOf(await api("session.view", {}, this.id), this.id, this.opener);
@@ -238,14 +244,14 @@ class Block {
   }
 
   async delete(s) {
-    if (await this.isLive(s)) { this.view.note(`“${nameOf(s)}” is running: it can't be deleted.`, YELLOW); this.refresh(); return; }
+    if (await this.isLive(s)) { this.view.note(`${called(s)} is running: it can't be deleted.`, YELLOW); this.refresh(); return; }
     const mcc = findMcc();
     if (!mcc) return this.view.note("Can't delete it: mcc isn't installed.", RED);
-    this.view.note(`Deleting “${nameOf(s)}”…`);
+    this.view.note(`Deleting ${called(s)}…`);
     // mcc deletes a session that profiles share only when it's told all of them.
     const r = await run(mcc, ["transcripts", "clean", "--session", s.id, ...s.accounts.flatMap((name) => ["--account", name]), "--yes", "--no-color"], 60000);
     // It ends well when it kept the session too, so only the file says what happened.
-    if (!fs.existsSync(s.file)) this.view.note(`Deleted “${nameOf(s)}”.`, GREEN);
+    if (!fs.existsSync(s.file)) this.view.note(`Deleted ${called(s)}.`, GREEN);
     else {
       const kept = r.output.match(/\bkept: ([^)\n]+)/)?.[1];
       this.view.note(kept ? `mcc kept it: ${kept}.` : "It wasn't deleted: " + (r.ok ? "mcc found nothing to delete." : why(r, "mcc")), RED);

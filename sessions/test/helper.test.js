@@ -51,8 +51,8 @@ async function start(t, rexAnswers = {}) {
     log: (name) => { try { return fs.readFileSync(path.join(w.dir, "bin", name + ".log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } },
     doomed: (file) => w.write(path.join(w.dir, "bin", "delete"), file),
     // Starts the helper and opens a block on the project.
-    async open(more = {}) {
-      child = spawn(process.execPath, [path.join(__dirname, "..", "helper.js")], { env: { ...process.env, REX_SESSIONS_REX: rex, MCC_BIN: mcc, REX_SERVER: "unix:///here" }, stdio: ["pipe", "pipe", "inherit"] });
+    async open(more = {}, flags = []) {
+      child = spawn(process.execPath, [...flags, path.join(__dirname, "..", "helper.js")], { env: { ...process.env, REX_SESSIONS_REX: rex, MCC_BIN: mcc, REX_SERVER: "unix:///here" }, stdio: ["pipe", "pipe", "inherit"] });
       const exited = once(child, "exit");
       t.after(async () => { child.kill(); await exited; });
       let rest = "";
@@ -69,6 +69,8 @@ async function start(t, rexAnswers = {}) {
       for (let i = 0; i < 400; i++) { if (check()) return; await sleep(20); }
       assert.fail("no " + what);
     },
+    // The frame that says `what`, on however many rows.
+    says(what) { return this.until((m) => m.lines && what.test(m.lines.map((l) => l.map((p) => (typeof p === "string" ? p : p[0])).join("").trim()).join(" ").replace(/ +/g, " ")), what); },
     end: () => child.stdin.end(),
     // The first message from now on, or one already here, that `matches`.
     async until(matches, what) {
@@ -338,6 +340,45 @@ test("a session that started meanwhile isn't deleted", { timeout: 20000 }, async
   assert.deepEqual(h.log("mcc"), []);
 });
 
+// In a panel, and in the narrowest table, which has the note on the row of "1–1 of 1".
+for (const [columns, title] of [[36, "word ".repeat(80)], [36, "x".repeat(400)], [36, "日本語 ".repeat(100)], [60, "word ".repeat(80)], [60, "日本語".repeat(133)]]) {
+  test(`a note says what happened to a session with a long title, ${title.slice(0, 5)}… at ${columns} columns`, { timeout: 30000 }, async (t) => {
+    const h = await start(t, { "session.list": { sessions: [] } });
+    const file = h.w.transcript(h.w.claude, h.repo, 1, [typed(h.repo, 0, "hello"), said(h.repo, 1, "hi"), { type: "ai-title", aiTitle: title }, cost(1)]);
+    const pid = claude(t), run = () => h.w.running(h.w.claude, pid, { sessionId: id(1), cwd: h.repo, entrypoint: "claude-desktop" });
+    const ends = () => fs.rmSync(path.join(h.w.claude, "sessions", pid + ".json"));
+    const name = "“" + title.slice(0, 3) + "[^”]*…”";
+    await h.open({ columns, rows: 30 });
+    await h.shows(/\[Resume\]/);
+    h.press("f");
+    await h.says(/Forked under default, in a new split\./);
+    h.press("f");
+    await h.says(new RegExp(`Still busy with ${name}\\. Try again in a moment\\.`));
+    await sleep(1600);
+    run();
+    await h.pressDelete();
+    await h.says(new RegExp(name + " is running: it can't be deleted\\."));
+    await h.shows(/\[Focus\]/);
+    h.press("space");
+    await h.says(new RegExp(`${name} runs outside this Rex, in the Claude app \\(process ${pid}\\)\\.`));
+    ends();
+    h.press("space");
+    await h.says(new RegExp(name + " has ended\\."));
+    await h.shows(/\[Resume\]/);
+    run();
+    h.press("space");
+    await h.says(new RegExp(name + " is running already\\."));
+    await h.shows(/\[Focus\]/);
+    ends();
+    h.send({ type: "refresh" });
+    await h.shows(/\[Resume\]/);
+    h.doomed(file);
+    await h.pressDelete();
+    await h.says(new RegExp(`Deleting ${name}…`));
+    await h.says(new RegExp(`Deleted ${name}\\.`));
+  });
+}
+
 test("enter opens a session's details, and its records", { timeout: 20000 }, async (t) => {
   const h = await start(t);
   h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
@@ -370,6 +411,36 @@ test("the panel is fitted to its width when it opens, and a drag of its border i
   const kept = path.join(h.w.env.XDG_STATE_HOME, "rex-sessions", "width");
   await h.waits(() => fs.existsSync(kept), "width kept");
   assert.equal(fs.readFileSync(kept, "utf8"), "48");
+});
+
+// Opens a panel that has its width already, and gives the number of looks at the tab once the fit
+// is over. Then another pane is in the tab, with the border where it was.
+async function fitted(h, flags) {
+  await h.open({ columns: 36, opener: PANE }, flags);
+  await h.shows(/Say hello/);
+  await h.waits(() => calls(h, "session.view").length === 2, "end of the fit");
+  await sleep(300);
+  h.w.write(path.join(h.w.dir, "bin", "rex.json"), JSON.stringify({ "session.view": view(pane(PANE), pane("block:new")) }));
+}
+
+test("P7: the tab is looked at twice after a fork, 2 seconds apart", { timeout: 20000 }, async (t) => {
+  const h = await start(t, { "session.view": view(pane(PANE)) });
+  h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
+  await fitted(h);
+  h.press("f");
+  await h.shows(/Forked under default/);
+  await h.waits(() => calls(h, "session.view").length === 4, "first look, after the one for the pane to split");
+  await sleep(1000);
+  assert.equal(calls(h, "session.view").length, 4, "the second comes later");
+  await h.waits(() => calls(h, "session.view").length === 5, "second look");
+});
+
+test("P7: the tab is looked at on the timer too", { timeout: 20000 }, async (t) => {
+  const h = await start(t, { "session.view": view(pane(PANE)) });
+  h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
+  // The timer's 30 seconds take 3 here.
+  await fitted(h, ["-r", h.w.write(path.join(h.w.dir, "bin", "fast.js"), "const real = setInterval; globalThis.setInterval = (work, ms) => real(work, ms / 10);")]);
+  await h.waits(() => calls(h, "session.view").length > 2, "look with nothing pressed");
 });
 
 for (const fails of ["session.view", "session.resize_pane"]) {

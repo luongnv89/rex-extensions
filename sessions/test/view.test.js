@@ -169,6 +169,29 @@ test("delete needs a second press, of the same session", (t) => {
   assert.equal(b.done.length, 2, "it's a button too");
 });
 
+test("a click where Delete is, twice, deletes at every width", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: NOW });
+  const inList = () => {}, inDetails = (b) => { b.keys("enter"); b.view.setDetail("k1", read(session(1))); };
+  const onData = (b) => { inDetails(b); b.keys("6"); b.view.setPage("k1", 0, PAGE(0)); b.keys("n"); b.view.setPage("k1", 1, PAGE(1)); };
+  for (const [where, prepare] of Object.entries({ inList, inDetails, onData })) {
+    for (let columns = 10; columns <= 130; columns++) {
+      // Its first cell, and its last.
+      for (const cell of [0, "x Delete".length - 1]) {
+        const b = open([session(1)], { columns, rows: 45 });
+        prepare(b);
+        b.done.length = 0;
+        const y = b.lines().findIndex((l) => l.includes("x Delete")), x = b.lines()[y]?.indexOf("x Delete"), what = `${where} at ${columns}, cell ${cell}`;
+        assert.ok(y >= 0, what);
+        b.view.click(x + cell, y);
+        assert.equal(b.lines()[y].indexOf("Delete f"), x, what + ": the question is where it was");
+        t.mock.timers.tick(1100);
+        b.view.click(x + cell, y);
+        assert.deepEqual(b.done, [["delete", "id-1"]], what);
+      }
+    }
+  }
+});
+
 test("text can't reach the screen with a control character in it", () => {
   const nasty = "a\x1b]52;c;eA==\x07b\u{202e}c\nd";
   const b = open([session(1, { title: nasty, profile: nasty })], { rows: 40 });
@@ -578,6 +601,23 @@ test("below 60 columns the block is a panel, and from 60 on a table", () => {
   assert.match(b.lines().join("\n"), /opus-5-6 +\$3\.00/, "the table of the Context tab stacks when its last columns would be cut");
 });
 
+test("the tables of the details can be read from 60 columns on", () => {
+  const tool = "mcp__claude-in-chrome__tabs_context_mcp", description = "Find every caller of the login handler";
+  const agents = [["general-purpose", "claude-haiku-4-5-20251001"], ["Explore", "claude-opus-5-6"]].map(([type, model], i) => ({ id: "a" + i, type, model, description, state: "completed", start: T, end: T + 120000 }));
+  for (let columns = 60; columns <= 130; columns++) {
+    const b = open([session(2)], { columns, rows: 60 });
+    b.keys("enter");
+    b.view.setDetail("k2", read(session(2), { tools: { [tool]: 1234, Bash: 12 }, agents }));
+    b.keys("4");
+    const tools = b.lines().join("\n");
+    assert.match(tools, /mcp__claude-in-chrome__\S* +1234 █{7,}$/m, "tools at " + columns);
+    assert.match(tools, /Bash +12 █$/m, "tools at " + columns);
+    b.keys("5");
+    const tasks = b.lines().map((l) => l.trim()).join(" ");
+    assert.equal(tasks.split("Find every caller").length - 1, 2, "tasks at " + columns);
+  }
+});
+
 test("a block of any size is drawn, and one that can't be says so", () => {
   for (let columns = 1; columns <= 62; columns++) {
     for (const rows of [1, 2, 3, 5, 8, 12, 45]) {
@@ -618,6 +658,22 @@ test("a note shows for a while", (t) => {
   assert.match(b.lines().at(-2), /^ Copied/);
   t.mock.timers.tick(9000);
   assert.ok(!b.lines().at(-2).includes("Copied"));
+});
+
+test("a note that doesn't fit beside the list's place takes its row, and up to three", () => {
+  // How many words, the rows they take, and whether the place shows.
+  for (const [words, rows, place] of [[4, 1, true], [11, 1, false], [13, 2, false], [40, 3, false]]) {
+    const size = { columns: 60, rows: 14 }, b = open(many(30), size), keys = b.lines().slice(-2);
+    b.keys("end");
+    b.view.note(Array(words).fill("word").join(" "));
+    fits(b, size, words + " words");
+    const lines = b.lines(), said = lines.filter((l) => l.startsWith(" word"));
+    assert.equal(said.length, rows, words + " words");
+    assert.equal(said.join("").match(/word/g).length, Math.min(words, 33), words + " words");
+    assert.equal(said[0].endsWith("of 30 "), place, words + " words");
+    assert.equal(b.chosen(), "Session 30");
+    assert.deepEqual(lines.slice(-2), keys, "the keys stay where they are");
+  }
 });
 
 test("short forms", () => {

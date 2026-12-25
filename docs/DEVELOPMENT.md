@@ -16,13 +16,13 @@ How to work on the extensions: what you need, how to run the checks CI runs, how
 | --- | --- | --- |
 | github | panel | `rex-github.lua`, `panel.js`, `profiles.cjs`, `install.js`, `docs/preview.svg` |
 | mcc | panel | `rex-mcc.lua`, `panel.js`, `rex_mcc_block.lua`, `block-helper.js`, `install.js` |
-| sessions | block | `rex-sessions.lua`, `rex_sessions_block.lua`, `helper.js`, `reader.js`, `view.js`, `detail.js`, `text.js`, `install.js` |
+| sessions | block | `rex-sessions.lua`, `rex_sessions_block.lua`, `helper.js`, `reader.js`, `view.js`, `detail.js`, `text.js`, `width.js`, `install.js` |
 | sidebar | watcher | `rex-sidebar.lua`, `watcher.lua`, `lib.lua`, `install.js` |
 | themes | theme files | one Ghostty theme file per theme, `convert.js`, `install.js` (imports them with the app's `client.theme.import`; no `init.lua` lines) |
 
 - `rex-<name>.lua` is the file `init.lua` loads with `dofile`. It registers the extension's action.
 - `panel.js` is the program a panel extension runs in its pane.
-- sessions has no `panel.js`: Rex draws its block with `rex_sessions_block.lua`, and `helper.js` decides what it shows. `reader.js` reads the files, and `view.js` and `detail.js` hold the layout and make no Rex calls, so plain tests cover them.
+- sessions has no `panel.js`: Rex draws its block with `rex_sessions_block.lua`, and `helper.js` decides what it shows. `reader.js` reads the files, and `view.js` and `detail.js` hold the layout and make no Rex calls, so plain tests cover them. `width.js` keeps the panel's width, through the Rex calls `helper.js` gives it, so its tests make up a tab.
 - `watcher.lua` is the background script a watcher extension runs with `rex do`. `lib.lua` holds its logic that makes no `rex` calls.
 - `install.js` adds the extension to `init.lua`, or takes it out with `--remove`.
 - `test/` holds the `node --test` tests. Each folder also has a `README.md` and a `CHANGELOG.md`.

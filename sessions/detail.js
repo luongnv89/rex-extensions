@@ -137,11 +137,11 @@ function context(d, columns) {
   if (d.context) field(rows, "Last reply", `${count(d.context)} tokens of context`, columns);
   field(rows, "Skills", most(d.skills).map(([name, n]) => name + (n > 1 ? ` ×${n}` : "")).join(", ") || "none", columns);
   rows.push([]);
-  // The tools' names, how often each was used, and a bar for that. In a narrow block their
-  // label is above them, and a long name leaves room for the bar.
+  // The tools' names, how often each was used, and a bar for that, which a long name leaves room
+  // for. In a narrow block their label is above them.
   const tools = most(d.tools), top = tools[0]?.[1] ?? 1, before = narrow ? 4 : 17, number = narrow ? String(top).length + 2 : 7;
-  const widest = Math.max(4, ...tools.map(([name]) => Math.min(narrow ? columns - before - number - 9 : 40, width(name))));
-  const room = Math.max(0, Math.min(40, columns - widest - (narrow ? before + number + 2 : 14)));
+  const widest = Math.max(4, ...tools.map(([name]) => Math.min(narrow ? Infinity : 40, columns - before - number - 9, width(name))));
+  const room = Math.max(0, Math.min(40, columns - widest - before - number - 2));
   if (narrow && tools.length) rows.push([["  Tools", DIM]]);
   for (const [i, [name, n]] of tools.entries()) {
     rows.push([[padEnd(narrow || i ? "" : "  Tools", before), DIM], [padEnd(fit(clean(name), widest), widest)], [padStart(String(n), number) + " "], ["█".repeat(Math.max(1, Math.round((n / top) * room))), CYAN]]);
@@ -155,7 +155,11 @@ const STATES = { completed: ["✓", GREEN], running: ["●", CYAN], failed: ["�
 function tasks(d, columns) {
   if (!d.agents.length) return nothing(d.gone ? missing(d) : "It started no subagents.", columns);
   const cells = d.agents.map((a) => [clean(a.state) || "unknown", clean(a.type) || "–", model(clean(a.model) || null), a.start ? lasted((a.state === "running" ? Date.now() : a.end) - a.start) : "–", clean(a.description) || "–"]);
-  if (columns < NARROW) {
+  const head = ["STATE", "TYPE", "MODEL", "TIME", "DESCRIPTION"];
+  const sizes = head.map((h, i) => Math.min(24, Math.max(width(h), ...cells.map((c) => width(c[i])))));
+  // Without room for about 20 cells of the descriptions, they go above the rest.
+  const room = columns - 4 - sizes.slice(0, 4).reduce((sum, size) => sum + size + 2, 0);
+  if (columns < NARROW || room < Math.min(20, sizes[4])) {
     return cells.flatMap(([state, type, name, time, description]) => {
       const [mark, style] = STATES[state] ?? ["?", YELLOW];
       return [[],
@@ -163,8 +167,6 @@ function tasks(d, columns) {
         ...joined([state, type, name, time].filter((one) => one !== "–"), columns - 5).map((line) => [["    " + line, DIM]])];
     });
   }
-  const head = ["STATE", "TYPE", "MODEL", "TIME", "DESCRIPTION"];
-  const sizes = head.map((h, i) => Math.min(24, Math.max(width(h), ...cells.map((c) => width(c[i])))));
   const row = (c, mark, style) => [["  " + mark + " ", style], [padEnd(c[0], sizes[0] + 2), style], ...[1, 2, 3].map((i) => [padEnd(fit(c[i], sizes[i]), sizes[i] + 2), style === DIM ? DIM : ""]), [c[4], style === DIM ? DIM : BOLD]];
   return [[], row(head, " ", DIM), ...cells.map((c) => row(c, ...(STATES[c[0]] ?? ["?", YELLOW])))];
 }
