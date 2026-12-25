@@ -62,6 +62,12 @@ What shaped it, as of 1.1.0-preview.2:
 - Rex finds a plugin's module only through `package.path`, and its name can't hold a dash.
 - The Mac app's server has a short `PATH`, without `node` or even `rex`. The helper gets `rex.exec.login_path()`, and the block calls Rex's API itself.
 - In a block, `rex.session.*` and `rex.block(id)` work on the block's session; `rex.call` with a `session_id` fails, since its connection isn't attached. None of them works inside `pcall`, and a block can't call its own methods.
+- A block can open in a tab of its own: `session.new_window` takes a `layout` that holds it, and the layout's `options` reach the block as `self.options`.
+- `self:input{ title, text, placeholder }` asks for a line of text on the block's bottom row and returns it, or `nil` on Escape. The block's other callbacks wait until then.
+- `self:copy(text)` sends `clipboard_written`, as a terminal's own copy does, and the app puts the text on the clipboard.
+- Clicks and the wheel both reach `on.mouse`: `{ kind = "press", button, x, y }`, counted from 1, and `{ kind = "wheel", dy }`.
+- A command a plugin starts has `REX_BIN_DIR` and `REX_SERVER` in its environment, so it can run `"$REX_BIN_DIR/rex"` on the server that holds the block, for sessions other than the block's own too.
+- To see a block without the app, `rex capture -b BLOCK` prints what it draws and `rex send-key -b BLOCK KEY` presses a key in it.
 
 The full list of what each panel runs is in its README's "What it runs": [github](../github/README.md#what-it-runs), [mcc](../mcc/README.md#what-it-runs).
 
