@@ -65,7 +65,7 @@ Each extension's README explains every feature in full. This is the list.
 ### sessions: a project's Claude Code sessions in a side panel
 
 - **Every session** of the project, its subfolders and its worktrees, in the default profile and every mcc profile, including those whose transcript Claude Code has deleted. ([Use](sessions/README.md#use))
-- **Stats:** how many sessions there are, how many are live, what they cost by Claude Code's own estimate, and the pull requests they made. The numbers outlive the transcripts.
+- **Stats,** large at the top: how many sessions there are, how many have a full transcript or are live, what they cost by Claude Code's own estimate, and the pull requests they made. The numbers outlive the transcripts.
 - **Sort, filter and search** by column, profile, status, title, prompt, ID, branch or pull request, from the keyboard or by click. ([The list](sessions/README.md#the-list))
 - **Focus** a live session's pane, **Resume** or **Fork** an ended one next to your pane, under its own profile, copy its ID, or **Delete** it through mcc with a second press.
 - **Details** in six tabs: an overview, a timeline, your prompts, token and cache use, subagents and the raw records. ([The details](sessions/README.md#the-details))

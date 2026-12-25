@@ -3,8 +3,13 @@
 Every Claude Code session of the project you're in, from every [mcc](https://github.com/luongnv89/mcc) profile, in a side panel: what each one did, what it cost, and a button to go back to it.
 
 ```
- api  144 sessions        r Refresh
- 28 full · 1 live · ~$455 · 25 PRs
+ api                      r Refresh
+ ▄▄  ▄ ▄ ▄ ▄    ~$▄ ▄ ▄▄▄ ▄▄▄
+  █  █▄█ █▄█      █▄█ █▄▄ █▄▄
+ ▄█▄   █   █        █ ▄▄█ ▄▄█
+ sessions       cost
+ 28 full · 1 live · 25 PRs
+────────────────────────────────────
  / Search   p Profile: all
  t Status: all   s Sort: time ↓
  TIME↓ PROFILE TITLE DURATION COST
@@ -48,7 +53,7 @@ The project is the git repo the pane's folder is in, with its subfolders and all
 
 ### The list
 
-The first line counts the project's sessions, those with a full transcript, the live ones, their cost and the pull requests they made. Each session has its title and a button, and below them when it was last active, its duration, cost and profile.
+It opens with the project's numbers: its sessions, those with a full transcript, the live ones, their cost and the pull requests they made. From 24 rows on they are drawn large: all five side by side when the panel is wide enough, else the sessions and, if it fits, the cost, with the rest as text below. A shorter panel has them as bold text at the top, and more room for the list. Each session has its title and a button, and below them when it was last active, its duration, cost and profile.
 
 - **Live** sessions have a green `●`. Their button, **Focus**, goes to the pane they run in.
 - **Ended** ones have **Resume**, which opens the session under its own profile, in a split to the right of the pane you opened the panel from. When that pane is gone, it's another terminal of the tab, and with none left, the session opens to the left of the panel.
@@ -78,7 +83,7 @@ Everything also works by click: a column's name sorts by it, and a session opens
 
 | Tab | Shows |
 | --- | --- |
-| Overview | ID, profile, status, times, models, effort, cost, tokens, lines changed, branches, pull requests, files and their sizes |
+| Overview | Its duration and cost, large as in the list from 24 rows on, then ID, profile, status, times, models, effort, cost, tokens, lines changed, branches, pull requests, files and their sizes |
 | Trace | A timeline of prompts, replies, tool calls and how long they took, errors, and the time each turn took |
 | Prompt | Every prompt you typed, and Claude Code's recaps |
 | Context | Tokens, cache use and cost of each model, the size of the context, and the skills and tools used |
