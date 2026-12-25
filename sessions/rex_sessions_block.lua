@@ -163,7 +163,7 @@ end
 -- The styles of view.js's SGR codes.
 local FIELDS = {
   ["1"] = { "bold", true }, ["7"] = { "reverse", true },
-  ["31"] = { "fg", "red" }, ["32"] = { "fg", "green" }, ["33"] = { "fg", "yellow" },
+  ["31"] = { "fg", "red" }, ["32"] = { "fg", "green" }, ["33"] = { "fg", "yellow" }, ["34"] = { "fg", "blue" },
   ["35"] = { "fg", "magenta" }, ["36"] = { "fg", "cyan" }, ["90"] = { "fg", "bright_black" },
 }
 local styles = {}

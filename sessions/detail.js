@@ -40,8 +40,8 @@ const sum = (usage, key) => Object.values(usage).reduce((n, u) => n + u[key], 0)
 function headline(d, columns) {
   const of = (n, one, short = one) => n > 0 && { value: n.toLocaleString("en-US"), label: n === 1 ? one : one + "s", short: n === 1 ? short : short + "s" };
   return band([
-    d.duration !== null && { value: lasted(d.duration), label: "duration", main: true },
-    d.cost !== null && { value: "~" + dollars(d.cost, d.partial), label: "cost", main: true },
+    d.duration !== null && { value: lasted(d.duration), label: "duration" },
+    d.cost !== null && { value: "~" + dollars(d.cost, d.partial), label: "cost" },
     of(d.turns, "turn"), of(d.prompts.length, "prompt"), of(d.prs.length, "pull request", "PR"),
   ].filter(Boolean), columns) ?? [];
 }
