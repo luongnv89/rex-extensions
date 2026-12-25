@@ -1,17 +1,25 @@
 # Claude Code sessions for Rex
 
-Every Claude Code session of the project you're in, from every [mcc](https://github.com/luongnv89/mcc) profile, in a tab of its own: what each one did, what it cost, and a button to go back to it.
+Every Claude Code session of the project you're in, from every [mcc](https://github.com/luongnv89/mcc) profile, in a side panel: what each one did, what it cost, and a button to go back to it.
 
 ```
- api  144 sessions · 28 full transcripts · 1 live · ~$455 · 25 pull requests                               r Refresh
- / Search   p Profile: all   t Status: all   s Sort: time ↓
-   TIME↓         PROFILE   TITLE                                                DURATION      COST
-›● now           work      Upgrade the database driver                               22m         –  [Focus]
-   Dec 23 22:26  work      Review pull request 148                                  6h08    $31.32  [Resume]
-   Dec 23 15:53  personal  Fix the login redirect                                   2h11    $36.88  [Resume]
-   Nov 24 16:40  default   /release 0.3                                              28m         –  prompts only
+ api  144 sessions        r Refresh
+ 28 full · 1 live · ~$455 · 25 PRs
+ / Search   p Profile: all
+ t Status: all   s Sort: time ↓
+ TIME↓ PROFILE TITLE DURATION COST
+›● Upgrade the database dr… [Focus]
+   now            22m       –  work
+   Review pull request 148 [Resume]
+   Dec 23 22:26  6h08  $31.32  work
+   Fix the login redirect  [Resume]
+   Dec 23 15:53  2h11  $36.88  home
+   /release 0.3        prompts only
+   Nov 24 16:40   28m       –  home
 
- enter Details   space Focus   c Copy ID   q Close
+                         1–4 of 144
+ enter Details   space Focus
+ c Copy ID   q Close
 ```
 
 ## Install
@@ -32,16 +40,18 @@ The key is `cmd+shift+o`, or the first free one of `cmd+alt+o`, `ctrl+shift+o`, 
 
 ## Use
 
-Press the key in a pane of your project, pick **Claude Code Sessions** in the command palette, or run `rex do claude_sessions`. A tab named Sessions opens. In that tab the key closes it, and in another tab of the project it takes you back to it.
+Press the key in a pane of your project, pick **Claude Code Sessions** in the command palette, or run `rex do claude_sessions`. The panel opens on the right of the tab, 36 columns wide: about the width of Rex's sidebar. It takes at most half the tab. Press the key again in that tab, from any pane, to close it. Each tab has a panel of its own.
+
+Drag the border on its left to make it wider or narrower: the panel keeps that width from then on, also when a pane opens or closes in the tab and Rex evens out the tab's splits, and when you open it again, after Rex restarts too. Resizing Rex's window doesn't change the width it keeps. When a pane someone else opened or closed left the border where it was, the panel can take half a minute to notice, and it undoes a drag made before that once.
 
 The project is the git repo the pane's folder is in, with its subfolders and all its worktrees. Outside git, it's that folder and what is below it.
 
 ### The list
 
-The first line counts the project's sessions, those with a full transcript, the live ones, their cost and the pull requests they made. Each row is a session: when it was last active, its profile, title, duration, cost and a button.
+The first line counts the project's sessions, those with a full transcript, the live ones, their cost and the pull requests they made. Each session has its title and a button, and below them when it was last active, its duration, cost and profile.
 
 - **Live** sessions have a green `●`. Their button, **Focus**, goes to the pane they run in.
-- **Ended** ones have **Resume**, which opens the session in a split under its own profile.
+- **Ended** ones have **Resume**, which opens the session under its own profile, in a split to the right of the pane you opened the panel from. When that pane is gone, it's another terminal of the tab, and with none left, the session opens to the left of the panel.
 - **prompts only** marks a session whose transcript Claude Code has deleted, which it does after 30 days unless you change `cleanupPeriodDays`. Its prompts are still known, and so are its numbers if the list was open while the transcript was there.
 - **can't be read** marks one whose transcript is there, but belongs to another user or has permissions that keep you out.
 
@@ -60,11 +70,11 @@ The first line counts the project's sessions, those with a full transcript, the 
 | `r` | Read the sessions again. They're also read again every 30 seconds |
 | `q` | Close |
 
-Everything also works by click: a column's name sorts by it, and a row opens its details. A narrow tab leaves out the cost first, then the duration and the profile.
+Everything also works by click: a column's name sorts by it, and a session opens its details. From 60 columns on, the list is a table with a row for each session. It leaves out the cost first, then the duration and the profile, when there's no room for them.
 
 ### The details
 
-`enter` or a click on a row opens the session in six tabs. `1` to `6`, `tab` or `←` `→` change tab, and `esc` goes back to the list.
+`enter` or a click on a session opens it in six tabs. `1` to `6`, `tab` or `←` `→` change tab, and `esc` goes back to the list.
 
 | Tab | Shows |
 | --- | --- |
@@ -83,7 +93,7 @@ Everything also works by click: a column's name sorts by it, and a row opens its
 
 ### Delete
 
-Delete runs `mcc transcripts clean` on that one session, which removes its transcript, subagents, tool outputs, undo snapshots and task list for good. A session that profiles share (`mcc share`) goes for all of them. mcc keeps a session that is running or was active in the last hour, and the tab then says so. Claude Code's prompt history keeps the prompts, so the row stays, as **prompts only**.
+Delete runs `mcc transcripts clean` on that one session, which removes its transcript, subagents, tool outputs, undo snapshots and task list for good. A session that profiles share (`mcc share`) goes for all of them. mcc keeps a session that is running or was active in the last hour, and the panel then says so. Claude Code's prompt history keeps the prompts, so the session stays in the list, as **prompts only**.
 
 ## Needs
 
@@ -96,10 +106,11 @@ It covers Claude Code sessions on the machine Rex's server runs on, not other ag
 
 ## What it runs
 
-- `node helper.js`, one for all open tabs, for as long as one is open.
+- `node helper.js`, one for all open panels, for as long as one is open.
 - Each time it reads the sessions: `git worktree list --porcelain` in the project, and `ps` to check which sessions still run.
 - **Focus:** `ps` for the pane the session was started in and, when it doesn't say, `rex api call` to ask each terminal which program it runs. Then `rex focus`, and `rex do session.select` when the pane is in another Rex session.
-- **Resume and Fork:** `rex split` with `mcc run --profile NAME -- --resume ID`, and `--fork-session` for a fork. Without mcc, it runs `claude --resume ID`.
+- **The panel's width:** `rex api call` with `session.view` to read the tab's panes and borders, `block.method` `size` for the columns of the pane beside it, and `session.resize_pane` to set the width. It fits the width when the panel opens and when the panes of its tab change, and looks at the tab after each resize, after Resume and Fork, and every 30 seconds.
+- **Resume and Fork:** `rex api call` with `session.view` to find the pane to split. Then `rex split` with `mcc run --profile NAME -- --resume ID`, and `--fork-session` for a fork. Without mcc, it runs `claude --resume ID`.
 - **Delete:** `mcc transcripts clean --session ID --account NAME --yes`, after the second press.
 - `install.js` runs `rex config check`, `rex config reload` and `rex do`.
 
@@ -107,20 +118,20 @@ It sends nothing over the network. Claude Code does, once you resume a session.
 
 **It reads,** in `~/.claude` and each mcc profile's folder: `projects/` (the transcripts and their subagents), `history.jsonl` (your prompts) and `sessions/` (what runs now). From `~/.mcc/config.toml` it takes each profile's name and folder.
 
-**It writes** a small file for each session of a project you opened, in `~/.local/state/rex-sessions/summaries/`, or below `$XDG_STATE_HOME` when that's set. It holds what the list shows, such as the title, first prompt, cost and pull requests, so that the numbers outlive the transcript. In `projects/` beside it, it keeps the paths of a project's worktrees, so that the sessions of one you removed still count. Only you can read them, and you can delete the folder at any time. Rex keeps the tab's sort, filters and search with the tab.
+**It writes** a small file for each session of a project you opened, in `~/.local/state/rex-sessions/summaries/`, or below `$XDG_STATE_HOME` when that's set. It holds what the list shows, such as the title, first prompt, cost and pull requests, so that the numbers outlive the transcript. In `projects/` beside it, it keeps the paths of a project's worktrees, so that the sessions of one you removed still count. In `width`, also beside it, it keeps the width in columns you last dragged the panel to: delete it to go back to 36. Only you can read them, and you can delete the folder at any time. Rex keeps the panel's sort, filters and search with the panel.
 
 ## Limits
 
 - A session that ran in a worktree outside the project's folder, removed before you first opened the list, isn't found.
 - Transcripts Claude Code deleted before you first opened the list left only their prompts.
-- Focus can't reach a session that runs outside Rex, such as in the Claude app. When its pane is in another Rex session, the Rex app switches to it only if it allows Remote Control; otherwise the tab names the session to switch to.
+- Focus can't reach a session that runs outside Rex, such as in the Claude app. When its pane is in another Rex session, the Rex app switches to it only if it allows Remote Control; otherwise the panel names the session to switch to.
 - Resume needs the folder the session ran in.
 
 ## Troubleshooting
 
 - **`rex-sessions: this session's Rex server doesn't have its block`.** The server is older than 1.1, or its `init.lua` doesn't load the extension. `rex version` shows the version, and `rex server status` lists the plugins that run. After installing, run `rex config reload`.
 - **`rex-sessions: its plugin isn't running`.** `rex server status` says why, and `rex server logs` more.
-- **`can't run node` in the tab.** `node` isn't on the `PATH` of your login shell. Fix that, then press `r`.
+- **`can't run node` in the panel.** `node` isn't on the `PATH` of your login shell. Fix that, then press `r`.
 - **`rex-sessions: can't tell which folder this tab is in`.** The tab has no terminal. Focus one in your project first.
 - **A profile shows its folder's name.** mcc's `config.toml` doesn't have it. `mcc list` shows the ones it knows.
 - **`Not removed: can't tell where the lines of rex-sessions in FILE start and end`.** One of its lines shares a line or a statement with code of yours. Nothing was changed: take the lines out by hand, starting at the line it names.
@@ -132,4 +143,4 @@ node ~/.config/rex/rex-extensions/sessions/install.js --remove
 rm -rf ~/.local/state/rex-sessions
 ```
 
-The first line takes the extension out of `init.lua`, and the second deletes the summaries it kept.
+The first line takes the extension out of `init.lua`, and the second deletes the summaries and the width it kept.
