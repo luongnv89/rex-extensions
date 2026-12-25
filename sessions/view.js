@@ -14,7 +14,8 @@
 // are those rex_sessions_block.lua knows.
 const { stats, plain } = require("./reader.js");
 const { TABS, some } = require("./detail.js");
-const { NARROW, width, fit, wrap, clip, joined, padEnd, padStart, clock, when, lasted, dollars } = require("./text.js");
+const { band, small } = require("./figures.js");
+const { NARROW, width, fit, wrap, clip, padEnd, padStart, clock, when, lasted, dollars } = require("./text.js");
 
 const BOLD = "1", REVERSE = "7", DIM = "90", RED = "31", GREEN = "32", YELLOW = "33", CYAN = "36";
 // How long Delete waits for its second press, and how long a note stays. A second press
@@ -23,6 +24,11 @@ const BOLD = "1", REVERSE = "7", DIM = "90", RED = "31", GREEN = "32", YELLOW = 
 const ARMED_MS = 8000, NOTE_MS = 8000, SURE_MS = 1000;
 // What Delete says in between: before the second press counts, and after.
 const ASK = "Delete for good?", SURE = " x again deletes";
+
+// From this many rows on, a block has room for large figures and still for a few sessions below.
+const TALL = 24;
+// The most rows a note takes.
+const NOTE_ROWS = 3;
 
 // One row, filled from the left. A piece can have something a click on it does.
 class Row {
@@ -273,10 +279,10 @@ class View {
 
   // The rows of the tab, built again only when what they show changed.
   body() {
-    const d = this.detail, made = this.made;
-    if (made && made.data === d.data && made.tab === d.tab && made.page === d.page && made.columns === this.columns) return made.rows;
-    const rows = d.data ? TABS[d.tab][1](d.data, this.columns, d.page) : [[], [["  Reading…", DIM]]];
-    this.made = { data: d.data, tab: d.tab, page: d.page, columns: this.columns, rows };
+    const d = this.detail, made = this.made, tall = this.rows >= TALL;
+    if (made && made.data === d.data && made.tab === d.tab && made.page === d.page && made.columns === this.columns && made.tall === tall) return made.rows;
+    const rows = d.data ? TABS[d.tab][1](d.data, this.columns, d.page, tall) : [[], [["  Reading…", DIM]]];
+    this.made = { data: d.data, tab: d.tab, page: d.page, columns: this.columns, tall, rows };
     return rows;
   }
 
@@ -447,21 +453,32 @@ class View {
     return rows;
   }
 
-  statsRows() {
+  rule() { return this.row().add("─".repeat(this.columns), DIM); }
+
+  // The project's name and its numbers: { first, more, figures }, with `figures` the rows of the
+  // large ones, which can't lose one, or none when there are more than `most`.
+  statsRows(most) {
     const right = this.reading ? [["Reading… ", DIM]] : [["r Refresh ", CYAN, () => this.refresh()]];
-    if (!this.scan) return [this.ends([[" Claude Code sessions", BOLD]], right)];
-    const n = stats(this.scan.sessions);
-    const long = [some(n.sessions, "session"), some(n.full, "full transcript"), `${n.live} live`, n.cost === null ? null : `~${dollars(n.cost)}`, some(n.prs, "pull request")].filter(Boolean);
-    const short = [some(n.sessions, "session"), `${n.full} full`, `${n.live} live`, n.cost === null ? null : `~${dollars(n.cost)}`, some(n.prs, "PR")].filter(Boolean);
-    const name = " " + this.scan.project.name + "  ";
+    if (!this.scan) return { first: [this.ends([[" Claude Code sessions", BOLD]], right)], more: [], figures: [] };
+    const n = stats(this.scan.sessions), number = (value) => value.toLocaleString("en-US"), s = (value) => (value === 1 ? "" : "s");
+    const all = [
+      { value: number(n.sessions), label: "session" + s(n.sessions), main: true },
+      { value: number(n.full), label: "full transcript" + s(n.full), short: "full" },
+      { value: number(n.live), label: "live", style: n.live ? GREEN : undefined },
+      n.cost !== null && { value: "~" + dollars(n.cost), label: "cost", bare: true, main: true },
+      { value: number(n.prs), label: "pull request" + s(n.prs), short: "PR" + s(n.prs) },
+    ].filter(Boolean);
+    const name = " " + this.scan.project.name + "  ", large = this.rows >= TALL && band(all, this.columns);
+    if (large && large.length <= most) return { first: [this.ends([[name, BOLD]], right)], more: [], figures: large.map((pieces) => this.pieces(pieces)) };
     // Beside Refresh, also while "Reading…" stands there: reading again moves no row.
     const room = this.columns - width("r Refresh ") - 1 - width(name);
-    if (width(long.join(" · ")) <= room) return [this.ends([[name, BOLD], [long.join(" · ")]], right)];
+    const long = small(all.map((f) => ({ ...f, short: f.label })), room);
     // What doesn't fit beside the name goes below it: no number is cut.
-    let beside = short.length;
-    while (beside && width(short.slice(0, beside).join(" · ")) > room) beside--;
-    return [this.ends([[name, BOLD], [short.slice(0, beside).join(" · ")]], right), ...joined(short.slice(beside), this.columns - 1).map((line) => this.row().add(" " + line))];
+    const [beside, ...below] = long.length === 1 ? long : small(all, this.columns - 1, room);
+    return { first: [this.ends([[name, BOLD], ...beside], right)], more: below.map((pieces) => this.pieces([[" "], ...pieces])), figures: [] };
   }
+
+  pieces(all) { const line = this.row(); for (const piece of all) line.add(...piece); return line; }
 
   filterRows() {
     const item = (key, text, on, act) => [[" "], [key, CYAN, act], [" " + text + " ", on ? BOLD : "", act], [" "]];
@@ -555,9 +572,13 @@ class View {
 
   // What is above and below the list. `place` says which part of it shows.
   aroundList(place = "") {
-    const [stats, ...more] = this.statsRows(), filters = this.filterRows(), head = [this.headRow()], note = this.noteRows(place);
-    const keys = this.keysRows(this.selected(), [["enter", "Details", () => this.open(this.selected())]]), first = [stats];
-    return this.around({ above: [first, more, filters, head], below: [note, keys], spare: [head, more, filters, note, keys, first], least: this.per });
+    const filters = this.filterRows(), head = [this.headRow()], note = this.noteRows(place);
+    const keys = this.keysRows(this.selected(), [["enter", "Details", () => this.open(this.selected())]]);
+    // Large figures only where all else fits below them, the longest note too: then neither a note
+    // nor the selection changes what is above the list. The two rows are the name and the rule.
+    const { first, more, figures } = this.statsRows(this.rows - 2 - filters.length - head.length - NOTE_ROWS - keys.length - this.per);
+    const rule = figures.length ? [this.rule()] : [];
+    return this.around({ above: [first, figures, more, rule, filters, head], below: [note, keys], spare: [rule, head, more, filters, note, keys, first], least: this.per });
   }
 
   listRows() {
@@ -583,7 +604,7 @@ class View {
     const title = this.narrow && s ? clip(plain(nameOf(s)), this.columns - 2, 2).map((line) => this.row().add(" " + line, BOLD)) : [];
     const first = [this.ends(this.narrow ? [back] : [back, [" " + (s ? nameOf(s) : ""), BOLD]], state)];
     const tabs = this.flow(TABS.map(([name], i) => [[` ${i + 1} ${name} `, i === d.tab ? REVERSE : "", () => this.goTo(i)]]));
-    const rule = [this.row().add("─".repeat(this.columns), DIM)], note = this.noteRows(place);
+    const rule = [this.rule()], note = this.noteRows(place);
     const more = [];
     if (this.paged && d.page.page > 0) more.push(["p", "Previous", () => this.turn(d.page.page - 1)]);
     if (this.paged && d.page.page < d.page.pages - 1) more.push(["n", "Next", () => this.turn(d.page.page + 1)]);
@@ -613,7 +634,7 @@ class View {
   // one or the other, and what was said takes up to three rows.
   noteRows(place) {
     const { text, style } = this.said ?? {};
-    if (text && (this.narrow || width(plain(text)) + width(place) + 3 > this.columns)) return clip(plain(text), this.columns - 2, 3).map((line) => this.row().add(" " + line, style));
+    if (text && (this.narrow || width(plain(text)) + width(place) + 3 > this.columns)) return clip(plain(text), this.columns - 2, NOTE_ROWS).map((line) => this.row().add(" " + line, style));
     return [this.ends(text ? [[" " + text, style]] : [], place ? [[place + " ", DIM]] : [])];
   }
 

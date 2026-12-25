@@ -4,6 +4,7 @@
 // a narrow block they stack what is side by side in a wide one.
 const { NARROW, width, fit, fitEnd, wrap, clip, joined, padEnd, padStart, clock, when, lasted, dollars, count, bytes } = require("./text.js");
 const { plain, clean, home } = require("./reader.js");
+const { band } = require("./figures.js");
 
 const BOLD = "1", DIM = "90", RED = "31", GREEN = "32", YELLOW = "33", MAGENTA = "35", CYAN = "36";
 
@@ -35,8 +36,18 @@ function field(rows, label, text, columns, style = "") {
 
 const sum = (usage, key) => Object.values(usage).reduce((n, u) => n + u[key], 0);
 
-function overview(d, columns) {
-  const rows = [[]];
+// What a session comes to, as the list's numbers are drawn, or no rows without a duration or a cost.
+function headline(d, columns) {
+  const of = (n, one, short = one) => n > 0 && { value: n.toLocaleString("en-US"), label: n === 1 ? one : one + "s", short: n === 1 ? short : short + "s" };
+  return band([
+    d.duration !== null && { value: lasted(d.duration), label: "duration", main: true },
+    d.cost !== null && { value: "~" + dollars(d.cost, d.partial), label: "cost", main: true },
+    of(d.turns, "turn"), of(d.prompts.length, "prompt"), of(d.prs.length, "pull request", "PR"),
+  ].filter(Boolean), columns) ?? [];
+}
+
+function overview(d, columns, page, tall) {
+  const rows = [...(tall ? headline(d, columns) : []), []];
   const add = (label, text, style) => field(rows, label, text, columns, style);
   if (d.gone) rows.push(...told(missing(d), columns, YELLOW), []);
   add("Title", d.title ?? d.firstPrompt);
