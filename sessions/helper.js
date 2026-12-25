@@ -7,8 +7,8 @@
 //   { id, type: "close" }
 //   { id, type: "resize", columns, rows } | { id, type: "key", key } | { id, type: "click", x, y }
 //   { id, type: "wheel", dy } | { id, type: "answer", text } | { id, type: "refresh" }
-// To the block on stdout: { id, lines, state }, { id, roots } for the project's folders,
-// { id, ask } for a prompt, { id, copy } for the clipboard and { id, quit: true }.
+// To the block on stdout: { id, lines, state }, { id, ask } for a prompt, { id, copy } for the
+// clipboard and { id, quit: true }.
 // When stdin ends, so does it.
 "use strict";
 const { execFile } = require("node:child_process");
@@ -17,8 +17,10 @@ const path = require("node:path");
 const readline = require("node:readline");
 const reader = require("./reader.js");
 const { View, nameOf, RED, GREEN, YELLOW } = require("./view.js");
+const { Width } = require("./width.js");
 
-// How often the sessions are read again by themselves: only what changed is.
+// How often the sessions are read again by themselves, only what changed, and the panes of the
+// panel's tab looked at.
 const EVERY_MS = 30000;
 // Rex starts it with the folder of its own command, which can be missing from PATH.
 const REX = process.env.REX_SESSIONS_REX || (process.env.REX_BIN_DIR ? path.join(process.env.REX_BIN_DIR, "rex") : "rex");
@@ -116,12 +118,14 @@ class Block {
       page: (s, n) => this.guard(async () => this.view.setPage(s.key, n, await reader.records(s.file, n).catch((e) => ({ error: e.message })))),
       quit: () => this.say({ quit: true }),
     }, { columns, rows, state });
-    this.timer = setInterval(() => this.refresh(false, false), EVERY_MS);
+    this.width = new Width({ api, block: id, columns: () => this.view.columns });
+    this.timer = setInterval(() => { this.refresh(false, false); this.width.look(); }, EVERY_MS);
     this.draw();
     this.refresh();
+    this.width.resized();
   }
 
-  close() { this.closed = true; clearInterval(this.timer); clearTimeout(this.soon); }
+  close() { this.closed = true; this.width.close(); clearInterval(this.timer); clearTimeout(this.soon); }
   say(message) { if (!this.closed) say({ id: this.id, ...message }); }
 
   // Sends the frame, once for everything that changed in one go and only when it's another.
@@ -156,7 +160,6 @@ class Block {
     await this.guard(async () => {
       const scan = await reader.scan(this.folder);
       if (this.closed) return;
-      this.say({ roots: scan.project.roots });
       this.view.setScan(scan);
     });
     this.reading = false;
@@ -215,6 +218,7 @@ class Block {
     const r = await run(REX, ["split", "-s", this.id, "-b", this.id, "--split=right", "-c", s.folder, "--json", "--", ...resumeCommand(s, fork)]);
     if (!r.ok) { this.view.note("Can't open a split: " + why(r, "rex"), RED); return 0; }
     this.view.note(`${fork ? "Forked" : "Resumed"} under ${s.profile}, in the split on the right.`, GREEN);
+    this.width.split();
     // Claude Code needs a moment to say it runs.
     this.soon = setTimeout(() => this.refresh(false), 4000);
     return fork ? FORKED_MS : RESUMED_MS;
@@ -249,7 +253,7 @@ function receive(m) {
   block.guard(() => {
     switch (m.type) {
       case "close": blocks.delete(m.id); return block.close();
-      case "resize": return view.resize(m.columns, m.rows);
+      case "resize": block.width.resized(); return view.resize(m.columns, m.rows);
       case "key": return view.key(m.key);
       case "click": return view.click(m.x, m.y);
       case "wheel": return view.wheel(m.dy);
