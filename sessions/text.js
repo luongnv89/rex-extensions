@@ -68,6 +68,19 @@ function fit(text, max) {
   return out + "…";
 }
 
+// The same, with the start dropped instead of the end.
+function fitEnd(text, max) {
+  if (max <= 0) return "";
+  if (width(text) <= max) return text;
+  let out = "", w = 0;
+  for (const [ch, size] of [...cells(text)].reverse()) {
+    if (w + size > max - 1) break;
+    out = ch + out;
+    w += size;
+  }
+  return "…" + out;
+}
+
 const padEnd = (text, w) => text + " ".repeat(Math.max(0, w - width(text)));
 const padStart = (text, w) => " ".repeat(Math.max(0, w - width(text))) + text;
 
@@ -160,4 +173,4 @@ function bytes(n) {
   return (n / 1000).toFixed(1) + " GB";
 }
 
-module.exports = { NARROW, width, fit, wrap, clip, joined, padEnd, padStart, clock, when, lasted, dollars, count, bytes };
+module.exports = { NARROW, width, fit, fitEnd, wrap, clip, joined, padEnd, padStart, clock, when, lasted, dollars, count, bytes };

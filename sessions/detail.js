@@ -2,7 +2,7 @@
 // The tabs of the detail view: each turns what reader.js knows of a session into rows, as
 // view.js draws them. A row is a list of pieces, [text, SGR codes], cut to the width there. In
 // a narrow block they stack what is side by side in a wide one.
-const { NARROW, width, fit, wrap, clip, joined, padEnd, padStart, clock, when, lasted, dollars, count, bytes } = require("./text.js");
+const { NARROW, width, fit, fitEnd, wrap, clip, joined, padEnd, padStart, clock, when, lasted, dollars, count, bytes } = require("./text.js");
 const { plain, clean, home } = require("./reader.js");
 
 const BOLD = "1", DIM = "90", RED = "31", GREEN = "32", YELLOW = "33", MAGENTA = "35", CYAN = "36";
@@ -68,6 +68,18 @@ function overview(d, columns) {
   return rows;
 }
 
+// A tool's name in `room` cells. The tools of an MCP server differ only at the end of theirs.
+const called = (name, room) => (name.startsWith("mcp__") ? fitEnd : fit)(name, room);
+
+// What a tool was given, on up to two rows of `max` cells. A path that's longer loses its start:
+// its end is what tells two files of a folder apart.
+function given(text, max, isPath) {
+  if (!isPath) return clip(text, max, 2);
+  let size = 2 * max, rows;
+  do rows = wrap(fitEnd(text, size--), max); while (rows.length > 2);
+  return rows;
+}
+
 function trace(d, columns) {
   if (!d.trace.length) return nothing("Nothing happened in it yet.", columns);
   const rows = [], narrow = columns < NARROW;
@@ -82,16 +94,25 @@ function trace(d, columns) {
       .forEach((line, i) => rows.push([i ? [" ".repeat(10)] : time, [(i ? " " : mark) + " " + line, style]]));
     if (e.kind === "prompt") say("❯", e.text, "1;36");
     if (e.kind === "reply") say(" ", e.text);
-    if (e.kind === "error") say("✗", (e.name ? clean(e.name) + ": " : "") + (e.text || "failed"), RED);
+    if (e.kind === "error") say("✗", (e.name ? (narrow ? called(clean(e.name), columns - 14) : clean(e.name)) + ": " : "") + (e.text || "failed"), RED);
     if (e.kind === "turn") rows.push([time, ["⏱ turn of " + lasted(e.ms), DIM]]);
     if (e.kind === "recap") say("※", e.text, MAGENTA);
     if (e.kind === "compact") rows.push([time, ["≡ context compacted", YELLOW]]);
     if (e.kind === "tool") {
       // How long it took, at the end of the row, when it was a second or more.
-      const took = e.ms >= 1000 ? " " + lasted(e.ms) + " " : "";
-      const short = "  " + fit(clean(e.name) || "?", 14), name = narrow ? short + " " : padEnd(short, 17);
-      const room = Math.max(0, columns - width(time[0]) - width(name) - width(took));
-      rows.push([time, [name, GREEN], [padEnd(fit(near(e.text), room), room), DIM], [took, YELLOW]]);
+      const took = e.ms >= 1000 ? " " + lasted(e.ms) + " " : "", tool = clean(e.name) || "?";
+      if (!narrow) {
+        const name = padEnd("  " + fit(tool, 14), 17), room = Math.max(0, columns - width(time[0]) - width(name) - width(took));
+        rows.push([time, [name, GREEN], [padEnd(fit(near(e.text), room), room), DIM], [took, YELLOW]]);
+        continue;
+      }
+      // In a narrow block, what it was given goes below its name when it doesn't fit beside it,
+      // and so does how long it took when that leaves too little of the name.
+      const all = Math.max(2, columns - 12), text = plain(near(e.text)), tight = all - width(took) < Math.min(12, width(tool)), end = tight ? "" : took;
+      const name = called(tool, all - width(end)), room = Math.max(0, all - width(name) - width(end)), beside = width(text) < room;
+      rows.push([time, ["  " + name, GREEN], [padEnd(beside ? " " + text : "", room), DIM], [end, YELLOW]]);
+      if (!beside && text) for (const line of given(text, all, /^(Read|Edit|MultiEdit|Write|NotebookEdit)$/.test(tool) || /^\/\S*$/.test(e.text))) rows.push([[" ".repeat(12) + line, DIM]]);
+      if (tight && took) rows.push([[" ".repeat(11) + took, YELLOW]]);
     }
   }
   return rows;

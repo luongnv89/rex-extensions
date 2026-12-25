@@ -659,6 +659,44 @@ test("in a panel each tool of an MCP server shows its whole name, with its count
   }
 });
 
+test("in a panel a tool call of the trace shows which tool it was, and what for", () => {
+  const at = { at: T, kind: "tool", ms: 20 }, chrome = "mcp__claude-in-chrome__";
+  const trace = [
+    { ...at, name: "Read", text: "/work/app/sessions/test/view.test.js", ms: 2000 }, { ...at, name: "Read", text: "/work/app/sessions/test/helper.test.js" },
+    { ...at, name: "Edit", text: "/work/other/a very/long folder name/with/many/parts/in/it/and/then/some/reader.js", ms: 3720000 },
+    { ...at, name: chrome + "navigate", text: "https://a.io/b", ms: 3000 }, { ...at, name: chrome + "tabs_context_mcp", text: "" },
+    { ...at, name: "Bash", text: "node --test sessions/test/view.test.js | grep -v something" }, { ...at, name: "Bash", text: "List" },
+    { ...at, kind: "error", name: chrome + "tabs_context_mcp", text: "No tab is open" },
+  ];
+  const rows = (columns) => {
+    const b = open([session(2)], { columns, rows: 80 });
+    b.keys("enter");
+    b.view.setDetail("k2", read(session(2), { trace }));
+    b.keys("2");
+    fits(b, { columns, rows: 80 }, "the trace at " + columns);
+    const lines = b.lines().map((l) => l.trimEnd()), from = lines.findIndex((l) => l.includes("Fri Jan 02 2026")) + 1;
+    return lines.slice(from, lines.indexOf("", from));
+  };
+  assert.deepEqual(rows(36), [
+    " 10:00:05   Read                 2s", "            sessions/test/view.test.", "            js",
+    " 10:00:05   Read", "            sessions/test/helper.tes", "            t.js",
+    " 10:00:05   Edit               1h02", "            …e/with/many/parts/in/it", "            /and/then/some/reader.js",
+    " 10:00:05   …in-chrome__navigate 3s", "            https://a.io/b",
+    " 10:00:05   …hrome__tabs_context_mcp",
+    " 10:00:05   Bash", "            node --test", "            sessions/test/view.test…",
+    " 10:00:05   Bash List",
+    " 10:00:05 ✗ …ome__tabs_context_mcp:", "            No tab is open",
+  ]);
+  for (let columns = 20; columns < 60; columns++) {
+    // Each call as one text, from the row with its time to the next.
+    const calls = rows(columns).join("\n").split(/^ 10:00:05 /m).slice(1).map((call) => call.replace(/\s+/g, ""));
+    const wanted = [/^Read.*view\.test\.js/, /^Read.*helper\.test\.js$/, /^Edit.*reader\.js/, /avigate.*https:\/\//, /ext_mcp$/, /^Bashnode--/, /^BashList$/, /^✗.*t_mcp:No/];
+    assert.equal(calls.length, wanted.length);
+    wanted.forEach((want, i) => assert.match(calls[i], want, "at " + columns));
+    [[0, "2s"], [2, "1h02"], [3, "3s"]].forEach(([i, took]) => assert.ok(calls[i].includes(took), took + " at " + columns));
+  }
+});
+
 test("a block of any size is drawn, and one that can't be says so", () => {
   for (let columns = 1; columns <= 62; columns++) {
     for (const rows of [1, 2, 3, 5, 8, 12, 45]) {
@@ -726,6 +764,7 @@ test("short forms", () => {
   assert.deepEqual([text.when(noon, noon), text.when(noon, new Date(2027, 1, 1).getTime()), text.when(null)], ["Jan  5 09:07", "2026-01-05", "–"]);
   assert.deepEqual(text.wrap("one two three\n\nabcdefghijkl 日本語", 8), ["one two", "three", "", "abcdefgh", "ijkl", "日本語"]);
   assert.equal(text.fit("日本語", 4), "日…");
+  assert.deepEqual([4, 6, 1, 0].map((max) => text.fitEnd("日本語", max)), ["…語", "日本語", "…", ""]);
   // As Rex 1.1 counts them.
   assert.deepEqual(["✅", "⚡", "🟢", "✔", "✔\u{fe0f}", "🇫🇷", "👍🏽", "e\u{301}", "a", "─", "한"].map(text.width), [2, 2, 2, 1, 2, 2, 2, 1, 1, 1, 2]);
   assert.equal(text.fit("🇫🇷🇫🇷🇫🇷", 5), "🇫🇷🇫🇷…");
