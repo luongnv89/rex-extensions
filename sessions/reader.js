@@ -83,10 +83,15 @@ async function profiles() {
 // The project `folder` is in: its git repo with every worktree, the main one first, or the
 // folder itself outside git. `roots` has each folder as it is named and as it resolves.
 async function project(folder) {
-  const list = await run("git", ["-C", folder, "worktree", "list", "--porcelain"], { GIT_DIR: undefined, GIT_WORK_TREE: undefined });
+  const git = (...args) => run("git", ["-C", folder, ...args], { GIT_DIR: undefined, GIT_WORK_TREE: undefined });
+  const [list, top] = await Promise.all([git("worktree", "list", "--porcelain"), git("rev-parse", "--show-toplevel")]);
   const trees = (list ?? "").split("\n\n")
     .filter((entry) => !/^bare$/m.test(entry))
-    .map((entry) => entry.match(/^worktree (.+)$/m)?.[1]).filter(Boolean);
+    .map((entry) => entry.match(/^worktree (.+)$/m)?.[1])
+    // Of a submodule, git names the folder in .git that holds it.
+    .filter((tree) => tree && !/\/\.git(\/|$)/.test(tree));
+  const own = top?.replace(/\n$/, "");
+  if (own && !trees.includes(own)) trees.push(own);
   if (!trees.length) trees.push(path.resolve(folder));
   return { name: path.basename(trees[0]) || trees[0], root: trees[0], roots: [...new Set(trees.flatMap((t) => [t, real(t)]))] };
 }
@@ -105,6 +110,10 @@ const mayHold = (name, roots) => roots.some((root) => filedAs(name, root) || nam
 const folderIn = (file, cwds) => cwds.find((dir) => filedAs(path.basename(path.dirname(file)), dir)) ?? cwds[0] ?? null;
 
 // ── Transcripts ─────────────────────────────────────────────────────────────
+
+// A number as it should be, or null: every one of them is counted with or drawn.
+const number = (value) => (Number.isFinite(value) ? value : null);
+const text = (value) => (typeof value === "string" ? value : null);
 
 const blocksOf = (content) => (Array.isArray(content) ? content.filter(Boolean) : typeof content === "string" ? [{ type: "text", text: content }] : []);
 
@@ -203,9 +212,9 @@ async function readTranscript(file, full = false) {
       if (s.end === null || at > s.end) s.end = at;
     }
     if (typeof r.cwd === "string") cwds.add(r.cwd);
-    if (r.gitBranch && r.gitBranch !== "HEAD") branches.add(r.gitBranch);
-    if (r.version) s.version = r.version;
-    if (r.entrypoint) s.entrypoint ??= r.entrypoint;
+    if (text(r.gitBranch) && r.gitBranch !== "HEAD") branches.add(r.gitBranch);
+    s.version = text(r.version) ?? s.version;
+    s.entrypoint ??= text(r.entrypoint);
 
     const prompt = promptOf(r);
     if (prompt !== null) {
@@ -218,18 +227,18 @@ async function readTranscript(file, full = false) {
     switch (r.type) {
       case "custom-title": given = r.customTitle; break;
       case "ai-title": made = r.aiTitle; break;
-      case "pr-link": if (r.prUrl) prs.set(r.prUrl, { number: r.prNumber, url: r.prUrl, repo: r.prRepository }); break;
+      case "pr-link": if (text(r.prUrl)) prs.set(r.prUrl, { number: r.prNumber, url: r.prUrl, repo: r.prRepository }); break;
       case "derived-from": if (r.sessions?.[0]?.id) s.from ??= { id: r.sessions[0].id, via: r.sessions[0].via ?? null }; break;
       case "cost-state": recorded = r; s.partial = false; break;
-      case "api-request": if (r.querySource === "repl_main_thread") s.effort = r.params?.output_config?.effort ?? s.effort; break;
+      case "api-request": if (r.querySource === "repl_main_thread") s.effort = text(r.params?.output_config?.effort) ?? s.effort; break;
       case "file-history-delta": if (r.trackingPath) edited.add(r.trackingPath); break;
       case "file-history-snapshot": for (const p of Object.keys(r.snapshot?.trackedFileBackups ?? {})) edited.add(p); break;
       case "queue-operation": agentState(r.content); break;
       case "system":
         if (r.subtype === "turn_duration") {
           s.turns++;
-          s.worked += r.durationMs || 0;
-          step({ at, kind: "turn", ms: r.durationMs || 0 });
+          s.worked += number(r.durationMs) ?? 0;
+          step({ at, kind: "turn", ms: number(r.durationMs) ?? 0 });
         } else if (r.subtype === "away_summary") {
           if (full) more.recaps.push({ at, text: String(r.content ?? "") });
           step({ at, kind: "recap", text: clean(r.content) });
@@ -240,11 +249,11 @@ async function readTranscript(file, full = false) {
         break;
       case "assistant": {
         const m = r.message ?? {};
-        if (m.model && m.model !== "<synthetic>") {
+        if (text(m.model) && m.model !== "<synthetic>") {
           models.add(m.model);
           if (m.usage && m.id) {
             usage.set(m.id, { model: m.model, ...m.usage });
-            if (!r.isSidechain) s.context = (m.usage.input_tokens || 0) + (m.usage.cache_read_input_tokens || 0) + (m.usage.cache_creation_input_tokens || 0);
+            if (!r.isSidechain) s.context = (number(m.usage.input_tokens) ?? 0) + (number(m.usage.cache_read_input_tokens) ?? 0) + (number(m.usage.cache_creation_input_tokens) ?? 0);
           }
           // Work since the last recorded cost, which is then too low.
           if (recorded) s.partial = true;
@@ -295,24 +304,24 @@ async function readTranscript(file, full = false) {
   Object.assign(s, { cwds: [...cwds], branches: [...branches], models: [...models], prs: [...prs.values()], edited: edited.size });
   s.title = clean(given || made) || null;
   if (recorded) {
-    s.cost = recorded.totalCostUSD ?? null;
-    s.duration = recorded.totalDuration ?? null;
-    s.added = recorded.totalLinesAdded ?? null;
-    s.removed = recorded.totalLinesRemoved ?? null;
+    s.cost = number(recorded.totalCostUSD);
+    s.duration = number(recorded.totalDuration);
+    s.added = number(recorded.totalLinesAdded);
+    s.removed = number(recorded.totalLinesRemoved);
   }
   if (recorded?.modelUsage && !s.partial) {
     // Claude Code's own totals, which count subagents too.
     for (const [model, u] of Object.entries(recorded.modelUsage)) {
       if (!u) continue;
-      s.usage[model] = { input: u.inputTokens || 0, output: u.outputTokens || 0, cacheRead: u.cacheReadInputTokens || 0, cacheWrite: u.cacheCreationInputTokens || 0, cost: u.costUSD ?? null };
+      s.usage[model] = { input: number(u.inputTokens) ?? 0, output: number(u.outputTokens) ?? 0, cacheRead: number(u.cacheReadInputTokens) ?? 0, cacheWrite: number(u.cacheCreationInputTokens) ?? 0, cost: number(u.costUSD) };
     }
   } else {
     for (const u of usage.values()) {
       const t = s.usage[u.model] ??= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: null };
-      t.input += u.input_tokens || 0;
-      t.output += u.output_tokens || 0;
-      t.cacheRead += u.cache_read_input_tokens || 0;
-      t.cacheWrite += u.cache_creation_input_tokens || 0;
+      t.input += number(u.input_tokens) ?? 0;
+      t.output += number(u.output_tokens) ?? 0;
+      t.cacheRead += number(u.cache_read_input_tokens) ?? 0;
+      t.cacheWrite += number(u.cache_creation_input_tokens) ?? 0;
     }
   }
   const span = s.start !== null ? s.end - s.start : null;
@@ -375,7 +384,7 @@ async function history(dir, roots) {
     const h = line ? json(line) : null;
     if (!h?.sessionId || !inside(roots, h.project)) continue;
     if (!out.has(h.sessionId)) out.set(h.sessionId, { cwd: h.project, prompts: [] });
-    out.get(h.sessionId).prompts.push({ at: Number(h.timestamp) || null, text: String(h.display ?? "").trim() });
+    out.get(h.sessionId).prompts.push({ at: number(Number(h.timestamp)) || null, text: String(h.display ?? "").trim() });
   }
   return out;
 }
@@ -414,22 +423,32 @@ const BLANK = {
   file: null, size: null, status: "prompts",
 };
 
-// The project's folders, with those of worktrees that are gone: the sessions that ran there
-// are still its own. One whose path is there again is another project's now.
-async function withOldTrees(here) {
-  const file = path.join(stateDir(), "projects", hash(here.root) + ".json");
+const projectFile = (root) => path.join(stateDir(), "projects", hash(root) + ".json");
+
+// The project `folder` is in, with the folders of worktrees that are gone: the sessions that
+// ran there are still its own. While something else is at such a path, it isn't counted.
+async function withOldTrees(folder) {
+  let here = await project(folder);
+  if (!fs.existsSync(folder)) {
+    // Opened in a worktree that is gone now.
+    const dir = path.join(stateDir(), "projects");
+    const all = await Promise.all((await names(dir)).filter((n) => n.endsWith(".json")).map((n) => readJson(path.join(dir, n))));
+    const mine = all.find((p) => text(p?.root) && Array.isArray(p.roots) && fs.existsSync(p.root) && inside(p.roots.filter(text), folder));
+    if (mine) here = await project(mine.root);
+  }
+  const file = projectFile(here.root);
   const known = await readJson(file);
-  const had = Array.isArray(known?.roots) ? known.roots.filter((r) => typeof r === "string") : [];
-  const roots = [...here.roots, ...had.filter((r) => !here.roots.includes(r) && !fs.existsSync(r))];
-  if (roots.length > 1 && (roots.length !== had.length || roots.some((r) => !had.includes(r)))) await keep(file, { root: here.root, roots });
-  return { ...here, roots };
+  const had = Array.isArray(known?.roots) ? known.roots.filter(text) : [];
+  const all = [...new Set([...here.roots, ...had])];
+  if (all.length > 1 && all.length !== had.length) await keep(file, { root: here.root, roots: all });
+  return { ...here, roots: all.filter((r) => here.roots.includes(r) || !fs.existsSync(r)) };
 }
 
 // Every session of the project `folder` is in, last active first. `status` is "live", "done"
 // (ended, with its transcript), "prompts" (its transcript is gone) or "locked" (it's there and
 // can't be read).
 async function scan(folder) {
-  const here = await withOldTrees(await project(folder));
+  const here = await withOldTrees(folder);
   const list = await profiles();
   const [summaries, past, now] = await Promise.all([
     kept(),
@@ -470,7 +489,9 @@ async function scan(folder) {
     const stat = await fsp.stat(file).catch(() => null);
     if (!stat) return;
     let entry = summaries.get(at);
-    if (entry?.v !== VERSION || entry.file !== file || entry.size !== stat.size || entry.mtime !== stat.mtimeMs) {
+    // One that can't be read any more has the size and time it had.
+    const open = await fsp.access(file, fs.constants.R_OK).then(() => true, () => false);
+    if (!open || entry?.v !== VERSION || entry.file !== file || entry.size !== stat.size || entry.mtime !== stat.mtimeMs) {
       const place = await placeOf(file, stat);
       if (place && !inside(here.roots, place)) return;
       const summary = await readTranscript(file).catch(() => null);
@@ -489,22 +510,33 @@ async function scan(folder) {
     if (inside(here.roots, place)) add(id, store, { ...entry.summary, folder: place, file, size: stat.size, status: "done" });
   });
 
-  // Transcripts that were here once.
-  for (const entry of summaries.values()) {
-    if (!entry?.summary || !entry.store || found.has(`${entry.id} ${entry.store}`) || fs.existsSync(entry.file)) continue;
+  // Every transcript there is, to tell one that is gone from one that moved to another project.
+  const there = new Set();
+  await each(stores.keys(), async (store) => {
+    await each(await names(store), async (name) => {
+      for (const f of await names(path.join(store, name))) if (f.endsWith(".jsonl")) there.add(`${f.slice(0, -6)} ${store}`);
+    });
+  });
+  // Transcripts that were here once. Profiles can have started to share them since.
+  for (const entry of [...summaries.values()].sort((a, b) => (b?.mtime ?? 0) - (a?.mtime ?? 0))) {
+    if (!entry?.summary || !entry.store) continue;
+    const store = real(entry.store), key = `${entry.id} ${store}`;
+    if (found.has(key) || there.has(key)) continue;
     const place = folderIn(entry.file, entry.summary.cwds);
-    if (inside(here.roots, place)) add(entry.id, entry.store, { ...entry.summary, folder: place }, { name: entry.profile, dir: entry.dir });
+    if (inside(here.roots, place)) add(entry.id, store, { ...entry.summary, folder: place }, { name: entry.profile, dir: entry.dir });
   }
 
   for (const [store, sharing] of stores) {
     for (const p of sharing) {
       for (const [id, h] of p.past) {
-        const s = found.get(`${id} ${store}`) ?? add(id, store, { folder: h.cwd, cwds: [h.cwd] });
+        const key = `${id} ${store}`;
+        if (!found.has(key) && there.has(key)) continue;
+        const s = found.get(key) ?? add(id, store, { folder: h.cwd, cwds: [h.cwd] });
         s.typed = [...(s.typed ?? []), ...h.prompts].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
       }
       for (const l of p.now) {
         // One in which nothing was said yet has no transcript.
-        const s = found.get(`${l.sessionId} ${store}`) ?? (inside(here.roots, l.cwd) ? add(l.sessionId, store, { folder: l.cwd, cwds: [l.cwd], start: l.startedAt ?? null, end: l.updatedAt ?? l.startedAt ?? null }) : null);
+        const s = found.get(`${l.sessionId} ${store}`) ?? (inside(here.roots, l.cwd) ? add(l.sessionId, store, { folder: l.cwd, cwds: [l.cwd], start: number(l.startedAt), end: number(l.updatedAt) ?? number(l.startedAt) }) : null);
         if (!s) continue;
         s.status = "live";
         s.live = { pid: l.pid, state: l.status ?? null, entrypoint: l.entrypoint ?? null };
@@ -595,7 +627,7 @@ async function subagents(dir, read, isLive) {
 async function detail(session) {
   const read = session.file ? await readTranscript(session.file, true) : null;
   const typed = (session.typed ?? []).filter((p) => p.text);
-  if (!read) return { ...session, prompts: typed, recaps: [], trace: typed.map((p) => ({ at: p.at, kind: "prompt", text: clean(p.text) })), agents: [], files: [], gone: true };
+  if (!read) return { ...session, status: session.file && fs.existsSync(session.file) ? "locked" : "prompts", prompts: typed, recaps: [], trace: typed.map((p) => ({ at: p.at, kind: "prompt", text: clean(p.text) })), agents: [], files: [], gone: true };
   const dir = session.file.slice(0, -".jsonl".length);
   const files = [{ name: "transcript", files: 1, bytes: (await fsp.stat(session.file).catch(() => null))?.size ?? 0 }];
   for (const e of await fsp.readdir(dir, { withFileTypes: true }).catch(() => [])) {

@@ -147,22 +147,24 @@ test("delete needs a second press, of the same session", (t) => {
   const b = open([session(1), session(2)]);
   b.keys("x");
   assert.deepEqual(b.done, []);
-  assert.match(b.lines().at(-1), /x again deletes it for good/);
+  t.mock.timers.tick(1100);
+  assert.match(b.lines().at(-1), /x again deletes/);
   b.keys("down", "x");
   assert.deepEqual(b.done, [], "another key takes the first press back");
   b.view.setScan({ project: { name: "app" }, sessions: [session(1), session(2)] });
   b.keys("x");
-  t.mock.timers.tick(300);
-  b.keys("x");
+  assert.match(b.lines().at(-1), /Delete for good\?/);
+  // The first repeat comes later than the rest.
+  for (const ms of [100, 500, ...Array(80).fill(30)]) { t.mock.timers.tick(ms); b.keys("x"); }
   assert.deepEqual(b.done, [], "a double click isn't an answer, nor is a key held down");
-  t.mock.timers.tick(500);
+  t.mock.timers.tick(1100);
   b.keys("x");
   assert.deepEqual(b.done, [["delete", "id-2"]], "a refresh doesn't take it back");
   b.keys("x");
-  t.mock.timers.tick(7000);
+  t.mock.timers.tick(9000);
   b.keys("x");
   assert.equal(b.done.length, 1, "after a while the first press is forgotten");
-  t.mock.timers.tick(500);
+  t.mock.timers.tick(1100);
   b.click("x again deletes");
   assert.equal(b.done.length, 2, "it's a button too");
 });
@@ -177,6 +179,13 @@ test("text can't reach the screen with a control character in it", () => {
   for (const key of "12345") { b.keys(key); safe(); }
   b.view.setError(nasty);
   safe();
+});
+
+test("everything a session offers fits in 80 columns, also while Delete waits", () => {
+  const b = open([session(1)], { columns: 80 });
+  assert.match(b.lines().at(-1), /q Close$/);
+  b.keys("x");
+  assert.match(b.lines().at(-1), /Delete for good\?  q Close$/);
 });
 
 test("errors have a way to try again", () => {
@@ -262,8 +271,7 @@ test("each tab shows its part, and nothing wider than the block", () => {
   assert.deepEqual(b.done.at(-1), ["page", 0], "the records are read when their tab opens");
   for (const columns of [12, 40, 90]) {
     b.view.resize(columns, 30);
-    b.view.setPage("k2", PAGE(0));
-    for (const key of "123456") { b.keys(key); for (const l of b.lines()) assert.ok(text.width(l) <= columns, `tab ${key} at ${columns}: ${l}`); }
+    for (const key of "123456") { b.keys(key); if (key === "6") b.view.setPage("k2", 0, PAGE(0)); for (const l of b.lines()) assert.ok(text.width(l) <= columns, `tab ${key} at ${columns}: ${l}`); }
   }
 });
 
@@ -271,19 +279,52 @@ test("the records go page by page", () => {
   const b = open([session(2)], { rows: 20 });
   b.keys("enter", "6");
   b.view.setDetail("k2", read(session(2)));
-  b.view.setPage("k2", PAGE(0));
+  b.view.setPage("k2", 0, PAGE(0));
   assert.match(b.lines().join("\n"), /#1  system\/turn  .*  9\.0 KB\n  {"type":"system"}\n  … and 5\.0 KB more[^]*page 1 of 3 · 45 records/);
   assert.ok(!b.lines().at(-1).includes("Previous"));
   b.keys("p", "n");
   assert.deepEqual(b.done.at(-1), ["page", 1]);
-  b.view.setPage("k2", PAGE(1));
-  b.click("Next");
+  b.view.setPage("k2", 1, PAGE(1));
   b.click("Previous");
-  assert.deepEqual(b.done.slice(-2), [["page", 2], ["page", 0]]);
-  b.view.setPage("k2", PAGE(2));
+  b.click("Next");
+  assert.deepEqual(b.done.slice(-2), [["page", 0], ["page", 2]]);
+  b.view.setPage("k2", 2, PAGE(2));
   const asked = b.done.length;
   b.keys("n");
   assert.equal(b.done.length, asked, "there's none after the last");
+});
+
+test("only the page asked for last is shown", () => {
+  const b = open([session(2, { size: 1, status: "live" })], { rows: 20 });
+  const shows = (n) => assert.match(b.lines().join("\n"), new RegExp("page " + n + " of 3"));
+  b.keys("enter", "6");
+  b.view.setDetail("k2", read(session(2, { size: 1, status: "live" })));
+  b.view.setPage("k2", 0, PAGE(0));
+  b.keys("n");
+  b.view.setScan({ project: { name: "app" }, sessions: [session(2, { size: 2, status: "live" })] });
+  assert.deepEqual(b.done.slice(-1), [["page", 1]], "a refresh asks for the one on its way, not the one on the screen");
+  b.view.setPage("k2", 0, PAGE(0));
+  b.view.setPage("k2", 1, PAGE(1));
+  shows(2);
+  b.view.setPage("k2", 0, PAGE(0));
+  shows(2);
+  b.keys("n");
+  b.view.setPage("k2", 2, { error: "EACCES: no" });
+  assert.match(b.lines().join("\n"), /Can't read the records: EACCES: no/);
+  assert.match(b.lines()[0], /Session 2/, "in its tab, and the rest stays");
+});
+
+test("a session that can't be read says so in every tab, and asks for no records", () => {
+  const locked = session(3, { status: "locked" });
+  const b = open([locked], { rows: 40 });
+  assert.match(b.lines()[3], /Session 3 .*can't be read/);
+  assert.equal(b.lines().at(-1).trim().split(/ {2,}/).join(" | "), "enter Details | c Copy ID | q Close");
+  b.keys("enter", "6");
+  b.view.setDetail("k3", { ...read(locked), prompts: [], recaps: [], trace: [], agents: [], files: [], gone: true });
+  for (const key of "156") { b.keys(key); assert.match(b.lines().join("\n"), /transcript can't be read/); }
+  assert.deepEqual(b.done, [["open", "id-3"]]);
+  b.keys("escape", "t", "t", "t", "t");
+  assert.match(b.lines()[1], /Status: can't be read/);
 });
 
 test("tabs and scrolling, by key, click and wheel", () => {
@@ -318,7 +359,9 @@ test("a refresh keeps the details, read again when the session changed", () => {
   assert.match(b.lines()[0], /● live/);
   assert.match(b.lines().join("\n"), /again/, "what was read stays until then");
   b.keys("6");
-  b.view.setPage("k2", PAGE(1));
+  b.view.setPage("k2", 0, PAGE(0));
+  b.keys("n");
+  b.view.setPage("k2", 1, PAGE(1));
   b.view.setDetail("k2", read(session(2, { size: 2, status: "live" })));
   scan(session(2, { size: 3, status: "live" }));
   assert.deepEqual(b.done.slice(-2), [["open", "id-2"], ["page", 1]], "the records too, on the page it's on");
@@ -371,4 +414,8 @@ test("short forms", () => {
   // As Rex 1.1 counts them.
   assert.deepEqual(["✅", "⚡", "🟢", "✔", "✔\u{fe0f}", "🇫🇷", "👍🏽", "e\u{301}", "a", "─", "한"].map(text.width), [2, 2, 2, 1, 2, 2, 2, 1, 1, 1, 2]);
   assert.equal(text.fit("🇫🇷🇫🇷🇫🇷", 5), "🇫🇷🇫🇷…");
+  assert.equal(text.width("हिन्दी"), 4);
+  for (const word of ["ကြေးနန်း🇲🇲", "日本語", "👍🏽👍🏽", "e\u{301}e\u{301}e\u{301}"]) {
+    for (const columns of [0, 1, 2, 3]) assert.equal(text.wrap(word, columns).join(""), word, "every row takes something");
+  }
 });

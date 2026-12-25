@@ -32,16 +32,16 @@ function charWidth(ch) {
   return 1;
 }
 
-// What a text is drawn in, one by one, as [characters, cells]. A flag, a skin tone or a mark
-// that asks for the emoji makes one of several characters.
-const JOINED = /\u{200d}|\u{fe0f}|\p{Regional_Indicator}|\p{Emoji_Modifier}/u;
+// What a text is drawn in, one by one, as [characters, cells]. An accent, a flag, a skin tone
+// or a vowel sign makes one of several characters, which is never wider than 2.
+const JOINED = /\p{M}|\u{200d}|\p{Regional_Indicator}|\p{Emoji_Modifier}|[\u{1100}-\u{11ff}]/u;
 const segmenter = new Intl.Segmenter("en", { granularity: "grapheme" });
 function* cells(text) {
   if (!JOINED.test(text)) { for (const ch of text) yield [ch, charWidth(ch)]; return; }
   for (const { segment } of segmenter.segment(text)) {
     let w = 0;
     for (const ch of segment) w += charWidth(ch);
-    yield [segment, segment.includes("\u{fe0f}") ? 2 : JOINED.test(segment) ? Math.min(2, w) : w];
+    yield [segment, segment.includes("\u{fe0f}") ? 2 : Math.min(2, w)];
   }
 }
 function width(text) {
@@ -80,7 +80,7 @@ function wrap(text, max) {
       while (size > max && width(word.trimEnd()) > max) {
         let head = "", hw = 0;
         for (const [ch, cw] of cells(word)) {
-          if (hw + cw > max) break;
+          if (head && hw + cw > max) break;
           head += ch;
           hw += cw;
         }

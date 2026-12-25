@@ -18,8 +18,9 @@ const { width, fit, wrap, padEnd, padStart, when, lasted, dollars } = require(".
 
 const BOLD = "1", REVERSE = "7", DIM = "90", RED = "31", GREEN = "32", YELLOW = "33", CYAN = "36";
 // How long Delete waits for its second press, and how long a note stays. A second press
-// sooner than SURE_MS is a double click or a key held down, not an answer.
-const ARMED_MS = 6000, NOTE_MS = 8000, SURE_MS = 400;
+// sooner than SURE_MS is a double click or a key held down, whose first repeat comes after
+// half a second, and not an answer.
+const ARMED_MS = 8000, NOTE_MS = 8000, SURE_MS = 1000;
 
 // One row, filled from the left. A piece can have something a click on it does.
 class Row {
@@ -75,7 +76,7 @@ class View {
     this.said = null;
     this.hits = [];
     // The session in the detail view: { key, tab, top, data, page }, or null for the list.
-    this.detail = typeof open === "string" ? { key: open, tab: TABS[tab] ? tab : 0, top: 0, data: null, page: null } : null;
+    this.detail = typeof open === "string" ? { key: open, tab: TABS[tab] ? tab : 0, top: 0, data: null, page: null, asked: null } : null;
   }
 
   // What is saved with the block, so it looks the same after the server restarts.
@@ -102,8 +103,8 @@ class View {
       else if (!known || known.size !== s.size || known.end !== s.end || known.status !== s.status) {
         this.io.open(s);
         // The page it's on, read again where it is. On another tab, it's read when Data opens.
-        if (this.onData && s.file) this.io.page(s, this.detail.page?.page ?? 0);
-        else this.detail.page = null;
+        if (this.onData) this.ask(s, this.detail.asked ?? 0);
+        else this.detail.page = this.detail.asked = null;
       }
     }
     // The rows stay where they are, under the pointer too, unless the list is at its start.
@@ -124,9 +125,11 @@ class View {
     this.io.draw();
   }
 
-  setPage(key, page) {
-    if (this.detail?.key !== key) return;
+  // Page `n` of the records, or { error }.
+  setPage(key, n, page) {
+    if (this.detail?.key !== key || this.detail.asked !== n) return; // another was asked for meanwhile
     this.detail.page = page;
+    this.detail.asked = page.page ?? n; // past the last, it's the last
     this.io.draw();
   }
 
@@ -218,7 +221,7 @@ class View {
     if (!s) return;
     this.chosen = s.key;
     this.armed = null;
-    this.detail = { key: s.key, tab: 0, top: 0, data: null, page: null };
+    this.detail = { key: s.key, tab: 0, top: 0, data: null, page: null, asked: null };
     this.io.open(s);
     this.io.draw();
   }
@@ -235,9 +238,16 @@ class View {
 
   // Goes to a page of the Data tab.
   turn(page) {
-    const s = this.current();
-    if (!s?.file || (this.detail.page && (page < 0 || page >= this.detail.page.pages))) return;
+    const s = this.current(), { page: now } = this.detail;
+    if (!s || (now && !now.error && (page < 0 || page >= now.pages))) return;
     this.detail.top = 0;
+    this.ask(s, page);
+  }
+
+  // Has a page of its records read, if there are any to read.
+  ask(s, page) {
+    if (!s.file || s.status === "locked" || this.detail.data?.gone) return;
+    this.detail.asked = page;
     this.io.page(s, page);
   }
 
@@ -257,7 +267,7 @@ class View {
   }
 
   detailKey(name) {
-    const { tab, page } = this.detail, turns = this.onData && page;
+    const { tab, page } = this.detail, turns = this.onData && page && !page.error;
     const most = Math.max(1, this.room() - 1);
     if (/^[1-9]$/.test(name) && TABS[name - 1]) return this.goTo(name - 1);
     switch (name) {
@@ -292,11 +302,11 @@ class View {
 
   act(what, s = this.selected()) {
     if (!s || !this.actions(s).some(([, , name]) => name === what)) return;
-    if (what === "delete" && this.isArmed(s) && Date.now() - this.armed.at < SURE_MS) { this.armed.at = Date.now(); return; }
+    if (what === "delete" && this.isArmed(s) && !this.isSure()) { this.armed.at = Date.now(); this.drawIn(SURE_MS + 10); return; }
     if (what === "delete" && !this.isArmed(s)) {
       this.armed = { key: s.key, at: Date.now(), until: Date.now() + ARMED_MS };
-      const timer = setTimeout(() => { this.io.draw(); }, ARMED_MS + 10);
-      timer.unref?.();
+      this.drawIn(SURE_MS + 10);
+      this.drawIn(ARMED_MS + 10);
       return this.io.draw();
     }
     this.armed = null;
@@ -304,6 +314,8 @@ class View {
     this.io.draw();
   }
 
+  drawIn(ms) { setTimeout(() => this.io.draw(), ms).unref?.(); }
+  isSure() { return Date.now() - this.armed.at >= SURE_MS; }
   isArmed(s) { return this.armed?.key === s.key && Date.now() < this.armed.until; }
 
   // ── Input ─────────────────────────────────────────────────────────────────
@@ -490,7 +502,7 @@ class View {
     while (rows.length < this.rows - 2) rows.push(this.row());
     const more = [];
     let place = body.length > room ? `${d.top + 1}–${Math.min(d.top + room, body.length)} of ${body.length}` : "";
-    if (this.onData && d.page && !d.data?.gone) {
+    if (this.onData && d.page && !d.page.error && !d.data?.gone) {
       place = `page ${d.page.page + 1} of ${d.page.pages} · ${some(d.page.total, "record")}`;
       if (d.page.page > 0) more.push(["p", "Previous", () => this.turn(d.page.page - 1)]);
       if (d.page.page < d.page.pages - 1) more.push(["n", "Next", () => this.turn(d.page.page + 1)]);
@@ -507,7 +519,7 @@ class View {
     for (const [key, label, act] of s ? first : []) line.add(" ").add(key, CYAN, act).add(` ${label} `, "", act).add(" ");
     for (const [key, label, what] of s ? this.actions(s) : []) {
       const sure = what === "delete" && this.isArmed(s);
-      if (sure) line.add(" ").add(" x again deletes it for good ", "7;31", () => this.act(what, s)).add(" ");
+      if (sure) line.add(" ").add(this.isSure() ? " x again deletes" : "Delete for good?", this.isSure() ? "7;31" : RED, () => this.act(what, s)).add(" ");
       else line.add(" ").add(key, CYAN, () => this.act(what, s)).add(` ${label} `, "", () => this.act(what, s)).add(" ");
     }
     return line.add(" ").add("q", CYAN, () => this.io.quit()).add(" Close", "", () => this.io.quit());

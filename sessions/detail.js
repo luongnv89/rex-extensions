@@ -136,6 +136,7 @@ function tasks(d) {
 function data(d, columns, page) {
   if (d.gone) return nothing(missing(d));
   if (!page) return nothing("Reading…");
+  if (page.error) return nothing("Can't read the records: " + clean(page.error));
   const rows = [];
   for (const r of page.records) {
     rows.push([["  #" + r.n, BOLD], ["  " + clean(r.type), CYAN], [`  ${r.at ? `${when(r.at)}:${seconds(r.at).slice(-2)}  ` : ""}${bytes(r.bytes)}`, DIM]]);

@@ -52,7 +52,7 @@ The first line counts the project's sessions, those with a full transcript, the 
 | `space` | The row's button: Focus or Resume |
 | `f` | Fork: open a copy of the session in a split, and leave the original as it is |
 | `c` | Copy the session's full ID |
-| `x`, then `x` again | Delete the session. A double click or a key held down doesn't count as the second press |
+| `x`, then `x` again a second later | Delete the session. A double click or a key held down doesn't count as the second press |
 | `/` | Search titles, prompts, IDs, branches and pull request numbers (`#148`). `enter` applies it |
 | `p`, `t` | Show one profile, or one status; press again for the next |
 | `s`, `o` | Sort by the next column, or turn the order around |

@@ -62,7 +62,7 @@ async function start(t, rexAnswers = {}) {
     send: (m) => child.stdin.write(JSON.stringify({ id: SELF, ...m }) + "\n"),
     press(...keys) { for (const key of keys) this.send({ type: "key", key }); },
     // Both presses of Delete, as far apart as a person's.
-    async pressDelete() { this.press("x"); await sleep(500); this.press("x"); },
+    async pressDelete() { this.press("x"); await sleep(1100); this.press("x"); },
     end: () => child.stdin.end(),
     // The first message from now on, or one already here, that `matches`.
     async until(matches, what) {
@@ -130,6 +130,32 @@ test("resume and fork open a split under the session's profile, in its folder", 
 
 });
 
+test("a session is busy in every open tab, and a fork is held a moment too", { timeout: 20000 }, async (t) => {
+  const h = await start(t);
+  h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
+  await h.open();
+  await h.shows(/Say hello/);
+  const other = { id: "block:other" };
+  h.send({ ...other, type: "open", columns: 140, rows: 12, folder: h.repo });
+  await h.until((m) => m.id === "block:other" && JSON.stringify(m.lines ?? "").includes("Say hello"), "the other block's list");
+  h.press("f", "f");
+  await h.shows(/Forked under default/);
+  h.press("f");
+  await h.shows(/Still busy/);
+  await sleep(1600);
+  h.press("space");
+  h.send({ ...other, type: "key", key: "space" });
+  await h.until((m) => m.id === "block:other" && JSON.stringify(m.lines ?? "").includes("Still busy"), "the other block's note");
+  await h.until((m) => m.id === SELF && JSON.stringify(m.lines ?? "").includes("Resumed under default"), "resumed");
+  // Once it shows as live, it can be focused at once.
+  h.w.running(h.w.claude, claude(t, PANE), { sessionId: id(1), cwd: h.repo });
+  h.send({ type: "refresh" });
+  await h.until((m) => m.id === SELF && JSON.stringify(m.lines ?? "").includes("[Focus]"), "live");
+  h.press("space");
+  while (!h.log("rex").some((a) => a[0] === "focus")) await sleep(20);
+  assert.equal(h.log("rex").filter((a) => a[0] === "split").length, 2);
+});
+
 test("one that started meanwhile isn't resumed", { timeout: 20000 }, async (t) => {
   const h = await start(t);
   h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
@@ -146,8 +172,9 @@ test("details that can't be drawn leave the list, in every block", { timeout: 20
   const h = await start(t);
   h.w.transcript(h.w.claude, h.repo, 1, talk(h.repo));
   await h.open();
-  h.send({ id: "block:other", type: "open", columns: 90, rows: 9, folder: h.repo });
   await h.shows(/Say hello/);
+  h.send({ id: "block:other", type: "open", columns: 90, rows: 9, folder: h.repo });
+  await h.until((m) => m.id === "block:other" && JSON.stringify(m.lines ?? "").includes("Say hello"), "the other block's list");
   h.press("enter");
   await h.shows(/Overview/);
   // No block is this wide: the rule under the tabs can't be drawn.
@@ -248,6 +275,11 @@ test("a session that profiles share is deleted for all of them", { timeout: 2000
   await h.pressDelete();
   await h.shows(/mcc kept it/);
   assert.deepEqual(h.log("mcc")[0].slice(4, -2), ["--account", "default", "--account", "other"]);
+  await sleep(500); // the sessions are read again after a delete
+  h.w.running(other, claude(t), { sessionId: id(1), cwd: h.repo });
+  await h.pressDelete();
+  await h.shows(/is running: it can't be deleted/);
+  assert.equal(h.log("mcc").length, 1, "and not while one of them runs it");
 });
 
 test("a session that started meanwhile isn't deleted", { timeout: 20000 }, async (t) => {
