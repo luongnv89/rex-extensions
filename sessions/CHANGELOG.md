@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Added
+
+- **The panel keeps its width ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** It opens 36 columns wide, at most half the tab, or as wide as you last dragged it, and goes back to that when Rex evens out the tab's splits.
+
+### Changed
+
+- **The sessions open in a side panel ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** The **Claude Code Sessions** action opens a panel on the right of the current tab, as rex-github does, instead of a tab of its own. In that tab the key closes it, and each tab has its own panel.
+- **Laid out for a panel ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** Below 60 columns a session takes two rows, and the details stack what stands side by side in a wide block. The filters, keys and tabs wrap instead of being cut, at any width.
+- **Resume and Fork open next to your pane ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** They split the pane you opened the panel from, else another terminal of the tab, and the panel only when there is none.
+
+### Fixed
+
+- **The details leave out what isn't known ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** A session without a duration, cost or changed lines said "false" for them.
+
 ## 0.1.0 (2026-12-25)
 
 ### Added

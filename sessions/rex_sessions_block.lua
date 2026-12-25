@@ -15,7 +15,10 @@ local Sessions = rex.block_type({
   name = "com.luongnv.sessions.table",
   title = "Claude Code Sessions",
   description = "The Claude Code sessions of a project, from every mcc profile: find, resume, fork or delete one.",
-  options = { type = "object", properties = { folder = { type = "string", description = "A folder of the project." } } },
+  options = { type = "object", properties = {
+    folder = { type = "string", description = "A folder of the project." },
+    opener = { type = "string", description = "The pane it was opened from, which Resume and Fork split." },
+  } },
 })
 
 local blocks = {} -- the open blocks, by ID
@@ -31,12 +34,14 @@ local function send(self, message)
   if helper then helper:write(rex.json.encode(message) .. "\n") end
 end
 
-local function folder_of(self) return (self.options or {}).folder or os.getenv("HOME") or "/" end
-
 -- Starts the block's view. Nothing to do before the block has a size: draw() calls it then.
 local function open(self)
   if not self.columns then return end
-  send(self, { type = "open", columns = self.columns, rows = self.rows, folder = folder_of(self), state = self.state.view })
+  local options = self.options or {}
+  send(self, {
+    type = "open", columns = self.columns, rows = self.rows, state = self.state.view,
+    folder = options.folder or os.getenv("HOME") or "/", opener = options.opener,
+  })
 end
 
 local function receive(message)
@@ -51,8 +56,6 @@ local function receive(message)
     self:after(0, function(block)
       send(block, { type = "answer", text = block:input(message.ask) })
     end)
-  elseif message.roots then
-    self.roots = message.roots
   elseif message.lines then
     self.lines = message.lines
     -- Saved with the block, so the view is the same after a server restart.
@@ -253,15 +256,6 @@ end
 
 -- ── Methods ─────────────────────────────────────────────────────────────────
 
--- What rex-sessions.lua asks to find the block that shows a project.
-Sessions.methods.folders = {
-  description = "The folders of the project the block shows: the one it was opened for, and the project's worktrees.",
-  run = function(self)
-    local folders = { folder_of(self) }
-    for _, root in ipairs(self.roots or {}) do folders[#folders + 1] = root end
-    return { folders = folders }
-  end,
-}
 Sessions.methods.refresh = {
   title = "Refresh Claude Code Sessions",
   description = "Read the sessions again, as the block's Refresh button does.",

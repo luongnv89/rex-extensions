@@ -2,6 +2,10 @@
 // Text on a screen of cells: how wide it is, cut or wrapped to a width, and the short forms
 // of times, durations, costs and sizes.
 
+// Narrower than this, a block is laid out as a side panel: more rows, and nothing beside another
+// that needs the width.
+const NARROW = 60;
+
 // The characters Rex 1.1 draws two cells wide, as its rex.text.width says.
 const WIDE = `
   1100-115e 231a-231b 2329-232a 23e9-23ec 23f0 23f3 25fd-25fe 2614-2615 2630-2637 2648-2653 267f 268a-268f 2693
@@ -64,6 +68,19 @@ function fit(text, max) {
   return out + "…";
 }
 
+// The same, with the start dropped instead of the end.
+function fitEnd(text, max) {
+  if (max <= 0) return "";
+  if (width(text) <= max) return text;
+  let out = "", w = 0;
+  for (const [ch, size] of [...cells(text)].reverse()) {
+    if (w + size > max - 1) break;
+    out = ch + out;
+    w += size;
+  }
+  return "…" + out;
+}
+
 const padEnd = (text, w) => text + " ".repeat(Math.max(0, w - width(text)));
 const padStart = (text, w) => " ".repeat(Math.max(0, w - width(text))) + text;
 
@@ -92,6 +109,23 @@ function wrap(text, max) {
       w += size;
     }
     rows.push(row.trimEnd());
+  }
+  return rows;
+}
+
+// The same, with what doesn't fit in `most` rows left out of the last, which ends in "…".
+function clip(text, max, most) {
+  const rows = wrap(text, max);
+  return rows.length > most ? [...rows.slice(0, most - 1), fit(rows.slice(most - 1).join(" "), max)] : rows;
+}
+
+// `parts` with a dot between them, on as many rows of `max` cells as they take, each whole.
+function joined(parts, max) {
+  const rows = [];
+  for (const part of parts) {
+    const row = rows.length ? `${rows.at(-1)} · ${part}` : part;
+    if (rows.length && width(row) <= max) rows[rows.length - 1] = row;
+    else rows.push(part);
   }
   return rows;
 }
@@ -139,4 +173,4 @@ function bytes(n) {
   return (n / 1000).toFixed(1) + " GB";
 }
 
-module.exports = { width, fit, wrap, padEnd, padStart, clock, when, lasted, dollars, count, bytes };
+module.exports = { NARROW, width, fit, fitEnd, wrap, clip, joined, padEnd, padStart, clock, when, lasted, dollars, count, bytes };
