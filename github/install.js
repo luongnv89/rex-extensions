@@ -78,14 +78,20 @@ function statements(config) {
   return out;
 }
 
-// Whether a statement is the panel's and nothing else: the marker, the dofile or a bind of its action.
+// Whether a statement is the panel's and nothing else: the marker, the dofile, a bind of its
+// action, or an option (rex_github = …, rex_github.block = …). Lua needs no ";" between two
+// statements on a line, so an option's value also ends where a word follows a finished one,
+// or a "(" follows something that can't be called. A function outside brackets runs on past
+// its first line, which is all the statement holds, so that option isn't taken either.
 function isPanel({ text, code, shape }) {
   if (!code.length) return text.trimStart().startsWith(MARKER);
   if (/^dofile (?:\(\)|"")(?: ;)?$/.test(shape)) return /^["'[].*rex-github\.lua["'\]]/s.test(code.filter((t) => !/^[);]$/.test(t)).at(-1) ?? "");
-  return /^rex \. bind \(\)(?: ;)?$/.test(shape) && code.some((t) => t.slice(1, -1) === ACTION) && !code.includes("function");
+  if (/^rex \. bind \(\)(?: ;)?$/.test(shape)) return code.some((t) => t.slice(1, -1) === ACTION) && !code.includes("function");
+  return /^rex_github(?: \. \w+| \[\])* = /.test(shape)
+    && !/\bfunction\b|; .|(?<=[\w)\]}"])(?<!\b(?:and|or|not)) (?!(?:and|or)\b)\w|(?:[}"\d]|\b(?:true|false|nil)) \(/.test(shape);
 }
 
-const namesPanel = ({ code }) => code.some((t) => /^["'[]/.test(t) && /rex-github\.lua|github_panel/.test(t));
+const namesPanel = ({ code }) => code.some((t) => t === "rex_github" || (/^["'[]/.test(t) && /rex-github\.lua|github_panel/.test(t)));
 
 // The config without the panel's statements, wherever they are, and without the blank line
 // block() puts above the marker. When what is left still names the panel, taking out the rest
@@ -135,6 +141,7 @@ const NORMALIZE = `
 rex.on = function() end
 rex.every = function() end
 rex.after = function() end
+rex.plugin = function() end
 local used = {}
 if rex.args.file ~= "" then
   dofile(rex.args.file)

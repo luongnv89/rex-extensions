@@ -34,6 +34,7 @@ end
 
 -- A stub of Rex: one tab holding the focused block "blk-1", in CWD when it's set.
 local CWD, run, split
+local creators -- what block_creator.list answers
 rex = {
   bind = function() end,
   action = function(spec) run = spec.run end,
@@ -49,6 +50,8 @@ rex = {
       return { foreground = { cwd = CWD } }
     elseif method == "block.method" and params.method == "size" then
       return { columns = 108 }
+    elseif method == "block_creator.list" then
+      return { creators = creators }
     elseif method == "session.new_split" then
       split = params
       return { block_ids = { "blk-2" } }
@@ -134,6 +137,41 @@ load_as('/home/me/my "ext" $HOME `x` dir/github/rex-github.lua')
 command = open("/home/me", "/srv")
 eq(list(command), under_home('/my "ext" $HOME `x` dir/github/panel.js', "--cwd", "/srv"), "a path with quotes, $ and spaces")
 eq(command[3], SCRIPT, "the script is the same for every path")
+
+-- As a block (rex_github.block): only when asked for, and only where the server offers it.
+local OURS, SHELL, declared = "com.luongnv.github.panel", "com.superlogical.terminal.shell", nil
+local AS = "/home/me/ext/github/rex-github.lua"
+local function panel() open("/home/me", "/srv"); return split.layout.block end
+creators = { { flavors = { { flavor = SHELL } } }, { flavors = { { flavor = OURS } } } }
+rex.plugin = function(spec) declared = spec; declared.path = package.path end
+load_as(AS)
+eq(declared, nil, "not asked for: no plugin")
+eq(panel().flavor, SHELL, "not asked for: a terminal")
+rex_github = { block = true }
+local path = package.path
+load_as(AS)
+eq(declared.module, "rex_github_block", "the plugin's module")
+eq(declared.path:match("^[^;]*"), "/home/me/ext/github/?.lua", "found next to this file")
+eq(package.path, path, "package.path is put back")
+eq(declared.settings.helper, "/home/me/ext/github/block-helper.js", "the helper's path")
+local block = panel()
+eq(block.flavor, OURS, "asked for: a block")
+eq(block.label, "rex-github", "with the label the toggle looks for")
+eq(block.options.target, "blk-1", "that follows the focused pane")
+eq(block.options.cwd, "/srv", "from its folder")
+eq(block.options.command, nil, "and runs no command")
+open("/home/me", nil)
+eq(split.layout.block.options.cwd, nil, "a folder that can't be read is left out")
+creators[2].availability = { state = "failed" }
+eq(panel().flavor, SHELL, "the plugin failed: a terminal")
+creators = { { flavors = { { flavor = SHELL } } } }
+eq(panel().flavor, SHELL, "a server without the plugin: a terminal")
+eq(split.layout.block.options.cwd, "/srv", "in the focused pane's folder")
+rex.plugin, declared = nil, nil
+load_as(AS)
+eq(declared, nil, "Rex 1.0 has no rex.plugin")
+eq(panel().flavor, SHELL, "Rex 1.0: a terminal")
+rex_github = nil
 
 -- The real module, loaded from where it is.
 dofile(MODULE)
