@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- **The panel as a Rex block (experimental).** With Rex Server 1.1, which is in Rex's preview channel, `rex_github = { block = true }` above the `dofile` line in `init.lua` makes the key open a block Rex draws itself instead of a terminal pane. It looks and works the same, comes back after a restart of Rex's server on the repo it showed, and adds **Refresh Pull Requests and Issues** to the command palette. The terminal panel stays the default, and opens wherever the session's server doesn't offer the block. See [As a Rex block](README.md#as-a-rex-block-experimental).
+
+### Changed
+
+- **`rex_github` in `init.lua` now holds the panel's options,** so `install.js --remove` takes it out with the panel.
+
 ## 0.4.0 (2026-12-23)
 
 ### Added

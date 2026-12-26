@@ -8,6 +8,13 @@
 -- The action opens the panel on the right of the focused pane's tab, about as wide
 -- as Rex's sidebar, or closes it when that tab already has one. A panel is the block
 -- labelled "rex-github", so no state is kept anywhere to find it again.
+--
+-- With Rex Server 1.1, the panel can be a block Rex draws itself instead of a terminal
+-- (experimental). Ask for it before the dofile:
+--
+--   rex_github = { block = true }
+--
+-- A session whose server doesn't offer the block gets the terminal panel.
 
 local LABEL = "rex-github"
 local TERMINAL = "com.superlogical.terminal.shell"
@@ -20,6 +27,31 @@ local WIDTH, MOST, LEAST = 0.33, 0.5, 0.15
 -- This file's folder: panel.js sits next to it.
 local here = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/[^/]*$") or "."
 local PANEL = here .. "/panel.js"
+
+-- The block rex_github_block.lua declares.
+local BLOCK = "com.luongnv.github.panel"
+local wants_block = type(rex_github) == "table" and rex_github.block == true
+
+-- Rex finds a plugin's module only through package.path. rex.plugin came with 1.1.
+if wants_block and rex.plugin then
+  local path = package.path
+  package.path = here .. "/?.lua;" .. path
+  rex.plugin({ name = "rex-github", module = "rex_github_block", settings = { helper = here .. "/block-helper.js" } })
+  package.path = path
+end
+
+-- Whether the session's server can make the block now: it's a Rex without plugins, or
+-- another machine whose init.lua doesn't declare it, or the plugin failed, when not.
+local function offers_block()
+  if not wants_block then return false end
+  local list = rex.call("block_creator.list", {})
+  for _, creator in ipairs(type(list) == "table" and list.creators or {}) do
+    for _, flavor in ipairs(creator.flavors or {}) do
+      if flavor.flavor == BLOCK then return creator.availability == nil end
+    end
+  end
+  return false
+end
 
 -- The start of the command that runs panel.js. Rex runs it on the machine of the
 -- server holding the session, which can be a remote host where PANEL, a path of
@@ -108,13 +140,19 @@ local function toggle(ctx)
   end
   if closed > 0 then return { closed = closed } end
 
-  local command = panel_command()
-  table.insert(command, "--target")
-  table.insert(command, ctx.block_id)
   local cwd = cwd_of(ctx.session_id, ctx.block_id)
-  if cwd then
-    table.insert(command, "--cwd")
-    table.insert(command, cwd)
+  local panel
+  if offers_block() then
+    panel = { flavor = BLOCK, label = LABEL, options = { target = ctx.block_id, cwd = cwd } }
+  else
+    local command = panel_command()
+    table.insert(command, "--target")
+    table.insert(command, ctx.block_id)
+    if cwd then
+      table.insert(command, "--cwd")
+      table.insert(command, cwd)
+    end
+    panel = { flavor = TERMINAL, label = LABEL, options = { command = command, cwd = cwd or "" } }
   end
   local ratio = 1 - share(ctx, window)
   local opened = rex.call("session.new_split", {
@@ -124,7 +162,7 @@ local function toggle(ctx)
     side = "after",
     ratio = ratio,
     focus = true,
-    layout = { block = { flavor = TERMINAL, label = LABEL, options = { command = command, cwd = cwd or "" } } },
+    layout = { block = panel },
   })
   -- Rex's app may even out the tab's splits right after: panel.js then fits its
   -- own width.

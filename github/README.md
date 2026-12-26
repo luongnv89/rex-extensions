@@ -42,7 +42,7 @@ The file is `REX_CONFIG` when that's set, else `$XDG_CONFIG_HOME/rex/init.lua`, 
 - **Safety:** if `rex config check` already reports a problem with your `init.lua`, it changes nothing, exits 1 and quotes the problem. If the check rejects the edited file, it puts the old one back and exits 1; if it can't, it says why, and that the edit is still there. A write that fails partway, as on a full disk, leaves `init.lua` as it was. It saves the old file next to it, as `init.lua.bak-rex-github`. If `init.lua` already loads `rex-github.lua`, it changes nothing.
 - **Without a key:** the action is also in Rex's command palette, as **PR and Issue Panel**, and `rex do github_panel` runs it from a shell.
 
-To update, `git pull` in the folder you cloned. To remove it, run `node github/install.js --remove`, which takes those three lines out again and keeps your other lines. When one of them shares a line or a statement with code of yours, it changes nothing, names the line and exits 1.
+To update, `git pull` in the folder you cloned. To remove it, run `node github/install.js --remove`, which takes those three lines, and any `rex_github` option, out again and keeps your other lines. When one of them shares a line or a statement with code of yours, it changes nothing, names the line and exits 1.
 
 ## Use
 
@@ -386,6 +386,27 @@ The key runs the action from your own machine's `init.lua`, but the panel starts
 
 `node` has to be on the `PATH` that the other machine's login shell sets, too. A Node from nvm, fnm or a similar manager is often loaded only in `~/.zshrc` or `~/.bashrc`, which the panel's shell doesn't read. The pane then closes with `node: not found`. Load it in `~/.zprofile` or `~/.profile` on that machine, or link `node` into a folder already on that `PATH`, such as `~/.local/bin`.
 
+## As a Rex block (experimental)
+
+With Rex Server 1.1, which is in Rex's preview channel, the panel can be a block that Rex draws itself, with no terminal behind it. It looks and works the same. It's off by default, because the Lua block API it uses may still change.
+
+To try it, set `rex_github` above the panel's `dofile` line in `init.lua`, then run `rex config reload`:
+
+```lua
+rex_github = { block = true }
+dofile("/Users/you/.config/rex/rex-extensions/github/rex-github.lua")
+```
+
+The key then opens the block. Where the session's server doesn't offer it (Rex 1.0, another machine whose own `init.lua` doesn't ask for it, or a plugin that failed), the key opens the terminal panel. To go back, take the line out. What differs:
+
+- It comes back after a restart of Rex's server, on the repo it showed.
+- **Refresh Pull Requests and Issues** is in the command palette, and `rex block call -b rex-github refresh` runs it from a shell.
+- Its colors are your theme's own. The terminal panel also adjusts them to be readable on your background, and shades the selected row, which has only its bar here.
+- In the search and the settings, you can type ASCII and the letters of languages written in Latin script, accents included. Paste any other text.
+- It gets your login shell's `PATH`, but no other variable your shell sets. If you need `GH_TOKEN`, `REX_GITHUB_MOTION` or `XDG_STATE_HOME`, set it in the environment of Rex's server.
+
+When the panel can't start, the block says why; `r` tries again. `ctrl+c` closes the block even when the panel doesn't answer. `rex server status` lists the `rex-github` plugin and its last error.
+
 ## Needs
 
 - Rex on macOS or Linux, with a server that speaks API revision 8 or later (`rex version` shows it).
@@ -407,6 +428,7 @@ Rex runs `init.lua` and the panel as your user, with no sandbox. This one:
 - when you press an issue's Close button a second time: runs `gh issue close` (`glab issue close` on GitLab) in the repo's folder for that issue (see [Close an issue](#close-an-issue));
 - when you click Resolve or Review, or press `a`: reads the profiles file, runs `rex` to read the foreground program of the panes in its tab and `rex split` to open a pane that runs the profile's agent with the skill and the number, or your custom prompt. For mcc, it first runs `mcc env` in the repo, with the mcc profile's name for a profile imported from mcc. It reads the skill folders listed under [Resolve and review with an agent](#resolve-and-review-with-an-agent). With a custom prompt it doesn't run `mcc env` or read the skill folders;
 - runs `open` (macOS) or `xdg-open` (Linux) when you open a row or the repo;
+- as a [Rex block](#as-a-rex-block-experimental): Rex runs `rex_github_block.lua` in a process of its own, which runs `node block-helper.js` while a panel is open, with your login shell's `PATH`; that runs one `node panel.js --block` for each open panel. The panel reads and changes the layout through the block instead of running `rex api call`, and Rex saves the pane it follows and that pane's folder with the block;
 - when you run `install.js`: runs `rex config check`, a `rex do` script that loads your `init.lua` to list the keys it binds, edits `init.lua` (see [Install](#install)), and runs `rex config reload`;
 - when you press `i` or **+ Import** in the settings: runs `mcc usage --json-v2`, then, for each profile you import, `mcc env -q --shell bash <name>`, each stopped after 15 seconds, and reads that profile's `settings.json` (see [Import from mcc](#import-from-mcc));
 - when you press **Test** (or ctrl-t) in the profile form: runs the profile's command with `--version`, and for mcc `mcc env -q --shell bash` (with the mcc profile's name for an imported one), and with a model `pi --list-models` or `opencode models`, in the repo's folder, each stopped after 15 seconds; it writes nothing and opens no pane (see [Test a profile](#test-a-profile));
@@ -458,9 +480,10 @@ node --test
 
 - `rex-github.lua`: the `github_panel` action, which opens the panel beside the focused pane or closes it.
 - `panel.js`: the panel itself. Plain Node, no npm packages.
+- `rex_github_block.lua` and `block-helper.js`: the panel [as a Rex block](#as-a-rex-block-experimental), which draws what `panel.js --block` sends it.
 - `profiles.cjs`: the agent profiles and custom prompts: their rules, the file's format, and how a profile becomes a command line. A copy of herdr-github's, with Rex's file path.
 - `install.js`: adds the panel and a key to `init.lua`, or takes them out.
-- `test/`: unit tests for the text and row rendering, for reading GitHub and GitLab JSON, for which row a click opens, for what a search, each filter and each sort shows and which row a key or a click then acts on, for what a failed open shows and how URLs and links are drawn, for following the focused pane and what Resolve and Review run with each profile and custom prompt, with stand-ins for `rex` and `mcc`, for the profile menu and the settings view, for the Merge button and what a merge runs, for the Close button and what a close runs, with stand-ins for `git`, `gh` and `glab`, for GitHub's status in the header, with a stand-in for githubstatus.com, for the profiles' rules and file, and for which key `install.js` picks and how it edits `init.lua`.
+- `test/`: unit tests for the text and row rendering, for reading GitHub and GitLab JSON, for which row a click opens, for what a search, each filter and each sort shows and which row a key or a click then acts on, for what a failed open shows and how URLs and links are drawn, for following the focused pane and what Resolve and Review run with each profile and custom prompt, with stand-ins for `rex` and `mcc`, for the profile menu and the settings view, for the Merge button and what a merge runs, for the Close button and what a close runs, with stand-ins for `git`, `gh` and `glab`, for GitHub's status in the header, with a stand-in for githubstatus.com, for the profiles' rules and file, for which key `install.js` picks and how it edits `init.lua`, and for the block, with a stand-in for Rex's block API.
 
 ## License
 

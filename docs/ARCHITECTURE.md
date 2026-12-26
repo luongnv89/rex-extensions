@@ -67,7 +67,21 @@ What shaped it, as of 1.1.0-preview.2:
 - `self:copy(text)` sends `clipboard_written`, as a terminal's own copy does, and the app puts the text on the clipboard.
 - Clicks and the wheel both reach `on.mouse`: `{ kind = "press", button, x, y }`, counted from 1, and `{ kind = "wheel", dy }`.
 - A command a plugin starts has `REX_SERVER` in its environment, but not always `REX_BIN_DIR` (1.1.0-preview.2 leaves it out), so it has to find `rex` itself, as `findRex` in the sessions `helper.js` does. That `rex` then works on the server that holds the block, for sessions other than the block's own too.
-- To see a block without the app, `rex capture -b BLOCK` prints what it draws and `rex send-key -b BLOCK KEY` presses a key in it.
+- To see a block without the app, `rex capture -b BLOCK` prints what it draws and `rex send-key -b BLOCK KEY` presses a key in it. The block starts with its first size, so without an app, call its `resize` method first. While no app shows a block, Rex redraws it at most once a second, except in answer to a key.
+- Only the keys named in the type's `keys` reach a block, so every character that can be typed in a text field has to be named. A paste reaches `on.paste` whole, as `{ text }`, but only once the block has a size: before that, it comes as keys.
+- `rex.tui.style` takes `fg` as a color name, a number or `#rrggbb`, and `link` for a hyperlink. It ignores a field it doesn't know, with a warning in the server's log.
+- Lua has one kind of table, so an empty list in an answer from Rex's API reaches Node as `{}`.
+
+### The github panel as a block (experimental)
+
+`rex_github = { block = true }` does the same for github, with the flavor `com.luongnv.github.panel`, and all of the above holds:
+
+`rex_github_block.lua` ⇄ `block-helper.js` (JSON lines) ⇄ one `panel.js --block` per open block
+
+- `panel.js` reads a key, a paste, a click or a turn of the wheel from the block as the terminal's own bytes for it, through the same `onInput`. So a paste over the lists is dropped, and can't press Merge.
+- The action passes the focused pane and its folder as the block's options, as it passes `--target` and `--cwd` to the terminal panel. The panel sends the ones it follows since, which are saved with the block for a restart of the server.
+- It still looks at its tab every 2 seconds, through the block.
+- `block-helper.js` finds `rex`, which starts the agents, and sets `BROWSER` to `rex-open` as Rex's terminals do.
 
 The full list of what each panel runs is in its README's "What it runs": [github](../github/README.md#what-it-runs), [mcc](../mcc/README.md#what-it-runs).
 
@@ -112,7 +126,7 @@ The server must speak API revision 8 or later.
 | `rex.call("session.view")` | github, mcc, sessions, sidebar | Read a session's windows, layers and blocks. |
 | `session.list_clients` (via `rex api call`) | github `panel.js` | Whether a phone is attached, for the touch layout. An error leaves the layout as it is. |
 | `rex.call("session.new_split")` | github, mcc, sessions | Open the panel. |
-| `rex.plugin`, `rex.block_type`, `rex.tui.style`, `rex.call("block_creator.list")` | sessions, and mcc when asked for | A block Rex draws (Rex Server 1.1). |
+| `rex.plugin`, `rex.block_type`, `rex.tui.style`, `rex.call("block_creator.list")` | sessions, and github and mcc when asked for | A block Rex draws (Rex Server 1.1). |
 | `rex.call("block.close")` | github, mcc, sessions | Close the panel. |
 | `rex.call("block.method", { method = "process" })` | github (Lua and `panel.js`), mcc `panel.js`, sessions | The program running in a pane, and its folder. |
 | `rex.call("session.list")` | sidebar | Every session, at start and when it's turned off. |
@@ -139,6 +153,7 @@ The server must speak API revision 8 or later.
 - `install.test.js` points `REX_<NAME>_REX` at a stand-in `rex` script, steered by `FAKE_REX_LOG` and `FAKE_REX_REJECT`, and `REX_CONFIG` at a temporary file.
 - `github/test/panel.test.js` replaces `child_process.spawn` and `execFile` to fake `git`, `gh`, `glab` and `rex`.
 - `mcc/test/block.test.js` runs `block-helper.js` with a stand-in panel, then with the real `panel.js` and a stand-in `mcc`, and `rex_mcc_block_spec.lua` against a stand-in for Rex's block API.
+- `github/test/block.test.js` does the same for github, with a stand-in `git` and `gh`, and `rex_github_block_spec.lua`.
 - `sessions/test/reader.test.js` reads transcripts in a temporary home folder, `view.test.js` presses keys and clicks in frames with no Rex, `figures.test.js` compares drawn numbers with what they should look like, `width.test.js` drags and splits a tab made up in the test, and `helper.test.js` runs `helper.js` with a stand-in `rex` and `mcc`. `lua.test.js` runs its two Lua specs.
 - `github` and `mcc` run `test/rex_<name>_spec.lua` under Lua 5.1 or LuaJIT through `test/rex_<name>.test.js`. `sidebar` runs its three specs, with a stand-in `rex` for the watcher and the loader, through `test/lua.test.js`.
 

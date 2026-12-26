@@ -8,6 +8,9 @@
 // it opened beside, and that pane's folder. When panel.js is under $HOME, the path
 // is resolved under the $HOME of the machine the pane runs on, through `sh -c`.
 // Rex sets REX_BLOCK, the panel's pane; older Rex also set REX_SESSION.
+//
+// With `--block` it runs behind a Rex block instead of in a terminal (block-helper.js):
+// it sends its lines as styled pieces, and gets keys, clicks and sizes as messages.
 "use strict";
 // oxlint-disable no-control-regex -- matching terminal escapes and control characters is on purpose here
 const { execFile, spawn } = require("node:child_process");
@@ -126,6 +129,26 @@ function cellWidth(cp) {
 }
 // A line as a terminal shows it, without colors or links.
 const bare = (text) => text.replace(/\x1b\[[0-9;]*m/g, "").replace(/\x1b\]8;[^\x07\x1b]*(?:\x1b\\|\x07)/g, "");
+// A line with SGR codes and links, as the pieces the Rex block draws (rex_github_block.lua):
+// a plain string, or [text, style, url]. The style is the codes in force, with a color given
+// by its parts as #rrggbb: "1;4;#d73a4a". The url is there for a link only.
+function spans(line) {
+  const out = [];
+  let codes = [], url = "", at = 0;
+  const push = (text) => { if (text) out.push(url ? [text, codes.join(";"), url] : codes.length ? [text, codes.join(";")] : text); };
+  for (const m of line.matchAll(/\x1b\[([0-9;]*)m|\x1b\]8;[^;]*;([^\x07\x1b]*)(?:\x1b\\|\x07)/g)) {
+    push(line.slice(at, m.index));
+    at = m.index + m[0].length;
+    if (m[2] !== undefined) { url = m[2]; continue; }
+    const given = m[1].replace(/38;2;(\d+);(\d+);(\d+)/g, (_, r, g, b) => `#${[r, g, b].map((v) => Number(v).toString(16).padStart(2, "0")).join("")}`);
+    for (const c of given.split(";")) {
+      if (c === "" || c === "0") codes = [];
+      else if (!codes.includes(c)) codes.push(c);
+    }
+  }
+  push(line.slice(at));
+  return out;
+}
 const width = (text) => { let w = 0; for (const ch of text) w += cellWidth(ch.codePointAt(0)); return w; };
 
 // Cut to `max` cells, ending in "…" when something was dropped.
@@ -506,7 +529,9 @@ async function pollPhone() {
   if (!SELF || ui.prefs.touch !== "auto") return;
   const r = await rexApi("session.list_clients");
   if (r.error) return;
-  const phone = (r.result?.clients ?? []).some((c) => /^(ios|android)$/i.test(c.info?.platform ?? "") && c.connection_state !== "lost");
+  // The block's answer has an empty list as {}, as Lua's tables don't say which they are.
+  const clients = r.result?.clients;
+  const phone = (Array.isArray(clients) ? clients : []).some((c) => /^(ios|android)$/i.test(c.info?.platform ?? "") && c.connection_state !== "lost");
   if (phone === ui.phone) return;
   ui.phone = phone;
   ui.follow = true;
@@ -661,6 +686,7 @@ let target = given.target || null;
 // Rex doesn't answer, and asked again on the next call.
 let session = process.env.REX_SESSION || null;
 async function sessionId() {
+  if (inBlock) return (await rexApi("session.view")).result?.session_id ?? null;
   if (session || !SELF) return session;
   const r = await run(REX, ["api", "call", "-s", SELF, "session.view", "{}"], { timeout: 5000 }).catch(() => null);
   if (r?.code !== 0) return null;
@@ -673,12 +699,44 @@ async function sessionId() {
 
 // One Rex API call: { result } with its JSON, or { error } with why it failed.
 async function rexApi(method, args = {}, timeout = 5000) {
+  if (inBlock) return askBlock(method, args, timeout);
   const id = await sessionId();
   if (!id) return { error: "Can't find the panel's Rex session" };
   const r = await run(REX, ["api", "call", "-s", id, method, JSON.stringify({ session_id: id, ...args })], { timeout }).catch((e) =>
     ({ code: -1, stdout: "", stderr: e.code === "ENOENT" ? "rex isn't installed" : e.message }));
   if (r.code !== 0) return { error: rexError(r) };
   try { return { result: JSON.parse(r.stdout) }; } catch { return { error: "Can't read rex's answer" }; }
+}
+
+// Whether the panel runs behind a Rex block (--block), and the last frame it sent it.
+let inBlock = false, painted = null;
+// Send the block a message. When that fails the block is closed, which the write can find out
+// before `disconnect` comes; without a callback, Node would throw the error.
+function tell(message) {
+  process.send(message, (error) => { if (error) process.exit(0); });
+}
+// rexApi through the block, which calls Rex itself: no `rex` program to find or start. The
+// block adds the session.
+const calling = new Map(); // call number → what to do with its answer
+let calls = 0;
+function askBlock(method, args, timeout) {
+  return new Promise((resolve) => {
+    const n = ++calls;
+    const timer = setTimeout(() => answer({ n, error: "Rex didn't answer" }), timeout);
+    calling.set(n, ({ result, error }) => { clearTimeout(timer); resolve(result == null ? { error: clean(error || "Rex gave no answer") } : { result }); });
+    tell({ call: method, args, n });
+  });
+}
+function answer(m) {
+  calling.get(m.n)?.(m);
+  calling.delete(m.n);
+}
+// The pane followed and its folder, which Rex saves with the block: after a restart of its
+// server, the panel opens on the same repo.
+let placed = "";
+function savePlace() {
+  const place = { target, cwd }, text = JSON.stringify(place);
+  if (inBlock && text !== placed) { placed = text; tell({ place }); }
 }
 
 // The rex CLI prints "Error: <reason>" on stderr.
@@ -712,6 +770,7 @@ async function locate() {
     const proc = await processOf(target);
     const dir = proc?.foreground?.cwd ?? proc?.child?.cwd;
     if (dir) cwd = dir;
+    savePlace();
   } catch {}
 }
 
@@ -2619,7 +2678,13 @@ function footCells(items) {
   return [{ label: "▲", id: "bar:up", action: () => move(-1) }, { label: "▼", id: "bar:down", action: () => move(1) }];
 }
 
+// Put the lines on screen: in the terminal, or through the Rex block, when they changed.
 function paint(out, rows) {
+  if (inBlock) {
+    const lines = out.slice(0, rows).map(spans), text = JSON.stringify(lines);
+    if (text !== painted) { painted = text; tell({ lines }); }
+    return;
+  }
   let frame = `${ESC}?2026h`;
   out.slice(0, rows).forEach((l, i) => { frame += `${ESC}${i + 1};1H${l}${ESC}0m${ESC}K`; });
   process.stdout.write(frame + `${ESC}J${ESC}?2026l`);
@@ -3810,6 +3875,7 @@ const MODES_ON = `${ESC}?1049h${ESC}?25l${ESC}?1000h${ESC}?1006h${ESC}?2004h`;
 const MODES_OFF = `${ESC}?2004l${ESC}?1006l${ESC}?1000l${ESC}?25h${ESC}?1049l`;
 
 function quit() {
+  if (inBlock) return process.send({ quit: true }, () => process.exit(0));
   process.stdout.write(MODES_OFF);
   process.exit(0);
 }
@@ -3944,6 +4010,24 @@ function onInput(data) {
     else if (k === "?") openHelp(autopilot ? "autopilot" : "main");
   }
   if (ui.pasting) pasteText(pasted);
+}
+
+// One message from the Rex block, through block-helper.js. A paste, a click or a turn of the
+// wheel is read as the terminal's report of it, whose cells count from 1 as Rex's do.
+function onMessage(m) {
+  if (m.type === "resize") { setSize(m); onResize(); }
+  else if (m.type === "key") onInput(m.key);
+  // Without its escapes, so that none of it can end the paste and be read as keys.
+  else if (m.type === "paste") onInput(PASTE_START + m.text.replaceAll("\x1b", "") + PASTE_END);
+  else if (m.type === "click") onInput(`${ESC}<0;${m.x};${m.y}M`);
+  else if (m.type === "wheel") onInput(`${ESC}<${m.dy < 0 ? 64 : 65};${m.x};${m.y}M`);
+  else if (m.type === "answer") answer(m);
+  else if (m.type === "refresh") refresh();
+}
+// The block's size stands in for the terminal's: a pipe has none of its own.
+function setSize({ columns, rows }) {
+  process.stdout.columns = columns;
+  process.stdout.rows = rows;
 }
 
 // ── Width ───────────────────────────────────────────────────────────────────
@@ -4116,6 +4200,17 @@ function onResize() {
 
 function main() {
   try { if (fs.readFileSync(path.join(STATE, "view"), "utf8").trim() === "issues") ui.view = "issues"; } catch {}
+  if (process.argv.includes("--block") && process.send) {
+    inBlock = true;
+    process.on("disconnect", () => process.exit(0));
+    // The first message has the block's size; nothing is drawn before it.
+    process.once("message", (m) => {
+      setSize(m);
+      process.on("message", onMessage);
+      begin();
+    });
+    return;
+  }
 
   process.stdout.write(`${MODES_ON}${ESC}2J`);
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
@@ -4129,7 +4224,13 @@ function main() {
     process.stdin.removeAllListeners("data");
     process.stdin.once("data", () => process.exit(1));
   });
+  askColors();
+  begin();
+}
 
+// The timers and first reads, the same in a terminal and in a block. A block doesn't say what
+// its colors are, so it keeps the theme's own.
+function begin() {
   // The one clock for all that moves: a spinner while something runs, and a pressed
   // button drawn back. Nothing else redraws by itself, nor while the tab is hidden.
   setInterval(() => {
@@ -4142,7 +4243,7 @@ function main() {
   setInterval(async () => {
     const hidden = !ui.visible;
     await locate();
-    if (hidden && ui.visible) askColors();
+    if (hidden && ui.visible && !inBlock) askColors();
     // Fetch only while the panel's tab is on screen: a hidden panel keeps running.
     if (ui.visible && (cwd !== ui.context || Date.now() - ui.fetchedAt > STALE)) refresh();
     pollStatus();
@@ -4151,7 +4252,6 @@ function main() {
   }, POLL);
 
   live = true;
-  askColors();
   readPrefs();
   try { readStore(); } catch {}
   draw();
@@ -4184,6 +4284,8 @@ else {
     rowButtons, readiness, pollPhone, toneFrom, askColors, readPrefs, savePref,
     // Auto-pilot (#31): the mode's toggle, Start, the issues it sends, and the new pane's label.
     toggleAutopilot, startAutopilot, checkedNumbers, paneLabel,
+    // The Rex block's side: its messages, and a switch into block mode for tests.
+    spans, onMessage, setBlock: (on) => { inBlock = on; painted = null; placed = ""; },
     state: () => ({ cwd, target }),
     // Tests point the panel at another followed pane, or none.
     follow: (pane) => { target = pane; },
