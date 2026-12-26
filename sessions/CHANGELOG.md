@@ -8,13 +8,16 @@
 
 ### Changed
 
-- **The numbers stand out ([#170](https://github.com/luongnv89/rex-extensions/issues/170)).** The sessions and what they cost are drawn three rows high at the top of the panel, with the full transcripts, the live ones and the pull requests below them, or all five side by side in a wide one. A session's **Overview** opens the same way, with its duration and cost. A panel of fewer than 24 rows keeps the numbers on its first lines, in bold.
+- **The numbers stand out ([#170](https://github.com/luongnv89/rex-extensions/issues/170)).** The sessions, the full transcripts, the live ones, what they cost and the pull requests are drawn two rows high at the top of the panel, all the same size. A session's **Overview** opens the same way, with its duration, cost, turns, prompts and pull requests. A panel of fewer than 24 rows, or a very narrow one, keeps the numbers on its first lines, in bold.
 - **The sessions open in a side panel ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** The **Claude Code Sessions** action opens a panel on the right of the current tab, as rex-github does, instead of a tab of its own. In that tab the key closes it, and each tab has its own panel.
 - **Laid out for a panel ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** Below 60 columns a session takes two rows, and the details stack what stands side by side in a wide block. The filters, keys and tabs wrap instead of being cut, at any width.
 - **Resume and Fork open next to your pane ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** They split the pane you opened the panel from, else another terminal of the tab, and the panel only when there is none.
 
+- **Colors to skim a session's values by.** In the list, the time is blue, the cost yellow and the profile magenta, instead of all being dim.
+
 ### Fixed
 
+- **Resume, Fork and Focus find Rex.** They failed with "rex isn't installed" where Rex starts the panel's helper without `REX_BIN_DIR` and the login shell's `PATH` doesn't have `rex`. They now also look in the Rex app's own folder. The panel keeping its width needed this too.
 - **The details leave out what isn't known ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** A session without a duration, cost or changed lines said "false" for them.
 
 ## 0.1.0 (2026-12-25)

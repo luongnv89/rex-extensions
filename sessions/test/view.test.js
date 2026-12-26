@@ -522,35 +522,43 @@ test("in a panel the time is a short one when the profiles need its room", (t) =
 });
 
 // The digits of figures.js, to read what a tall block draws large.
-const SHAPES = ["▄▄▄█ ██▄█", "▄▄  █ ▄█▄", "▄▄▄▄▄██▄▄", "▄▄▄ ▄█▄▄█", "▄ ▄█▄█  █", "▄▄▄█▄▄▄▄█", "▄▄▄█▄▄█▄█", "▄▄▄  █  █", "▄▄▄█▄██▄█", "▄▄▄█▄█▄▄█"];
-// The rows with large numbers: where they start, how many there are, and the numbers.
+const SHAPES = ["🬚🬓🬲▌", "🬩 🬷🬏", "🬋🬓🬴🬐", "🬋🬓🬯▌", "🬓🬓🬂▌", "🬚🬃🬰▌", "🬚🬃🬴▌", "🬋🬓 ▌", "🬚🬓🬴▌", "🬚🬓🬰▌"];
+const DRAWN = /[\u{1fb00}-\u{1fb3b}▌▐█]/u;
+// The rows with large numbers: where they start, how many there are in a band, and the numbers of
+// every band.
 function large(lines) {
-  const at = lines.findIndex((l) => l.includes("▄")), rows = lines.slice(at).findIndex((l) => !/[▄█]/.test(l));
+  const at = lines.findIndex((l) => DRAWN.test(l)), rows = lines.slice(at).findIndex((l) => !DRAWN.test(l));
   if (at < 0) return { rows: 0, numbers: [] };
-  let read = "";
-  for (let x = 0; x < Math.max(...lines.slice(at, at + 3).map((l) => l.length));) {
-    const cell = lines.slice(at, at + 3).map((l) => l.slice(x, x + 3).padEnd(3)), digit = SHAPES.indexOf(cell.join(""));
-    read += digit >= 0 ? digit : cell.map((l) => l[0]).join("").trim() || " ";
-    x += digit >= 0 ? 3 : 1;
+  const numbers = [];
+  for (let y = at; DRAWN.test(lines[y]); y += rows + 1) {
+    // By characters: those of the digits are two of a string's units long.
+    const both = lines.slice(y, y + 2).map((l) => [...l]);
+    let read = "";
+    for (let x = 0; x < Math.max(...both.map((l) => l.length));) {
+      const digit = SHAPES.indexOf(both.map((l) => l.slice(x, x + 2).join("").padEnd(2)).join(""));
+      read += digit >= 0 ? digit : both.map((l) => l[x] ?? "").join("").trim() || " ";
+      x += digit >= 0 ? 2 : 1;
+    }
+    numbers.push(...read.trim().split(/ +/));
   }
-  return { at, rows, numbers: read.trim().split(/ {2,}/).map((n) => n.replaceAll(" ", "")) };
+  return { at, rows, numbers };
 }
 const lots = (n) => [LIVE, ...Array.from({ length: n - 1 }, (_, i) => session(i + 2, { cost: 100, prs: [{ number: i, url: "u" + i }] }))];
 
 test("the stats are the largest part of the view when it opens, at every width", () => {
   const at = (columns, rows = 45) => open(lots(26), { columns, rows }).lines();
   for (const [columns, numbers, below] of [
-    [36, ["26", "~$2,500"], [/^ sessions +cost *$/, /^ 26 full · 1 live · 25 PRs *$/]],
+    [36, ["26", "26", "1", "~$2,500", "25"], [/^ sessions +full +live +cost +PRs *$/]],
     [60, ["26", "26", "1", "~$2,500", "25"], [/^ sessions +full +live +cost +PRs *$/]],
     [130, ["26", "26", "1", "~$2,500", "25"], [/^ sessions +full transcripts +live +cost +pull requests *$/]],
   ]) {
     const lines = at(columns), found = large(lines);
-    assert.deepEqual(found, { at: 1, rows: 3, numbers }, "right below the project's name at " + columns);
-    below.forEach((want, i) => assert.match(lines[4 + i], want));
-    assert.match(lines[4 + below.length], /^─+$/);
-    assert.ok(lines.slice(5 + below.length).every((l) => !/[▄█]/.test(l)), "nothing else is that large");
+    assert.deepEqual(found, { at: 1, rows: 2, numbers }, "right below the project's name at " + columns);
+    below.forEach((want, i) => assert.match(lines[3 + i], want));
+    assert.match(lines[3 + below.length], /^─+$/);
+    assert.ok(lines.slice(4 + below.length).every((l) => !DRAWN.test(l)), "nothing else is that large");
   }
-  assert.equal(large(at(36, 24)).rows, 3, "from 24 rows on");
+  assert.equal(large(at(36, 24)).rows, 2, "from 24 rows on");
   assert.equal(large(at(36, 23)).rows, 0, "a shorter block has more use for the rows");
   assert.match(at(36, 23).slice(0, 3).join("|"), /^ app {2}26 sessions .*\| 26 full · 1 live · ~\$2,500 · 25 PRs\|/);
 });
@@ -567,6 +575,24 @@ test("the live count is green while a session is live, large and as text", () =>
   }
 });
 
+test("the time, the cost and the profile each have a color of their own, in both layouts", () => {
+  const list = [session(2), LIVE, session(3, { cost: null })];
+  for (const columns of [130, 58]) {
+    const b = open(list, { columns, rows: 45 }), rows = b.view.frame();
+    // The style of what reads `text` in the row of a session, or in the one below it.
+    const style = (title, text) => {
+      const at = b.lines().findIndex((l) => l.includes(title));
+      return rows.slice(at, at + (columns < 60 ? 2 : 1)).flat().find((p) => Array.isArray(p) && p[0].trim() === text)?.[1];
+    };
+    const time = b.lines().join("\n").match(/[A-Z][a-z]{2} [ \d]\d \d\d:\d\d/)[0];
+    assert.equal(b.view.selected().id, "id-1", "the live one is selected");
+    assert.deepEqual([time, "2m", "$2.00", "work"].map((text) => style("Session 2", text)), ["34", "90", "33", "35"], "at " + columns);
+    assert.equal(style("Session 1", "now"), "32", "live stays green");
+    assert.equal(style("Session 3", "–"), "90", "a cost that isn't known has no color");
+    if (columns === 130) assert.equal(style("Session 1", "default"), "1;35", "the selected one is bold too");
+  }
+});
+
 test("no number of the stats is cut in a panel", () => {
   const list = lots(1234);
   for (const columns of [20, 24, 30, 36, 39, 45, 50, 59, 60, 65]) {
@@ -574,10 +600,11 @@ test("no number of the stats is cut in a panel", () => {
       const b = open(list, { columns, rows }), lines = b.lines(), filters = lines.findIndex((l) => l.includes("/ Search")), { numbers } = large(lines);
       b.view.setReading();
       assert.equal(b.lines().findIndex((l) => l.includes("/ Search")), filters, "reading again moves no row at " + columns);
-      assert.equal(numbers[0], rows === 45 ? "1,234" : undefined);
-      const top = lines.slice(0, filters).join("\n");
-      for (const [i, part] of ["1,234 sessions", "~$123,300"].entries()) assert.ok(numbers[i] === part.split(" ")[0] || top.includes(part), `${part} at ${columns}: ${top}`);
-      for (const part of ["1,234 full", "1 live", "1,233 PRs"]) assert.ok(top.includes(part), `${part} at ${columns}: ${top}`);
+      const top = lines.slice(0, filters).join("\n"), all = ["1,234 sessions", "1,234 full", "1 live", "~$123,300", "1,233 PRs"];
+      if (rows === 45 && columns >= 30) assert.equal(numbers.length, 5, "all large at " + columns);
+      // All of them large, or none.
+      if (numbers.length) assert.deepEqual(numbers.map((n) => n.replace("~$123.3k", "~$123,300")), all.map((part) => part.split(" ")[0]), "at " + columns);
+      else for (const part of all) assert.ok(top.includes(part), `${part} at ${columns}: ${top}`);
     }
   }
 });
@@ -592,11 +619,11 @@ test("large numbers are whole or not there, and nothing moves below them", () =>
           const above = () => b.view.aroundList().top.length, first = above();
           fits(b, { columns, rows }, what);
           const { rows: high } = large(b.lines());
-          assert.ok(high === 0 || high === 3, what);
+          assert.ok(high === 0 || high === 2, what);
           assert.ok(b.lines().some((l) => l.startsWith("›")), what + ": a session shows");
           b.keys("down");
           assert.equal(above(), first, what + ": the selection moves");
-          if (high) { b.view.note(long); assert.equal(above(), first, what + ": a note"); assert.equal(large(b.lines()).rows, 3, what); }
+          if (high) { b.view.note(long); assert.equal(above(), first, what + ": a note"); assert.equal(large(b.lines()).rows, 2, what); }
         }
       }
     }
@@ -621,16 +648,16 @@ test("a session's numbers open its overview as the project's open the list", () 
     return b.lines();
   };
   const narrow = overview(36, 45), wide = overview(130, 45);
-  assert.deepEqual(large(narrow).numbers, ["6h08", "~$31.32+"]);
+  assert.deepEqual(large(narrow).numbers, ["6h08", "~$31.32+", "2", "2", "1"], "all as large, in two bands");
   assert.match(narrow[large(narrow).at - 1], /^─+$/, "at the top of the tab");
-  assert.match(narrow.join("\n"), /^ duration +cost *\n 2 turns · 2 prompts · 1 PR *$/m);
+  assert.match(narrow.join("\n"), /^ duration +cost +turns *\n.*\n.*\n prompts +PR *$/m);
   assert.deepEqual(large(wide).numbers, ["6h08", "~$31.32+", "2", "2", "1"]);
   assert.match(wide.join("\n"), /^ duration +cost +turns +prompts +pull request *$/m);
   for (const lines of [narrow, wide, overview(36, 23)]) assert.match(lines.join("\n"), /Duration\n? +6h08, of which 2m working/, "what they mean stays below");
   assert.equal(large(overview(36, 23)).rows, 0);
   const b = open([session(2)], { columns: 36, rows: 23 });
   details(2)(b);
-  for (const [rows, high] of [[23, 0], [24, 3], [23, 0]]) { b.view.resize(36, rows); assert.equal(large(b.lines()).rows, high, "after a resize to " + rows); }
+  for (const [rows, high] of [[23, 0], [24, 2], [23, 0]]) { b.view.resize(36, rows); assert.equal(large(b.lines()).rows, high, "after a resize to " + rows); }
   // Nothing was said in it yet: no numbers, and no rows for them.
   const empty = overview(36, 30, { turns: 0, prompts: [], prs: [] }, session(2, { duration: null, cost: null }));
   assert.equal(large(empty).rows, 0);

@@ -15,9 +15,12 @@
 const { stats, plain } = require("./reader.js");
 const { TABS, some } = require("./detail.js");
 const { band, small } = require("./figures.js");
-const { NARROW, width, fit, wrap, clip, padEnd, padStart, clock, when, lasted, dollars } = require("./text.js");
+const { NARROW, width, fit, wrap, clip, padEnd, padStart, clock, when, lasted, dollars, count } = require("./text.js");
 
-const BOLD = "1", REVERSE = "7", DIM = "90", RED = "31", GREEN = "32", YELLOW = "33", CYAN = "36";
+const BOLD = "1", REVERSE = "7", DIM = "90", RED = "31", GREEN = "32", YELLOW = "33", BLUE = "34", MAGENTA = "35", CYAN = "36";
+// Each value of a session has its own color, to find it down the list. Cyan is what can be
+// clicked, and green what is live.
+const TIME = BLUE, COST = YELLOW, PROFILE = MAGENTA;
 // How long Delete waits for its second press, and how long a note stays. A second press
 // sooner than SURE_MS is a double click or a key held down, whose first repeat comes after
 // half a second, and not an answer.
@@ -462,10 +465,10 @@ class View {
     if (!this.scan) return { first: [this.ends([[" Claude Code sessions", BOLD]], right)], more: [], figures: [] };
     const n = stats(this.scan.sessions), number = (value) => value.toLocaleString("en-US"), s = (value) => (value === 1 ? "" : "s");
     const all = [
-      { value: number(n.sessions), label: "session" + s(n.sessions), main: true },
+      { value: number(n.sessions), label: "session" + s(n.sessions) },
       { value: number(n.full), label: "full transcript" + s(n.full), short: "full" },
       { value: number(n.live), label: "live", style: n.live ? GREEN : undefined },
-      n.cost !== null && { value: "~" + dollars(n.cost), label: "cost", bare: true, main: true },
+      n.cost !== null && { value: "~" + dollars(n.cost), brief: n.cost >= 1000 ? "~$" + count(n.cost) : undefined, label: "cost", bare: true },
       { value: number(n.prs), label: "pull request" + s(n.prs), short: "PR" + s(n.prs) },
     ].filter(Boolean);
     const name = " " + this.scan.project.name + "  ", large = this.rows >= TALL && band(all, this.columns);
@@ -532,15 +535,15 @@ class View {
   opens(line, s) { line.to(this.columns).hits.push([0, this.columns, () => this.open(s)]); return line; }
 
   sessionRow(s, columns) {
-    const on = s.key === this.chosen, line = this.row(), style = on ? BOLD : "";
+    const on = s.key === this.chosen, line = this.row(), style = on ? BOLD : "", tint = (color) => (on ? BOLD + ";" + color : color);
     line.add(on ? "›" : " ", CYAN).add(s.status === "live" ? "●" : " ", GREEN);
     for (const [c, x, w] of columns) {
       line.to(x);
-      if (c === "time") line.add(padEnd(s.status === "live" ? "now" : when(s.end), w), s.status === "live" ? GREEN : style || DIM);
-      if (c === "profile") line.add(padEnd(fit(s.profile, w), w), style);
+      if (c === "time") line.add(padEnd(s.status === "live" ? "now" : when(s.end), w), s.status === "live" ? GREEN : tint(TIME));
+      if (c === "profile") line.add(padEnd(fit(s.profile, w), w), tint(PROFILE));
       if (c === "title") line.add(padEnd(fit(nameOf(s), w), w), style || this.shade(s));
       if (c === "duration") line.add(padStart(lasted(s.duration), w), style || DIM);
-      if (c === "cost") line.add(padStart(dollars(s.cost, s.partial), w), style || DIM);
+      if (c === "cost") line.add(padStart(dollars(s.cost, s.partial), w), s.cost === null ? style || DIM : tint(COST));
       if (c === "action") line.add(...this.buttonOf(s));
     }
     return this.opens(line, s);
@@ -565,8 +568,8 @@ class View {
     // Without room for some of the title too, the button goes: its key stays.
     const right = this.columns - width(button[0]) >= 12 ? [button, [" "]] : [];
     const title = this.ends([[on ? "›" : " ", CYAN], [live ? "●" : " ", GREEN], [" "], [nameOf(s), on ? BOLD : this.shade(s)]], right);
-    const under = this.row().add("   ").add(padEnd(live ? "now" : time < 12 ? briefly(s.end) : when(s.end), time), live ? GREEN : DIM)
-      .add([padStart(lasted(s.duration), duration), padStart(dollars(s.cost, s.partial), cost), s.profile].map((one) => gap + one).join(""), DIM);
+    const under = this.row().add("   ").add(padEnd(live ? "now" : time < 12 ? briefly(s.end) : when(s.end), time), live ? GREEN : TIME)
+      .add(gap + padStart(lasted(s.duration), duration), DIM).add(gap + padStart(dollars(s.cost, s.partial), cost), s.cost === null ? DIM : COST).add(gap + s.profile, PROFILE);
     return [this.opens(title, s), this.opens(under, s)];
   }
 

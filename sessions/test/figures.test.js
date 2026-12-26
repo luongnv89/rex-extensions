@@ -2,42 +2,39 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { band, small } = require("../figures.js");
+const { width } = require("../text.js");
 
 const draw = (rows) => rows.map((row) => row.map(([text]) => text).join("").trimEnd());
 const styles = (rows, what) => rows.flat().filter(([text]) => text.includes(what)).map(([, style]) => style);
-const SESSIONS = { value: "144", label: "sessions", main: true };
-const COST = { value: "~$21.40+", label: "cost", bare: true, main: true };
+const SESSIONS = { value: "144", label: "sessions" };
+const COST = { value: "~$21.40+", label: "cost", bare: true };
 const FULL = { value: "1,238", label: "full transcripts", short: "full" };
 const LIVE = { value: "1", label: "live", style: "32" };
 
-test("a number is drawn three rows high over its label", () => {
-  assert.deepEqual(draw(band([{ value: "0123456789", label: "digits", main: true }], 60)), [
-    " ▄▄▄ ▄▄  ▄▄▄ ▄▄▄ ▄ ▄ ▄▄▄ ▄▄▄ ▄▄▄ ▄▄▄ ▄▄▄",
-    " █ █  █  ▄▄█  ▄█ █▄█ █▄▄ █▄▄   █ █▄█ █▄█",
-    " █▄█ ▄█▄ █▄▄ ▄▄█   █ ▄▄█ █▄█   █ █▄█ ▄▄█",
+test("a number is drawn two rows high over its label", () => {
+  assert.deepEqual(draw(band([{ value: "0123456789", label: "digits" }], 60)), [
+    " 🬚🬓🬩 🬋🬓🬋🬓🬓🬓🬚🬃🬚🬃🬋🬓🬚🬓🬚🬓",
+    " 🬲▌🬷🬏🬴🬐🬯▌🬂▌🬰▌🬴▌ ▌🬴▌🬰▌",
     " digits",
   ]);
-  assert.deepEqual(draw(band([COST, { value: "6h08", label: "duration", main: true }], 60)), [
-    " ~$▄▄▄ ▄▄  ▄ ▄ ▄▄▄+    ▄▄▄ ▄▄▄ ▄▄▄",
-    "   ▄▄█  █  █▄█ █ █     █▄▄ █ █ █▄█",
-    "   █▄▄ ▄█▄.  █ █▄█     █▄█h█▄█ █▄█",
-    " cost                  duration",
+  assert.deepEqual(draw(band([COST, { value: "6h08", label: "duration" }], 60)), [
+    " ~$🬋🬓🬩  🬓🬓🬚🬓+    🬚🬃 🬚🬓🬚🬓",
+    "   🬴🬐🬷🬏.🬂▌🬲▌     🬴▌h🬲▌🬴▌",
+    " cost            duration",
   ], "what isn't a digit is a cell of text: a currency at the top, a unit at the foot");
 });
 
-test("as many figures are large as fit, and the rest is text below, none cut", () => {
-  const all = [SESSIONS, FULL, LIVE, COST], last = (columns) => draw(band(all, columns)).slice(3);
-  assert.deepEqual(last(80), [" sessions       full transcripts    live    cost"]);
-  assert.deepEqual(last(60), [" sessions      full              live   cost"], "with the short labels first");
-  assert.deepEqual(last(36), [" sessions       cost", " 1,238 full · 1 live"], "then the main ones");
-  assert.deepEqual(last(20), [" sessions", " 1,238 full · 1 live", " ~$21.40+"], "then the first");
-  assert.equal(band(all, 11), null);
-  assert.equal(draw(band(all, 12))[3], " sessions");
-});
-
-test("without a main figure there is nothing to draw", () => {
+test("figures are all drawn large, in one row or two, or none is", () => {
+  const all = [SESSIONS, { ...FULL, value: "38" }, LIVE, { ...COST, value: "~$1,617", brief: "~$1.6k" }, { value: "31", label: "pull requests", short: "PRs" }];
+  const labels = (columns, figures = all) => band(figures, columns) && draw(band(figures, columns)).filter((row) => /[a-z]{3}/i.test(row)).map((row) => row.trim().split(/ +/).join(" "));
+  const costs = (columns) => (draw(band(all, columns))[1].includes("k") ? "brief" : "whole");
+  assert.deepEqual([labels(80), costs(80)], [["sessions full transcripts live cost pull requests"], "whole"]);
+  assert.deepEqual([labels(45), costs(45)], [["sessions full live cost PRs"], "whole"], "with the short labels first");
+  assert.deepEqual([labels(35), costs(35)], [["sessions full live cost PRs"], "brief"], "then the brief values");
+  assert.deepEqual([labels(30), costs(30)], [["sessions full live", "cost PRs"], "whole"], "then in two bands");
+  assert.equal(labels(15), null, "not in three");
+  for (let columns = 1; columns < 90; columns++) for (const row of band(all, columns) ?? []) assert.ok(row.reduce((sum, [text]) => sum + width(text), 0) <= columns, "at " + columns);
   assert.equal(band([], 80), null);
-  assert.equal(band([FULL, LIVE], 80), null);
 });
 
 test("a number is bold and its label dim, unless the figure has a style of its own", () => {
