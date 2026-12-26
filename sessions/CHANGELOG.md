@@ -2,18 +2,19 @@
 
 ## Unreleased
 
+## 0.2.0 (2026-12-26)
+
 ### Added
 
 - **The panel keeps its width ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** It opens 36 columns wide, at most half the tab, or as wide as you last dragged it, and goes back to that when Rex evens out the tab's splits.
 
 ### Changed
 
-- **The numbers stand out ([#170](https://github.com/luongnv89/rex-extensions/issues/170)).** The sessions, the full transcripts, the live ones, what they cost and the pull requests are drawn two rows high at the top of the panel, all the same size. A session's **Overview** opens the same way, with its duration, cost, turns, prompts and pull requests. A panel of fewer than 24 rows, or a very narrow one, keeps the numbers on its first lines, in bold.
+- **The numbers stand out ([#170](https://github.com/luongnv89/rex-extensions/issues/170)).** The sessions, the full transcripts, the live ones, what they cost and the pull requests are drawn two rows high at the top of the panel, all the same size. A session's **Overview** opens the same way, with its duration, cost, turns, prompts and pull requests. In a panel of fewer than 24 rows, or a very narrow one, the list keeps its numbers on its first lines, in bold, and the **Overview** has them only among its other details.
 - **The sessions open in a side panel ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** The **Claude Code Sessions** action opens a panel on the right of the current tab, as rex-github does, instead of a tab of its own. In that tab the key closes it, and each tab has its own panel.
 - **Laid out for a panel ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** Below 60 columns a session takes two rows, and the details stack what stands side by side in a wide block. The filters, keys and tabs wrap instead of being cut, at any width.
 - **Resume and Fork open next to your pane ([#169](https://github.com/luongnv89/rex-extensions/issues/169)).** They split the pane you opened the panel from, else another terminal of the tab, and the panel only when there is none.
-
-- **Colors to skim a session's values by.** In the list, the time is blue, the cost yellow and the profile magenta, instead of all being dim.
+- **Colors to skim a session's values by.** In the list, the time is blue, the cost yellow and the profile magenta. Before, the time and the cost were dim, and the profile plain.
 
 ### Fixed
 

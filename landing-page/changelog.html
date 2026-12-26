@@ -37,6 +37,37 @@
       <li>If you installed sshtab or tabs, run its <code>install.js --remove</code> before you <code>git pull</code>. Already pulled? The <a href="https://github.com/luongnv89/rex-extensions#retired-extensions">README</a> says how to remove them.</li>
     </ul>
 
+    <h2 id="github-0-5-0">github 0.5.0</h2>
+    <p class="meta">2026-12-26 · the PR and issue panel as a Rex block, as an experiment</p>
+    <h3>New</h3>
+    <ul>
+      <li>With Rex Server 1.1, in Rex's preview channel, <code>rex_github = { block = true }</code> in <code>init.lua</code> opens the panel as a block Rex draws itself. It comes back after Rex's server restarts, on the repo it showed, and adds Refresh Pull Requests and Issues to the command palette. It's experimental; the terminal panel stays the default. The <a href="https://github.com/luongnv89/rex-extensions/blob/HEAD/github/README.md#as-a-rex-block-experimental">README</a> says how to try it.</li>
+    </ul>
+    <h3>Improved</h3>
+    <ul>
+      <li><code>install.js --remove</code> also takes out the panel's options in <code>rex_github</code>.</li>
+    </ul>
+
+    <h2 id="sessions-0-2-0">sessions 0.2.0</h2>
+    <p class="meta">2026-12-26 · your sessions in a side panel, with the numbers large at the top</p>
+    <h3>New</h3>
+    <ul>
+      <li>The panel keeps its width. It opens 36 columns wide, at most half the tab, or as wide as you last dragged it.</li>
+    </ul>
+    <h3>Improved</h3>
+    <ul>
+      <li>The sessions open in a panel on the right of the current tab instead of a tab of their own. The same key closes it, and each tab has its own panel.</li>
+      <li>The list and the details fit a narrow panel: a session takes two rows, and the filters, keys and tabs wrap instead of being cut.</li>
+      <li>The number of sessions, their cost and their pull requests are drawn large at the top, and so are a session's own numbers in its overview. In a short or very narrow panel, the list shows them as bold text, and the overview only among its other details.</li>
+      <li>Resume and Fork open next to the pane you opened the panel from.</li>
+      <li>In the list, the time is blue, the cost yellow and the profile magenta, so they are easy to find.</li>
+    </ul>
+    <h3>Fixed</h3>
+    <ul>
+      <li>Resume, Fork and Focus no longer fail with "rex isn't installed" when Rex is only in its app's folder.</li>
+      <li>A session's details leave out a duration, cost or changed lines that aren't known, instead of saying "false".</li>
+    </ul>
+
     <h2 id="sessions-0-1-0">sessions 0.1.0</h2>
     <p class="meta">2026-12-25 · the first release of the Claude Code sessions</p>
     <h3>New</h3>

@@ -14,7 +14,7 @@ How to work on the extensions: what you need, how to run the checks CI runs, how
 
 | Extension | Pattern | Files |
 | --- | --- | --- |
-| github | panel | `rex-github.lua`, `panel.js`, `profiles.cjs`, `install.js`, `docs/preview.svg` |
+| github | panel | `rex-github.lua`, `panel.js`, `profiles.cjs`, `rex_github_block.lua`, `block-helper.js`, `install.js`, `docs/preview.svg` |
 | mcc | panel | `rex-mcc.lua`, `panel.js`, `rex_mcc_block.lua`, `block-helper.js`, `install.js` |
 | sessions | block | `rex-sessions.lua`, `rex_sessions_block.lua`, `helper.js`, `reader.js`, `view.js`, `detail.js`, `figures.js`, `text.js`, `width.js`, `install.js` |
 | sidebar | watcher | `rex-sidebar.lua`, `watcher.lua`, `lib.lua`, `install.js` |
@@ -107,7 +107,7 @@ REX_CONFIG=/tmp/init.lua REX_MCC_NO_RELOAD=1 node mcc/install.js
 REX_CONFIG=/tmp/init.lua REX_MCC_NO_RELOAD=1 node mcc/install.js --remove
 ```
 
-Before each edit it saves the old file as `init.lua.bak-rex-<name>` next to it. `--remove` takes out the lines it added, found by what each statement does (for mcc and sidebar, with their `rex_mcc` or `rex_sidebar` options); for sidebar it also stops the watcher and puts the names back.
+Before each edit it saves the old file as `init.lua.bak-rex-<name>` next to it. `--remove` takes out the lines it added, found by what each statement does (for github, mcc and sidebar, with their `rex_github`, `rex_mcc` or `rex_sidebar` options); for sidebar it also stops the watcher and puts the names back.
 
 ## Style
 
@@ -121,7 +121,7 @@ Oxlint checks JavaScript on commit, with its correctness rules (`.oxlintrc.json`
 ## Add an extension
 
 1. Create the folder `<name>/` with `rex-<name>.lua`, which registers one `rex.action({ name, title, description, category, keywords, run })`.
-2. Copy `install.js` from the closest pattern: github or mcc for a panel, sessions for a block, sidebar for a watcher. Change `REX`'s environment variable (`REX_<NAME>_REX`), `ACTION`, `MODULE`, `CANDIDATES`, `MARKER`, the tree URL in `block()`, the file and action names in `loadsModule`, `isPanel` and `namesPanel` (in mcc, with the `rex_mcc` option name; in sidebar, in `hostsLine`, `isLoad`, `isSidebar`, `namesSidebar`, `statementHosts`, `findHosts`, `withHosts` and the hosts error in `main`, with the `rex_sidebar` option name), and the other `REX_<NAME>_*` variables.
+2. Copy `install.js` from the closest pattern: github or mcc for a panel, sessions for a block, sidebar for a watcher. Change `REX`'s environment variable (`REX_<NAME>_REX`), `ACTION`, `MODULE`, `CANDIDATES`, `MARKER`, the tree URL in `block()`, the file and action names in `loadsModule`, `isPanel` and `namesPanel` (in github and mcc, with the `rex_github` or `rex_mcc` option name; in sidebar, in `hostsLine`, `isLoad`, `isSidebar`, `namesSidebar`, `statementHosts`, `findHosts`, `withHosts` and the hosts error in `main`, with the `rex_sidebar` option name), and the other `REX_<NAME>_*` variables.
 3. Write tests in `<name>/test/`, starting from a copy of the closest `install.test.js`. `scripts/run-tests.sh` runs every folder that has a `test/` folder, so neither it nor `ci.yml` needs a change.
 4. Write a `README.md` with Install, Use, Needs, What it runs, Troubleshooting or Limits, and Remove, and a `CHANGELOG.md` that starts with `## Unreleased`.
 5. Add a row to both tables in the root [README](../README.md).
